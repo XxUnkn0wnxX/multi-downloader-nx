@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import childProcess from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
 import YAML from 'yaml';
 
@@ -84,7 +85,7 @@ type SaveOptions = { activate?: boolean; expectedRefresh?: string; expectedSessi
 function writeCrunchySession(file: string, session: CrunchySession, options: SaveOptions): boolean | 'busy' {
 	let temporary: string | undefined;
 	const lockFile = `${file}.lock`;
-	const lock = acquireOwnerLock(file, lockFile);
+	const lock = acquireOwnerLock(file, lockFile, true);
 	if (lock === 'busy') return 'busy';
 	if (!lock) return false;
 	try {
@@ -198,23 +199,47 @@ function isLockCollision(error: unknown): boolean {
 	return ['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR'].includes(code) || (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(code));
 }
 
-function acquireOwnerLock(file: string, lock: string): { owner: string } | 'busy' | undefined {
+function publishOwnerLock(staging: string, lock: string, windowsLegacy: boolean): void {
+	if (!windowsLegacy) return fs.renameSync(staging, lock);
+	// Node can replace a regular file with a directory on Windows. REN publishes only to an unused name.
+	const systemRoot = process.env.SystemRoot;
+	const name = path.basename(lock);
+	// REN treats wildcard characters specially; never allow it to rename a different entry.
+	if (!systemRoot || !path.isAbsolute(systemRoot) || /[\\/:*?"<>|]/.test(name)) {
+		throw Object.assign(new Error('Cannot publish lock'), { code: 'EINVAL' });
+	}
+	const result = childProcess.spawnSync(path.join(systemRoot, 'System32', 'cmd.exe'), ['/d', '/v:on', '/s', '/c', 'ren "!ANIDL_LOCK_FROM!" "!ANIDL_LOCK_TO!"'], {
+		windowsVerbatimArguments: true,
+		windowsHide: true,
+		stdio: 'ignore',
+		env: { ...process.env, ANIDL_LOCK_FROM: path.resolve(staging), ANIDL_LOCK_TO: name }
+	});
+	if (result.error) throw result.error;
+	if (result.status !== 0) throw Object.assign(new Error('Cannot publish lock'), { code: 'EACCES' });
+}
+
+function acquireOwnerLock(file: string, lock: string, legacyWriteLock = false): { owner: string } | 'busy' | undefined {
 	const owner = `${process.pid}-${randomUUID()}`;
 	const stagingRoot = `${file}.staging.lock`;
+	const windowsLegacy = process.platform === 'win32' && legacyWriteLock;
 	let staging: string | undefined;
 	try {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
-		fs.mkdirSync(stagingRoot, { recursive: true });
-		try {
-			staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+		if (windowsLegacy) {
+			staging = fs.mkdtempSync(`${path.resolve(lock)}.candidate-`);
+		} else {
 			fs.mkdirSync(stagingRoot, { recursive: true });
-			staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
+			try {
+				staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+				fs.mkdirSync(stagingRoot, { recursive: true });
+				staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
+			}
 		}
 		fs.writeFileSync(path.join(staging, owner), '', { flag: 'wx', mode: 0o600 });
 		try {
-			fs.renameSync(staging, lock);
+			publishOwnerLock(staging, lock, windowsLegacy);
 		} catch (error) {
 			if (!isLockCollision(error)) return;
 			try {
@@ -225,7 +250,7 @@ function acquireOwnerLock(file: string, lock: string): { owner: string } | 'busy
 				if (code !== 'ENOENT') return;
 			}
 			try {
-				fs.renameSync(staging, lock);
+				publishOwnerLock(staging, lock, windowsLegacy);
 			} catch (error) {
 				return isLockCollision(error) ? 'busy' : undefined;
 			}
@@ -237,7 +262,7 @@ function acquireOwnerLock(file: string, lock: string): { owner: string } | 'busy
 	} finally {
 		try {
 			if (staging) fs.rmSync(staging, { recursive: true, force: true });
-			removeEmptyLockDirectory(stagingRoot);
+			if (!windowsLegacy) removeEmptyLockDirectory(stagingRoot);
 		} catch {
 			/* Temporary staging does not affect the published lock. */
 		}

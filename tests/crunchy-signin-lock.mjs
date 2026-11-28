@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import childProcess from 'node:child_process';
 import output from 'node:console';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -229,14 +230,40 @@ try {
 	fs.mkdirSync(collisionLock);
 	fs.writeFileSync(collisionOwner, '');
 	const rename = fs.renameSync;
+	const spawn = childProcess.spawnSync;
+	const nativePlatform = process.platform;
+	const originalSystemRoot = process.env.SystemRoot;
+	// Intercept publication at the platform primitive, retaining real directories and retries.
+	function interceptPublication(hook) {
+		fs.renameSync = (source, destination) => destination === collisionLock
+			? hook(source, destination, () => rename(source, destination))
+			: rename(source, destination);
+		childProcess.spawnSync = (command, args, options) => {
+			assert.equal(command, path.join(process.env.SystemRoot, 'System32', 'cmd.exe'));
+			assert.deepEqual(args, ['/d', '/v:on', '/s', '/c', 'ren "!ANIDL_LOCK_FROM!" "!ANIDL_LOCK_TO!"']);
+			const source = options.env.ANIDL_LOCK_FROM;
+			const destination = path.join(path.dirname(source), options.env.ANIDL_LOCK_TO);
+			const publish = () => {
+				if (nativePlatform === 'win32') {
+					const result = spawn(command, args, options);
+					if (result.error) throw result.error;
+					if (result.status !== 0) throw Object.assign(new Error('rename denied'), { code: 'EACCES' });
+				} else {
+					if (fs.existsSync(destination)) throw Object.assign(new Error('destination exists'), { code: 'EACCES' });
+					rename(source, destination);
+				}
+			};
+			try { hook(source, destination, publish); return { status: 0 }; }
+			catch (error) { return error.code === 'ENOENT' ? { error, status: null } : { status: 1 }; }
+		};
+	}
 	let renameAttempts = 0;
 	let exchanges = 0;
 	try {
-		fs.renameSync = (source, destination) => {
-			if (destination !== collisionLock) return rename(source, destination);
+		interceptPublication((source, destination, publish) => {
 			renameAttempts++;
 			try {
-				return rename(source, destination);
+				return publish();
 			} catch (error) {
 				if (renameAttempts === 2) {
 					fs.unlinkSync(collisionOwner);
@@ -244,7 +271,7 @@ try {
 				}
 				throw error;
 			}
-		};
+		});
 		const previous = store.loadCrunchySessions(writeTarget).sessions.web;
 		const result = await store.withCrunchyRefreshLock(writeTarget, 'web', async () => {
 			exchanges++;
@@ -256,37 +283,39 @@ try {
 		assert.equal(store.loadCrunchySessions(writeTarget).sessions.web.refresh_token, 'rotated');
 	} finally {
 		fs.renameSync = rename;
+		childProcess.spawnSync = spawn;
 	}
 
 	try {
 		renameAttempts = 0;
-		fs.renameSync = (source, destination) => {
-			if (destination !== collisionLock) return rename(source, destination);
+		interceptPublication(() => {
 			renameAttempts++;
 			throw Object.assign(new Error('fixture permission failure'), { code: 'EACCES' });
-		};
+		});
 		const previous = store.loadCrunchySessions(writeTarget).sessions.web;
 		assert.equal(await store.saveRefreshedCrunchySession(writeTarget, { ...previous, refresh_token: 'denied' }, previous), false);
 		assert.equal(renameAttempts, process.platform === 'win32' ? 6 : 1);
 		assert.equal(store.loadCrunchySessions(writeTarget).sessions.web.refresh_token, 'rotated');
 	} finally {
 		fs.renameSync = rename;
+		childProcess.spawnSync = spawn;
 	}
 
 	const platform = Object.getOwnPropertyDescriptor(process, 'platform');
 	assert(platform);
 	try {
 		Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+		if (!process.env.SystemRoot) process.env.SystemRoot = work;
 		for (const code of ['EPERM', 'EACCES']) {
 			const fixtureFile = path.join(work, `windows-${code}`, 'cr_token.yml');
 			const fixtureLock = `${fixtureFile}.lock`;
 			fs.mkdirSync(fixtureLock, { recursive: true });
 			fs.writeFileSync(path.join(fixtureLock, `2147483647-${randomUUID()}`), '');
 			let attempts = 0;
-			fs.renameSync = (source, destination) => {
+			interceptPublication((source, destination, publish) => {
 				if (destination === fixtureLock && ++attempts === 1) throw Object.assign(new Error('fixture Windows rename denial'), { code });
-				return rename(source, destination);
-			};
+				return publish();
+			});
 			assert.equal(store.saveCrunchySession(fixtureFile, original), true);
 			assert.equal(attempts, 2);
 			assert.equal(store.loadCrunchySessions(fixtureFile).sessions.web.refresh_token, 'original');
@@ -295,13 +324,13 @@ try {
 			const liveOwner = path.join(fixtureLock, `${process.pid}-${randomUUID()}`);
 			fs.writeFileSync(liveOwner, '');
 			attempts = 0;
-			fs.renameSync = (source, destination) => {
+			interceptPublication((source, destination, publish) => {
 				if (destination === fixtureLock) {
 					attempts++;
 					throw Object.assign(new Error('fixture Windows rename denial'), { code });
 				}
-				return rename(source, destination);
-			};
+				return publish();
+			});
 			assert.equal(store.saveCrunchySession(fixtureFile, { ...original, refresh_token: 'blocked' }), false);
 			assert.equal(attempts, 2);
 			assert.equal(fs.existsSync(liveOwner), true);
@@ -309,8 +338,36 @@ try {
 			fs.unlinkSync(liveOwner);
 			fs.rmdirSync(fixtureLock);
 		}
+		const specialFile = path.join(work, 'spaces %PATH% & ^ (x)!', 'cr_token.yml');
+		const specialLock = `${specialFile}.lock`;
+		fs.mkdirSync(path.dirname(specialFile), { recursive: true });
+		for (const collisionAttempt of [1, 2]) {
+			let attempts = 0;
+			if (collisionAttempt === 1) fs.writeFileSync(specialLock, 'other writer');
+			interceptPublication((source, destination, publish) => {
+				assert.equal(destination, specialLock);
+				assert.equal(path.dirname(source), path.dirname(specialLock));
+				assert.equal(path.isAbsolute(source), true);
+				attempts++;
+				if (collisionAttempt === 2 && attempts === 1) throw Object.assign(new Error('race'), { code: 'EACCES' });
+				if (collisionAttempt === 2 && attempts === 2) fs.writeFileSync(specialLock, 'other writer');
+				return publish();
+			});
+			assert.equal(store.saveCrunchySession(path.relative(process.cwd(), specialFile), original), false);
+			assert.equal(attempts, collisionAttempt);
+			assert.equal(fs.readFileSync(specialLock, 'utf8'), 'other writer');
+			assert.equal(fs.existsSync(specialFile), false);
+			fs.unlinkSync(specialLock);
+		}
+		childProcess.spawnSync = () => ({ error: Object.assign(new Error('missing executable'), { code: 'ENOENT' }), status: null });
+		assert.equal(store.saveCrunchySession(specialFile, original), false);
+		assert.equal(fs.existsSync(specialLock), false);
+		assert.equal(await store.withCrunchyDeviceSignIn(specialFile, async () => 'ok'), 'ok');
 	} finally {
 		fs.renameSync = rename;
+		childProcess.spawnSync = spawn;
+		if (originalSystemRoot === undefined) delete process.env.SystemRoot;
+		else process.env.SystemRoot = originalSystemRoot;
 		Object.defineProperty(process, 'platform', platform);
 	}
 
