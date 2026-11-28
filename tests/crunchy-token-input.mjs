@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -1839,17 +1840,34 @@ try {
 		assert(!/fixture-|code_challenge/.test(trace));
 		assert(!/fixture-|code_challenge|https:\/\/|Paste/.test(fixture.outputText));
 	});
-	await test('Android window resolves its packaged helper and rejects a corrupt runtime before extraction', async () => {
+	await test('Android window falls back from a corrupt bundled archive and extracts only verified bytes', async () => {
 		const home = fs.mkdtempSync(path.join(work, 'phone-runtime-'));
 		const packagedExecutable = path.join(home, 'portable', 'aniDL');
 		const helper = path.join(path.dirname(packagedExecutable), 'crunchyroll-phone-signin.cjs');
 		const processFixture = { env: {}, platform: 'darwin', arch: 'x64', pkg: {}, execPath: packagedExecutable, stdout: { write() {} } };
+		const releases = require('../config/crunchyroll-signin-runtimes.json');
+		const key = `${releases.macOS.versionsByDarwin['20']}-darwin-x64`;
+		const verified = 'verified-archive-fixture';
+		const digest = createHash('sha256').update(verified).digest('hex');
+		let downloadBody = 'corrupt-download-fixture';
 		let downloads = 0;
+		let extractions = 0;
 		const runtime = compile(
 			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 			(id) => {
 				if (id === 'node:os') return { homedir: () => home, release: () => '20.6.0' };
-				if (id === 'node:child_process') return { execFile: () => assert.fail('Invalid archives must not be extracted.') };
+				if (id === '../config/crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest } };
+				if (id === 'node:child_process')
+					return {
+						execFile: (_executable, args, _options, callback) => {
+							assert.equal(fs.readFileSync(args[2], 'utf8'), verified);
+							extractions++;
+							const electron = path.join(args[3], 'Electron.app', 'Contents', 'MacOS', 'Electron');
+							fs.mkdirSync(path.dirname(electron), { recursive: true });
+							fs.writeFileSync(electron, 'fixture executable', { mode: 0o700 });
+							callback(null);
+						}
+					};
 				return require(id);
 			},
 			{
@@ -1858,7 +1876,7 @@ try {
 				fetch: async (url) => {
 					downloads++;
 					assert.match(url, /\/v37\.10\.3\/electron-v37\.10\.3-darwin-x64\.zip$/);
-					return new Response('corrupt-fixture');
+					return new Response(downloadBody);
 				}
 			}
 		);
@@ -1870,7 +1888,76 @@ try {
 		processFixture.env.ANIDL_CRUNCHY_PHONE_WEBVIEW = helper;
 		await assert.rejects(() => runtime.resolvePhoneRuntime(), { name: runtime.PHONE_RUNTIME_ERROR });
 		assert.equal(downloads, 1);
+		assert.equal(extractions, 0);
 		assert.deepEqual(fs.readdirSync(path.join(home, 'Library', 'Caches', 'AniDL', 'phone-signin')), []);
+		const bundled = path.join(path.dirname(helper), 'crunchyroll-signin-runtime', `electron-v${key}.zip`);
+		fs.mkdirSync(path.dirname(bundled), { recursive: true });
+		fs.writeFileSync(bundled, 'corrupt bundled fixture');
+		downloadBody = verified;
+		const resolved = await runtime.resolvePhoneRuntime();
+		assert.equal(await runtime.resolvePhoneRuntime(), resolved);
+		assert.equal(downloads, 2);
+		assert.equal(extractions, 1);
+		assert.equal(fs.readFileSync(bundled, 'utf8'), 'corrupt bundled fixture');
+	});
+	await test('CLI packaging stages target Electron ZIPs and revalidates a restored cache', async () => {
+		const releases = require('../config/crunchyroll-signin-runtimes.json');
+		const home = fs.mkdtempSync(path.join(work, 'phone-build-'));
+		const cache = path.join(home, 'archive-cache');
+		const sha256 = Object.fromEntries(Object.keys(releases.sha256).map((key) => [key, createHash('sha256').update(key).digest('hex')]));
+		const requested = [];
+		let darwin = '20.6.0';
+		const runtime = compile(
+			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
+			(id) => {
+				if (id === '../config/crunchyroll-signin-runtimes.json') return { ...releases, sha256 };
+				if (id === 'node:os') return { homedir: () => home, release: () => darwin };
+				return require(id);
+			},
+			{
+				process: { env: { ANIDL_CRUNCHY_ARCHIVE_CACHE: cache }, platform: 'darwin', arch: 'x64', stdout: { write() {} } },
+				fetch: async (url) => {
+					const key = new URL(url).pathname.split('/').at(-1).slice('electron-v'.length, -'.zip'.length);
+					assert(Object.hasOwn(sha256, key));
+					requested.push(key);
+					return new Response(key);
+				}
+			}
+		);
+		const { defaultVersion } = releases;
+		const mac = [...Object.values(releases.macOS.versionsByDarwin), defaultVersion].map((version) => `${version}-darwin-x64`);
+		const verify = async (name, keys, target) => {
+			const directory = path.join(home, name);
+			await runtime.stagePhoneRuntimeArchives(directory, target);
+			const staged = path.join(directory, 'crunchyroll-signin-runtime');
+			if (keys.length === 0) {
+				assert(!fs.existsSync(staged));
+				return;
+			}
+			assert.deepEqual(fs.readdirSync(staged).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
+			for (const key of keys) assert.equal(fs.readFileSync(path.join(staged, `electron-v${key}.zip`), 'utf8'), key);
+		};
+		await verify('mac-package', mac, 'macos-x64');
+		await verify('windows-package', [`${defaultVersion}-win32-arm64`], 'windows-arm64');
+		await verify('linux-package', [`${defaultVersion}-linux-x64`], 'linuxstatic-x64');
+		await verify('alpine-package', [], 'alpine-x64');
+		await verify('android-package', [], 'linuxstatic-armv7');
+		assert.deepEqual(requested, [...mac, `${defaultVersion}-win32-arm64`, `${defaultVersion}-linux-x64`]);
+		requested.length = 0;
+		for (const [release, keys] of [
+			['19.6.0', []],
+			['20.6.0', [mac[0]]],
+			['21.6.0', [mac[1]]],
+			['22.0.0', [mac[2]]]
+		]) {
+			darwin = release;
+			await verify(`host-${darwin}`, keys);
+		}
+		await verify('mac-package', mac, 'macos-x64');
+		assert.deepEqual(requested, []);
+		fs.writeFileSync(path.join(cache, `electron-v${mac[0]}.zip`), 'corrupt restored ZIP');
+		await verify('mac-package', mac, 'macos-x64');
+		assert.deepEqual(requested, [mac[0]]);
 	});
 	await test('Android phone reports the signed-in profile and country and saves only after validation', async () => {
 		const login = crunchyPhoneAuth.loginWithPhone;

@@ -44,7 +44,7 @@ aniDL.exe --service crunchy --device androidtv
 
 ### Android phone or tablet
 
-Use `--device android` **(Crunchyroll only)** for phone or tablet streams. The first sign-in downloads the window runtime. Use a desktop session on Windows, macOS or Linux with glibc. On Linux, install `unzip` if needed.
+Use `--device android` **(Crunchyroll only)** for phone or tablet streams. The packaged CLI and local CLI build include the window runtime. If the archive is missing or fails verification, AniDL downloads a verified copy. Use a desktop session on Windows, macOS or Linux with glibc. On Linux, install `unzip` if needed.
 
 <details>
 <summary>🪟 Windows — Command Prompt</summary>

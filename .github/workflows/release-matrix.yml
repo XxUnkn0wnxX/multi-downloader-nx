@@ -38,6 +38,8 @@ jobs:
         name: CLI ${{ matrix.arch }} (Windows, macOS, Linux, Alpine)
         needs: gate
         if: needs.gate.outputs.eligible == 'true'
+        # Only the gated build of the tested current main commit writes caches.
+        cache-mode: write
         strategy:
             fail-fast: false
             matrix:
@@ -85,11 +87,19 @@ jobs:
               with:
                   path: ~/.pkg-cache/**/fetched-*
                   key: fork-cli-runtime-v2-${{ runner.os }}-${{ matrix.arch }}-windows-macos-linuxstatic-alpine-${{ hashFiles('source/pnpm-lock.yaml', 'source/modules/build.ts') }}
+            - name: Restore Electron archive cache
+              id: electron-cache
+              uses: actions/cache/restore@v6
+              with:
+                  path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
+                  key: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/config/crunchyroll-signin-runtimes.json') }}-release
+                  restore-keys: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/config/crunchyroll-signin-runtimes.json') }}-
             - name: Install and prepare CLI once
               working-directory: source
               run: |
+                  printf 'ANIDL_CRUNCHY_ARCHIVE_CACHE=%s\n' "$RUNNER_TEMP/anidl-crunchy-archives" >> "$GITHUB_ENV"
                   pnpm install --frozen-lockfile
-                  pnpm run prebuild-cli
+                  pnpm run prebuild-cli --skip-signin-runtime
             - name: Package Windows CLI
               working-directory: source/lib
               run: node modules/build "windows-$BUILD_ARCH"
@@ -112,6 +122,12 @@ jobs:
               with:
                   path: ~/.pkg-cache/**/fetched-*
                   key: ${{ steps.pkg-cache.outputs.cache-primary-key }}
+            - name: Save verified Electron archives
+              if: steps.electron-cache.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v6
+              with:
+                  path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
+                  key: ${{ steps.electron-cache.outputs.cache-primary-key }}
             - uses: actions/upload-artifact@v4
               with:
                   name: fork-cli-${{ matrix.arch }}

@@ -137,11 +137,20 @@ jobs:
               with:
                   path: ~/.pkg-cache/**/fetched-*
                   key: fork-cli-runtime-v2-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-windows-macos-linuxstatic-alpine-${{ hashFiles('pnpm-lock.yaml', 'modules/build.ts') }}
+            - name: Restore Electron archive cache
+              id: electron-cache
+              if: ${{ !startsWith(inputs.cli_target, 'alpine-') }}
+              uses: actions/cache/restore@v6
+              with:
+                  path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
+                  key: fork-electron-archives-v1-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-${{ hashFiles('config/crunchyroll-signin-runtimes.json') }}-${{ inputs.cli_target }}
             - run: pnpm install --frozen-lockfile
-            - run: pnpm run prebuild-cli
+            - run: pnpm run prebuild-cli --skip-signin-runtime
             - name: Package selected CLI
               working-directory: lib
               shell: bash
+              env:
+                  ANIDL_CRUNCHY_ARCHIVE_CACHE: ${{ runner.temp }}/anidl-crunchy-archives
               run: |
                   case "$CLI_TARGET" in
                       linux-x64|linux-arm64) target="linuxstatic-${CLI_TARGET#linux-}" ;;
@@ -158,6 +167,12 @@ jobs:
                   test "$filename" = "$archive"
                   printf '%s  %s\n' "$digest" "$filename" | shasum -a 256 -c -
                   7z t "$archive"
+            - name: Save verified Electron archives
+              if: ${{ !startsWith(inputs.cli_target, 'alpine-') && steps.electron-cache.outputs.cache-hit != 'true' }}
+              uses: actions/cache/save@v6
+              with:
+                  path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
+                  key: ${{ steps.electron-cache.outputs.cache-primary-key }}
             - uses: actions/upload-artifact@v4
               with:
                   name: aniDL-${{ inputs.cli_target }}-${{ github.sha }}

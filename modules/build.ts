@@ -5,6 +5,7 @@ import pkg from '../package.json';
 import modulesCleanup from 'removeNPMAbsolutePaths';
 import { copyBundledFonts } from './module.archive-fonts';
 import { copyReleaseDocs } from './module.archive-docs';
+import { stagePhoneRuntimeArchives } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
 import { execSync } from 'child_process';
 import { console } from './log';
@@ -76,6 +77,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	const buildConfig = [`${buildsDir}/index.cjs`, '--target', nodeVer + buildType, '--output', `${buildDir}/${pkg.short_name}`, '--public', '--compress', 'GZip'];
 	console.info(`[Build] Build configuration: ${buildFull}`);
 	try {
+		if (!gui) await stagePhoneRuntimeArchives(buildDir, buildType);
 		await exec(buildConfig);
 	} catch (e) {
 		console.info(e);
