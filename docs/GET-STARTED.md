@@ -93,7 +93,7 @@ For advanced download tuning on Crunchyroll and HIDIVE, `--threads` requires ari
 | --- | --- | --- |
 | macOS | `brew install aria2` | [Homebrew installation](https://docs.brew.sh/Installation) |
 | macOS | `sudo port install aria2` | [MacPorts installation](https://guide.macports.org/chunked/installing.macports.html) |
-| Windows | `winget install --id aria2.aria2 --exact` | [Microsoft WinGet guide](https://learn.microsoft.com/en-us/windows/package-manager/winget/) |
+| Windows | `choco install aria2` | [Chocolatey installation](https://docs.chocolatey.org/en-us/choco/setup/) |
 | Linux (Debian or Ubuntu) | `sudo apt install aria2` | [APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/) |
 | Linux (Fedora) | `sudo dnf install aria2` | [DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) |
 
