@@ -182,3 +182,21 @@ jobs:
                   if-no-files-found: error
                   retention-days: 14
                   compression-level: 0
+
+    windows-signin:
+        name: Test packaged Windows sign-in
+        needs: cli-preview
+        if: github.event_name == 'workflow_dispatch' && inputs.cli_target == 'windows-x64'
+        runs-on: windows-latest
+        timeout-minutes: 8
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+            - uses: actions/download-artifact@v4
+              with:
+                  name: aniDL-windows-x64-${{ github.sha }}
+                  path: ${{ runner.temp }}/anidl-artifact
+            - name: Verify first-use extraction and sign-in window startup
+              shell: pwsh
+              run: node .github/scripts/test-windows-signin.cjs "$env:RUNNER_TEMP/anidl-artifact/multi-downloader-nx-windows-x64-cli.7z"
