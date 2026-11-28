@@ -12,12 +12,67 @@ const assert = (condition, message) => {
 	if (!condition) throw new Error(message);
 };
 
-function patchDisposableHelper(file, sentinel) {
+function patchDisposableHelper(file, phoneSentinel, webSentinel) {
 	const source = fs.readFileSync(file, 'utf8');
 	const load = 'await contents.loadURL(signIn.url.href).catch(() => finish(3));';
 	assert(source.split(load).length === 2, 'Expected one final helper loadURL line; refusing to patch this build.');
-	const replacement = `require('node:fs').writeFileSync(${JSON.stringify(sentinel)}, JSON.stringify({ electron: process.versions.electron, executable: process.execPath, windowCreated: !!window && !!window.webContents }));\n\twindow.close();`;
+	const deviceId = '00000000-0000-4000-8000-000000000001';
+	const result = (mode, sentinel) =>
+		`require('node:fs').writeFileSync(${JSON.stringify(sentinel)}, JSON.stringify({ mode: '${mode}', electron: process.versions.electron, executable: process.execPath, windowCreated: !!window && !!window.webContents }));`;
+	const replacement = [
+		"if (process.argv.includes('--web-sign-in')) {",
+		`\t${result('web', webSentinel)}`,
+		'\twindow.close();',
+		'} else {',
+		'\tconst callback = new URL(signIn.url.href);',
+		"\tcallback.pathname = '/android/oauth-callback';",
+		"\tcallback.searchParams.set('code', 'TEST_CODE');",
+		"\tcallback.searchParams.set('state', 'TEST_STATE_MISMATCH');",
+		`\t${result('android', phoneSentinel)}`,
+		`\tfinish(0, callback.href + '\\n${deviceId}\\n');`,
+		'}'
+	].join('\n');
 	fs.writeFileSync(file, source.replace(load, replacement), 'utf8');
+}
+
+function runCli(exe, cwd, device, trace) {
+	console.log(`Progress: running aniDL.exe --service crunchy --device ${device} --debug from a separate working directory.`);
+	const keys = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'COMSPEC', 'PATHEXT'];
+	const env = Object.fromEntries(keys.filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
+	const child = spawnSync(exe, ['--service', 'crunchy', '--device', device, '--debug'], {
+		cwd,
+		env: { ...env, ANIDL_CRUNCHY_PHONE_TRACE: trace },
+		timeout: 90_000,
+		encoding: 'utf8',
+		windowsHide: true,
+		maxBuffer: 1024 * 1024
+	});
+	console.log(`Progress: CLI exit code ${child.status ?? 'unknown'}${child.signal ? ` (${child.signal})` : ''}; output received: ${!!(child.stdout || child.stderr)}.`);
+	for (const line of (child.stdout ?? '').split(/\r?\n/)) if (line.startsWith('[DEBUG] Crunchyroll window: ')) console.log(line);
+	return child;
+}
+
+function readEvents(trace) {
+	return (fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8') : '')
+		.trim()
+		.split(/\r?\n/)
+		.filter(Boolean)
+		.map((line) => JSON.parse(line).event);
+}
+
+function runtimeIdentity(root) {
+	const runtime = path.join(root, 'electron-runtime');
+	const marker = path.join(runtime, '.anidl-runtime');
+	const executable = path.join(runtime, 'electron.exe');
+	return {
+		marker: fs.readFileSync(marker, 'utf8'),
+		markerStat: fs.statSync(marker),
+		executable: fs.statSync(executable)
+	};
+}
+
+function sameFile(before, after) {
+	return before.size === after.size && before.mtimeMs === after.mtimeMs && before.birthtimeMs === after.birthtimeMs && before.ino === after.ino;
 }
 
 function main() {
@@ -45,55 +100,62 @@ function main() {
 	);
 	assert(!fs.existsSync(path.join(root, 'crunchyroll-signin-runtime')), 'Obsolete extracted runtime folder is present.');
 	assert(!fs.existsSync(path.join(root, 'electron-runtime')), 'Fresh package unexpectedly contains an extracted runtime.');
-	const sentinel = path.join(temp, 'window created.json');
+	const phoneSentinel = path.join(temp, 'phone window.json');
+	const webSentinel = path.join(temp, 'web window.json');
 	const trace = path.join(temp, 'stage trace.txt');
-	patchDisposableHelper(helper, sentinel);
+	patchDisposableHelper(helper, phoneSentinel, webSentinel);
 	const cwd = path.join(temp, 'different working directory');
 	fs.mkdirSync(cwd);
-	console.log('Progress: launching packaged aniDL.exe --service crunchy --device android --debug from a different working directory.');
-	const keys = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'COMSPEC', 'PATHEXT'];
-	const env = Object.fromEntries(keys.filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
-	const child = spawnSync(exe, ['--service', 'crunchy', '--device', 'android', '--debug'], {
-		cwd,
-		env: { ...env, ANIDL_CRUNCHY_PHONE_TRACE: trace },
-		timeout: 90_000,
-		encoding: 'utf8',
-		windowsHide: true,
-		maxBuffer: 1024 * 1024
-	});
-	console.log(`Progress: CLI exit code ${child.status ?? 'unknown'}${child.signal ? ` (${child.signal})` : ''}; output received: ${!!(child.stdout || child.stderr)}.`);
-	for (const line of (child.stdout ?? '').split(/\r?\n/)) {
-		if (line.startsWith('[DEBUG] Crunchyroll window: ')) console.log(line);
-	}
-	const stages = (fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8') : '')
-		.trim()
-		.split(/\r?\n/)
-		.filter(Boolean)
-		.map((line) => JSON.parse(line).event);
-	console.log(`Progress: helper trace events: ${stages.length ? stages.join(', ') : 'none recorded'}.`);
+	fs.writeFileSync(trace, '');
+	const phoneChild = runCli(exe, cwd, 'android', trace);
+	const phoneEvents = readEvents(trace);
+	assert(!phoneChild.error, `Android CLI process failed (${phoneChild.error?.code || 'unknown'}); helper trace: ${phoneEvents.join(', ') || 'none'}.`);
+	assert(
+		phoneChild.status === 1,
+		`Expected the mismatched Android callback to fail with exit 1; got ${phoneChild.status ?? 'unknown'}; helper trace: ${phoneEvents.join(', ') || 'none'}.`
+	);
+	assert(fs.existsSync(phoneSentinel), `Android BrowserWindow was not created. Trace: ${phoneEvents.join(', ') || 'none'}.`);
+	const phoneResult = JSON.parse(fs.readFileSync(phoneSentinel, 'utf8'));
+	const phoneOutput = `${phoneChild.stdout}\n${phoneChild.stderr}`;
+	assert(phoneResult.mode === 'android' && phoneResult.windowCreated, 'Android fixture did not reach BrowserWindow creation.');
+	assert(phoneOutput.includes('could not complete sign-in in the Crunchyroll window'), 'The CLI did not report the rejected Android callback.');
+	assert(phoneOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'First sign-in did not report runtime extraction.');
+	assert(phoneEvents.includes('cli.callback-rejected'), 'CLI trace did not confirm callback-state rejection.');
+	assert(!phoneEvents.some((event) => event.startsWith('cli.token-')), 'Rejected callback unexpectedly reached token exchange.');
 	const runtimePath = path.join(root, 'electron-runtime');
 	console.log(
 		`Progress: runtime after launch: marker=${fs.existsSync(path.join(runtimePath, '.anidl-runtime')) ? 'present' : 'missing'}, executable=${fs.existsSync(path.join(runtimePath, 'electron.exe')) ? 'present' : 'missing'}.`
 	);
-	assert(!child.error, `Packaged CLI process failed: ${child.error?.code || 'unknown process error'}.`);
-	assert(
-		fs.existsSync(sentinel),
-		`No BrowserWindow was created. Child exit code: ${child.status ?? 'unknown'}; helper trace events: ${stages.length ? stages.join(', ') : 'none'}.`
-	);
-	const result = JSON.parse(fs.readFileSync(sentinel, 'utf8'));
-	const marker = fs.readFileSync(path.join(runtimePath, '.anidl-runtime'), 'utf8');
-	const runtimeExe = path.join(runtimePath, 'electron.exe');
+	const installed = runtimeIdentity(root);
 	const digest = createHash('sha256')
 		.update(fs.readFileSync(path.join(root, zipName)))
 		.digest('hex');
-	assert(/^[a-f0-9]{64}$/.test(marker) && marker === digest, 'Runtime marker does not match the adjacent Electron ZIP.');
+	assert(/^[a-f0-9]{64}$/.test(installed.marker) && installed.marker === digest, 'Runtime marker does not match the adjacent Electron ZIP.');
 	assert(
-		fs.existsSync(runtimeExe) && path.resolve(result.executable).toLowerCase() === path.resolve(runtimeExe).toLowerCase(),
-		'Helper did not use the flat packaged electron.exe.'
+		path.resolve(phoneResult.executable).toLowerCase() === path.join(runtimePath, 'electron.exe').toLowerCase(),
+		'Android helper did not use the flat packaged electron.exe.'
 	);
-	assert(result.windowCreated && result.electron, 'Electron did not confirm BrowserWindow creation.');
 	assert(!process.env.LOCALAPPDATA || !fs.existsSync(path.join(process.env.LOCALAPPDATA, 'AniDL', 'phone-signin')), 'Legacy per-user runtime extraction was used.');
-	console.log(`PASS: Electron ${result.electron} created BrowserWindow; sign-in was cancelled before loading a URL.`);
+	console.log(`Progress: Android callback was rejected before token exchange; child output reached CLI (exit ${phoneChild.status}).`);
+	fs.writeFileSync(trace, '');
+	const webChild = runCli(exe, cwd, 'web', trace);
+	const webEvents = readEvents(trace);
+	assert(!webChild.error, `Web CLI process failed (${webChild.error?.code || 'unknown'}); helper trace: ${webEvents.join(', ') || 'none'}.`);
+	assert(webChild.status === 1, `Expected web cancellation to fail with exit 1; got ${webChild.status ?? 'unknown'}; helper trace: ${webEvents.join(', ') || 'none'}.`);
+	assert(fs.existsSync(webSentinel), `Web BrowserWindow was not created. Trace: ${webEvents.join(', ') || 'none'}.`);
+	const webResult = JSON.parse(fs.readFileSync(webSentinel, 'utf8'));
+	const webOutput = `${webChild.stdout}\n${webChild.stderr}`;
+	assert(webResult.mode === 'web' && webResult.windowCreated, 'Web fixture did not reach BrowserWindow creation.');
+	assert(webOutput.includes('Crunchyroll web sign-in was cancelled.'), 'Web cancellation did not reach the CLI.');
+	assert(!webOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'Second sign-in unnecessarily extracted Electron again.');
+	assert(webEvents.includes('web.finish') && !webEvents.some((event) => event.startsWith('cli.token-')), 'Web cancellation did not stop before token exchange.');
+	assert(!webEvents.some((event) => ['web.request', 'web.sent', 'web.response'].includes(event)), 'Web fixture unexpectedly made a provider request.');
+	const reused = runtimeIdentity(root);
+	assert(installed.marker === reused.marker && sameFile(installed.markerStat, reused.markerStat), 'Runtime marker changed during the second sign-in.');
+	assert(sameFile(installed.executable, reused.executable), 'Electron executable changed during the second sign-in.');
+	assert(path.resolve(webResult.executable).toLowerCase() === path.join(runtimePath, 'electron.exe').toLowerCase(), 'Web helper did not reuse the flat packaged electron.exe.');
+	assert(!process.env.LOCALAPPDATA || !fs.existsSync(path.join(process.env.LOCALAPPDATA, 'AniDL', 'phone-signin')), 'Second sign-in created a legacy per-user runtime.');
+	console.log(`PASS: Electron ${phoneResult.electron} handled both windows; web cancellation reused the installed runtime without extraction.`);
 }
 
 process.on('uncaughtException', (error) => {
