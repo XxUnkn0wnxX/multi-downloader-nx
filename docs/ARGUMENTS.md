@@ -622,7 +622,7 @@ Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `3` | `threads: ` |
+| Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
 
 Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
@@ -759,7 +759,7 @@ Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `3` | `threads: ` |
+| Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
 
 Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 

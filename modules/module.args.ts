@@ -944,7 +944,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		service: ['crunchy', 'hidive'],
 		type: 'number',
 		usage: '${amount}',
-		default: { default: 3 },
+		default: { default: 4 },
 		transformer: (value) => {
 			if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !/^\d+$/.test(value)))
 				throw new Error('--threads requires an integer from 1 to 16');

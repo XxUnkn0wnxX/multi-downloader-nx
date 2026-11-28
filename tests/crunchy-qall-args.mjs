@@ -471,9 +471,9 @@ assert.equal(parse([], { 'dry-run': true, dryRun: true }).dryRun, false);
 assert.equal(parse(['--dry-run'], { 'dry-run': false }).dryRun, true);
 assert.equal(parse(['--dryRun']).dryRun, true);
 for (const service of ['crunchy', 'hidive']) {
-	assert.equal(parse([], {}, undefined, false, false, service).threads, 3);
-	assert.equal(parse([], { threads: 4 }, undefined, false, false, service).threads, 4);
-	assert.equal(parse(['--threads', '16'], { threads: 4 }, undefined, false, false, service).threads, 16);
+	assert.equal(parse([], {}, undefined, false, false, service).threads, 4);
+	assert.equal(parse([], { threads: 3 }, undefined, false, false, service).threads, 3);
+	assert.equal(parse(['--threads', '16'], { threads: 3 }, undefined, false, false, service).threads, 16);
 }
 for (const count of ['0', '17', '1.5', 'invalid']) assert.throws(() => parse(['--threads', count]), /--threads requires an integer from 1 to 16/);
 assert.throws(() => parse(['--threads', '4'], {}, undefined, false, false, 'adn'), /--threads.*adn/i);

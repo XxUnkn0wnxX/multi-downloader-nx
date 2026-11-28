@@ -133,8 +133,8 @@ try {
 		[1, 4, 1]
 	);
 	assert(jobs[1].args.includes('--max-concurrent-downloads=2'));
-	assert(jobs[1].args.includes('--split=3'));
-	assert(jobs[1].args.includes('--max-connection-per-server=3'));
+	assert(jobs[1].args.includes('--split=4'));
+	assert(jobs[1].args.includes('--max-connection-per-server=4'));
 	assert(jobs[1].args.includes('--follow-metalink=false'));
 	assert(!jobs[1].args.some((arg) => arg.startsWith('--follow-torrent')));
 	assert.equal(nativeRequests.length, 0);

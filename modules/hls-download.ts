@@ -101,7 +101,7 @@ class hlsDownload {
 			outputFile: options.output || 'stream.ts',
 			threads,
 			aria2c: options.aria2c,
-			aria2Threads: options.aria2Threads ?? 3,
+			aria2Threads: options.aria2Threads ?? 4,
 			retries: options.retries || 10,
 			offset: options.offset || 0,
 			baseurl: options.baseurl,
