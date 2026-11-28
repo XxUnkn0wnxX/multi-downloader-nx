@@ -73,11 +73,15 @@ async function readSignInWindow(
 	{ web = false, userAgent }: { web?: boolean; userAgent?: string }
 ): Promise<[credential: string, deviceId: string] | undefined> {
 	const env = phoneWindowEnvironment();
-	const overridden = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'NODE_OPTIONS']);
+	const overridden = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'NODE_OPTIONS', 'ANIDL_WINDOW_REQUEST']);
 	for (const name of Object.keys(env)) {
 		if (overridden.has(name.toUpperCase())) delete env[name];
 	}
 	env.ELECTRON_NO_ATTACH_CONSOLE = '1';
+	const request = `${url.href}\n${userAgent ? `${userAgent}\n` : ''}`;
+	const windows = process.platform === 'win32';
+	// The Windows GUI executable can receive EOF on stdin even with a parent pipe.
+	if (windows) env.ANIDL_WINDOW_REQUEST = request;
 	const profile = await mkdtemp(join(tmpdir(), web ? 'anidl-web-signin-' : 'anidl-phone-signin-'));
 	const windowError = web ? WEB_WINDOW_FAILED : PHONE_WEBVIEW_FAILED;
 	const sessionError = web ? WEB_COOKIES_MISSING : PHONE_BROWSER_DEVICE_MISSING;
@@ -102,7 +106,7 @@ async function readSignInWindow(
 					if (controller.signal.aborted || error?.code === 2 || error?.signal === 'SIGINT') return resolve(undefined);
 					if (error?.code === 4) return reject(new Error(sessionError));
 					if (error) return reject(new Error(windowError));
-					const lines = stdout.trim().split('\n');
+					const lines = stdout.trim().split(/\r?\n/);
 					const [credential, deviceId] = lines;
 					if (!credential || /[\r\n]/.test(credential)) return reject(new Error(windowError));
 					if (lines.length !== 2 || !browserDevicePattern.test(deviceId) || (web && !browserDevicePattern.test(credential))) return reject(new Error(sessionError));
@@ -112,7 +116,7 @@ async function readSignInWindow(
 			process.once('SIGINT', cancel);
 			process.once('SIGTERM', cancel);
 			child.stdin?.on('error', () => {});
-			child.stdin?.end(`${url.href}\n${userAgent ? `${userAgent}\n` : ''}`);
+			child.stdin?.end(windows ? undefined : request);
 		});
 	} finally {
 		await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});

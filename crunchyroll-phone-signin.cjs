@@ -1,9 +1,14 @@
 /* global Buffer, process, require, setImmediate, URL */
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron launches this standalone CommonJS helper. */
 const { app, BrowserWindow, session } = require('electron');
-const { appendFileSync } = require('node:fs');
+const { appendFileSync, writeFileSync } = require('node:fs');
 const { isAbsolute } = require('node:path');
 const { createInterface } = require('node:readline');
+const { Readable } = require('node:stream');
+
+// Consume the Windows launch data before Chromium creates any child processes.
+const windowRequest = process.env.ANIDL_WINDOW_REQUEST;
+delete process.env.ANIDL_WINDOW_REQUEST;
 
 const origin = 'https://sso.crunchyroll.com';
 const webOrigins = new Set(['https://www.crunchyroll.com', 'https://crunchyroll.com']);
@@ -126,7 +131,8 @@ function ssoUrl(address) {
 }
 
 async function readSignInInput(web) {
-	const input = createInterface({ input: process.stdin, terminal: false });
+	const source = process.platform === 'win32' ? Readable.from([windowRequest ?? '']) : process.stdin;
+	const input = createInterface({ input: source, terminal: false });
 	try {
 		let url;
 		let userAgent;
@@ -261,7 +267,15 @@ async function main() {
 		if (finished) return;
 		finished = true;
 		trace?.('web.finish', undefined, { status });
-		if (output) process.stdout.write(output, () => app.exit(status));
+		if (output && process.platform === 'win32') {
+			// Electron's Windows console stream can redirect writes away from the CLI's pipe.
+			try {
+				writeFileSync(1, output);
+				app.exit(status);
+			} catch {
+				app.exit(3);
+			}
+		} else if (output) process.stdout.write(output, () => app.exit(status));
 		else setImmediate(() => app.exit(status));
 	}
 
