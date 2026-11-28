@@ -1605,6 +1605,114 @@ try {
 		assert.deepEqual(started, ['first', 'second']);
 		assert.deepEqual(await handler.getQueue(), []);
 	});
+	await test('queue restores an admitted item when its initial refresh is blocked by sign-in', async () => {
+		let pending = false;
+		let refuseNextRefresh = true;
+		const state = {
+			services: {
+				crunchy: {
+					queue: [
+						{ id: 'first', e: '1', dubLang: ['eng'], q: 0, dlsubs: ['none'] },
+						{ id: 'second', e: '2', dubLang: ['eng'], q: 0, dlsubs: ['none'] }
+					]
+				}
+			}
+		};
+		const selected = [];
+		class FakeCrunchy {
+			constructor() {
+				this.cfg = { cli: {} };
+			}
+			async refreshToken(ifNeeded, _silent, onSignInPending) {
+				if (ifNeeded && refuseNextRefresh) {
+					refuseNextRefresh = false;
+					pending = true;
+					onSignInPending?.();
+					return false;
+				}
+				return true;
+			}
+			async downloadFromSeriesID(id) {
+				selected.push(id);
+				return { isOk: true, value: [] };
+			}
+		}
+		const { default: Base } = compile(path.join(root, 'gui/server/services/base.ts'), (id) => {
+			if (id === 'open') return { default: () => {}, __esModule: true };
+			if (id === '..') return { cfg: { dir: {} } };
+			if (id === 'path') return require(id);
+			if (id === '../../../modules/log') return { console: fakeConsole };
+			if (id === '../../../modules/module.cfg-loader') return { getState: () => state, setState: (next) => Object.assign(state, next) };
+			if (id === '../../../package.json') return { version: 'test' };
+			throw new Error(`Unexpected Base import ${id}`);
+		});
+		const { default: Handler } = compile(path.join(root, 'gui/server/services/crunchyroll.ts'), (id) => {
+			if (id === '../../../crunchy') return { default: FakeCrunchy, __esModule: true };
+			if (id === './base') return { default: Base, __esModule: true };
+			if (id === '../../../modules/module.cfg-loader')
+				return { getState: () => state, setState: (next) => Object.assign(state, next), isCRDeviceSignInPending: () => pending };
+			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US' }) };
+			if (id === '../../../modules/module.args') return { getDefault: () => undefined };
+			if (id === '../../../modules/module.langsData') return { languages: [], subtitleLanguagesFilter: [] };
+			if (id === '../../../modules/log') return { console: fakeConsole };
+			throw new Error(`Unexpected GUI import ${id}`);
+		});
+		const handler = new Handler({ sendMessage: () => {} });
+		handler.initState();
+		handler.setDownloadQueue(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(await handler.getQueue(), [
+			{ id: 'first', e: '1', dubLang: ['eng'], q: 0, dlsubs: ['none'] },
+			{ id: 'second', e: '2', dubLang: ['eng'], q: 0, dlsubs: ['none'] }
+		]);
+		assert.deepEqual(selected, [], 'a sign-in refusal happens before series or episode requests');
+		assert.equal(await handler.getDownloadQueue(), false, 'the queue pauses instead of dropping the admitted item');
+
+		pending = false;
+		handler.setDownloadQueue(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(selected, ['first', 'second']);
+		assert.deepEqual(await handler.getQueue(), []);
+	});
+	await test('coalesced refresh subscribers both receive the sign-in-pending result', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLock = cfg.withCRTokenRefreshLock;
+		let releasePendingLock;
+		let notifyLockStarted;
+		const lockStarted = new Promise((resolve) => {
+			notifyLockStarted = resolve;
+		});
+		try {
+			cfg.withCRTokenRefreshLock = (_slot, _refresh, onSignInPending) => {
+				notifyLockStarted();
+				return new Promise((resolve) => {
+					releasePendingLock = () => {
+						onSignInPending?.();
+						resolve(undefined);
+					};
+				});
+			};
+			const { service } = makeService({});
+			service.token = {
+				auth_type: 'device',
+				account_id: 'fixture-account',
+				device_id: 'fixture-device',
+				refresh_token: 'fixture-refresh',
+				expires: 0
+			};
+			let firstNotices = 0;
+			let secondNotices = 0;
+			const first = service.refreshToken(true, false, () => firstNotices++);
+			await lockStarted;
+			const second = service.refreshToken(true, false, () => secondNotices++);
+			releasePendingLock();
+			assert.deepEqual(await Promise.all([first, second]), [false, false]);
+			assert.equal(firstNotices, 1);
+			assert.equal(secondNotices, 1);
+		} finally {
+			cfg.withCRTokenRefreshLock = originalLock;
+		}
+	});
 
 	await test('device initiation times out without automatically requesting another code', async () => {
 		let timer,

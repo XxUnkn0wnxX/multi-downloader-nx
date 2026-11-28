@@ -132,8 +132,13 @@ export default class Base {
 			if (this.canStartQueuedDownload()) {
 				this.setDownloading(true);
 				this.sendMessage({ name: 'current', data: this.queue[0] });
-				this.downloadItem(this.queue[0], true);
+				const item = this.queue[0];
 				this.queue = this.queue.slice(1);
+				this.downloadItem(item, () => {
+					this.workOnQueue = false;
+					this.queue.unshift(item);
+					this.queueChange();
+				});
 				this.queueChange();
 			} else this.workOnQueue = false;
 		}
@@ -148,7 +153,7 @@ export default class Base {
 
 	//Overriten
 	// eslint-disable-next-line
-	public async downloadItem(_: QueueItem, _fromQueue = false) {
+	public async downloadItem(_: QueueItem, _returnToQueue?: () => void) {
 		throw new Error('downloadItem not overriden');
 	}
 }

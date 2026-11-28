@@ -84,8 +84,9 @@ type SaveOptions = { activate?: boolean; expectedRefresh?: string; expectedSessi
 function writeCrunchySession(file: string, session: CrunchySession, options: SaveOptions): boolean | 'busy' {
 	let temporary: string | undefined;
 	const lockFile = `${file}.lock`;
-	const owner = acquireOwnerLock(file, lockFile);
-	if (!owner) return isLockPending(lockFile) ? 'busy' : false;
+	const lock = acquireOwnerLock(file, lockFile);
+	if (lock === 'busy') return 'busy';
+	if (!lock) return false;
 	try {
 		const store = loadCrunchySessions(file);
 		const slot = crunchySessionSlot(session);
@@ -120,7 +121,7 @@ function writeCrunchySession(file: string, session: CrunchySession, options: Sav
 			}
 		}
 		try {
-			releaseOwnerLock(lockFile, owner);
+			releaseOwnerLock(lockFile, lock.owner);
 		} catch {
 			/* A later write will report a lock failure. */
 		}
@@ -192,7 +193,12 @@ export function isCrunchyDeviceSignInPending(file: string): boolean {
 	return isLockPending(`${file}.signin.lock`);
 }
 
-function acquireOwnerLock(file: string, lock: string): string | undefined {
+function isLockCollision(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException).code ?? '';
+	return ['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR'].includes(code) || (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(code));
+}
+
+function acquireOwnerLock(file: string, lock: string): { owner: string } | 'busy' | undefined {
 	const owner = `${process.pid}-${randomUUID()}`;
 	const stagingRoot = `${file}.staging.lock`;
 	let staging: string | undefined;
@@ -209,16 +215,23 @@ function acquireOwnerLock(file: string, lock: string): string | undefined {
 		fs.writeFileSync(path.join(staging, owner), '', { flag: 'wx', mode: 0o600 });
 		try {
 			fs.renameSync(staging, lock);
-		} catch {
+		} catch (error) {
+			if (!isLockCollision(error)) return;
 			try {
 				removeAbandonedLock(lock);
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === 'ENOTDIR' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))) return 'busy';
+				if (code !== 'ENOENT') return;
 			}
-			fs.renameSync(staging, lock);
+			try {
+				fs.renameSync(staging, lock);
+			} catch (error) {
+				return isLockCollision(error) ? 'busy' : undefined;
+			}
 		}
 		staging = undefined;
-		return owner;
+		return { owner };
 	} catch {
 		return;
 	} finally {
@@ -233,8 +246,9 @@ function acquireOwnerLock(file: string, lock: string): string | undefined {
 
 export async function withCrunchyDeviceSignIn<T>(file: string, signIn: () => Promise<T>): Promise<T | undefined> {
 	const lock = `${file}.signin.lock`;
-	const owner = acquireOwnerLock(file, lock);
-	if (!owner) return;
+	const acquired = acquireOwnerLock(file, lock);
+	if (!acquired || acquired === 'busy') return;
+	const { owner } = acquired;
 	let owned = true;
 	const release = () => {
 		if (!owned) return;
@@ -263,14 +277,17 @@ export async function withCrunchyDeviceSignIn<T>(file: string, signIn: () => Pro
 	}
 }
 
-export async function withCrunchyRefreshLock<T>(file: string, slot: CrunchySessionSlot, refresh: () => Promise<T>): Promise<T | undefined> {
+export async function withCrunchyRefreshLock<T>(file: string, slot: CrunchySessionSlot, refresh: () => Promise<T>, onSignInPending?: () => void): Promise<T | undefined> {
 	const lockFile = `${file}.${slot}.lock`;
-	const owner = acquireOwnerLock(file, lockFile);
-	if (!owner) return;
+	const acquired = acquireOwnerLock(file, lockFile);
+	if (!acquired || acquired === 'busy') return;
 	try {
-		if (isCrunchyDeviceSignInPending(file)) return;
+		if (isCrunchyDeviceSignInPending(file)) {
+			onSignInPending?.();
+			return;
+		}
 		return await refresh();
 	} finally {
-		releaseOwnerLock(lockFile, owner);
+		releaseOwnerLock(lockFile, acquired.owner);
 	}
 }

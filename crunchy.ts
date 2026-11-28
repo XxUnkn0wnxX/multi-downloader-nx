@@ -134,7 +134,9 @@ type SavedAuthStatus = {
 	rateLimited?: true;
 	clientSettingsNotice?: string;
 };
+type RefreshOutcome = boolean | 'sign-in-pending';
 type RefreshOptions = {
+	onSignInPending?: () => void;
 	onRejected?: () => void;
 	onRequest?: () => void;
 	onResponse?: FetchParams['onResponse'];
@@ -227,7 +229,7 @@ export default class Crunchy implements ServiceClass {
 	public locale: string;
 	private token: Record<string, any>;
 	private req: reqModule.Req;
-	private refreshInFlight?: Promise<boolean>;
+	private refreshInFlight?: Promise<RefreshOutcome>;
 	private cmsToken: {
 		cms?: Record<string, string>;
 		cms_beta?: Record<string, string>;
@@ -1730,14 +1732,16 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	public async refreshToken(ifNeeded = false, silent = false): Promise<boolean> {
-		if (this.refreshInFlight) return this.refreshInFlight;
-		const work = this.refreshTokenOnce(ifNeeded, silent);
+	public async refreshToken(ifNeeded = false, silent = false, onSignInPending?: () => void): Promise<boolean> {
+		const work = this.refreshInFlight ?? this.refreshTokenOnce(ifNeeded, silent);
 		this.refreshInFlight = work;
 		try {
-			return await work;
+			const outcome = await work;
+			if (outcome !== 'sign-in-pending') return outcome;
+			onSignInPending?.();
+			return false;
 		} finally {
-			this.refreshInFlight = undefined;
+			if (this.refreshInFlight === work) this.refreshInFlight = undefined;
 		}
 	}
 
@@ -1874,45 +1878,49 @@ export default class Crunchy implements ServiceClass {
 		if (interrupt) process.on('SIGINT', onInterrupt);
 		const signal = options.signal ?? interrupt?.signal;
 		try {
-			const refreshed = await yamlCfg.withCRTokenRefreshLock(slot, async () => {
-				if (signal?.aborted) return;
-				const saved = yamlCfg.loadCRSessions(true).sessions[slot];
-				if (!saved && options.requireSaved) return;
-				if (saved && ((previous.account_id && saved.account_id !== previous.account_id) || saved.device_id !== previous.device_id)) return;
-				const current = saved ?? previous;
-				if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
-					return current;
-				// A bounded exchange may rotate the credential even if the current command stops.
-				const updated = await this.requestRefreshedSession(current, { ...options, signal });
-				if (!updated) return;
-				const expected = sessionAccountId(current.account_id);
-				const issued = sessionAccountId(updated.account_id);
-				if (expected && issued && expected !== issued) {
-					options.onProfile?.({ message: 'Invalid (refreshed account does not match)', failure: 'account' });
-					return;
-				}
-				updated.account_id = expected ?? issued;
-				const checked = !signal?.aborted && (options.onProfile || !issued) ? await this.savedAuthStatus(updated, signal, options.showProfile) : undefined;
-				if (checked?.failure === 'account') {
-					options.onProfile?.(checked);
-					return;
-				}
-				const confirmed = issued ?? checked?.accountId;
-				if (!confirmed) {
-					options.onProfile?.({
-						message: checked?.rateLimited ? checked.message : 'Unverified (could not confirm the refreshed account)',
-						rateLimited: checked?.rateLimited
-					});
-					return;
-				}
-				updated.account_id = confirmed;
-				if (!(await yamlCfg.saveRefreshedCRToken(updated, saved ?? null))) {
-					options.onProfile?.({ message: 'Unverified (could not save the refreshed session)' });
-					return;
-				}
-				if (checked) options.onProfile?.(checked);
-				return updated;
-			});
+			const refreshed = await yamlCfg.withCRTokenRefreshLock(
+				slot,
+				async () => {
+					if (signal?.aborted) return;
+					const saved = yamlCfg.loadCRSessions(true).sessions[slot];
+					if (!saved && options.requireSaved) return;
+					if (saved && ((previous.account_id && saved.account_id !== previous.account_id) || saved.device_id !== previous.device_id)) return;
+					const current = saved ?? previous;
+					if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
+						return current;
+					// A bounded exchange may rotate the credential even if the current command stops.
+					const updated = await this.requestRefreshedSession(current, { ...options, signal });
+					if (!updated) return;
+					const expected = sessionAccountId(current.account_id);
+					const issued = sessionAccountId(updated.account_id);
+					if (expected && issued && expected !== issued) {
+						options.onProfile?.({ message: 'Invalid (refreshed account does not match)', failure: 'account' });
+						return;
+					}
+					updated.account_id = expected ?? issued;
+					const checked = !signal?.aborted && (options.onProfile || !issued) ? await this.savedAuthStatus(updated, signal, options.showProfile) : undefined;
+					if (checked?.failure === 'account') {
+						options.onProfile?.(checked);
+						return;
+					}
+					const confirmed = issued ?? checked?.accountId;
+					if (!confirmed) {
+						options.onProfile?.({
+							message: checked?.rateLimited ? checked.message : 'Unverified (could not confirm the refreshed account)',
+							rateLimited: checked?.rateLimited
+						});
+						return;
+					}
+					updated.account_id = confirmed;
+					if (!(await yamlCfg.saveRefreshedCRToken(updated, saved ?? null))) {
+						options.onProfile?.({ message: 'Unverified (could not save the refreshed session)' });
+						return;
+					}
+					if (checked) options.onProfile?.(checked);
+					return updated;
+				},
+				options.onSignInPending
+			);
 			if (!refreshed && !options.onRejected) console.error('Unable to refresh the saved Crunchyroll session. Saved login was retained.');
 			return refreshed;
 		} finally {
@@ -1923,7 +1931,7 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async refreshTokenOnce(ifNeeded: boolean, silent: boolean): Promise<boolean> {
+	private async refreshTokenOnce(ifNeeded: boolean, silent: boolean): Promise<RefreshOutcome> {
 		try {
 			if (['device', 'android', 'web'].includes(this.token.auth_type) && !this.token.refresh_token) {
 				console.error(
@@ -1944,14 +1952,18 @@ export default class Crunchy implements ServiceClass {
 				} else console.info('USER: Anonymous');
 			} else {
 				if (ifNeeded && this.sessionIsCurrent(this.token)) return await this.getCMStoken(true);
+				let signInPending = false;
 				const report: { profile?: SavedAuthStatus } = {};
 				const token = await this.refreshStoredSession(this.token, ifNeeded, {
+					onSignInPending: () => {
+						signInPending = true;
+					},
 					onProfile: (profile) => {
 						report.profile = profile;
 					},
 					showProfile: !silent
 				});
-				if (!token) return false;
+				if (!token) return signInPending ? 'sign-in-pending' : false;
 				const profile = report.profile ?? (await this.savedAuthStatus(token, undefined, !silent));
 				if (profile.failure !== 'account') {
 					if (this.token.access_token !== token.access_token) this.cmsToken = {};

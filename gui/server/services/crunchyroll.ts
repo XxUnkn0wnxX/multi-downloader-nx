@@ -37,9 +37,17 @@ class CrunchyHandler extends Base implements MessageHandler {
 		return false;
 	}
 
-	private async authenticationError(fromQueue = false): Promise<Error | undefined> {
-		if (!fromQueue && isCRDeviceSignInPending()) return new Error(pendingSignIn);
-		if (!(await this.crunchy.refreshToken(true))) return new Error('Authentication failed');
+	private async authenticationError(returnToQueue?: () => void): Promise<Error | undefined> {
+		if (!returnToQueue && isCRDeviceSignInPending()) return new Error(pendingSignIn);
+		let blocked = false;
+		const ready = await this.crunchy.refreshToken(true, false, () => {
+			blocked = true;
+		});
+		if (blocked) {
+			returnToQueue?.();
+			return new Error(pendingSignIn);
+		}
+		if (!ready) return new Error('Authentication failed');
 	}
 
 	public getDefaults() {
@@ -124,11 +132,11 @@ class CrunchyHandler extends Base implements MessageHandler {
 		return this.crunchy.doAuth(data);
 	}
 
-	public async downloadItem(data: DownloadData, fromQueue = false) {
+	public async downloadItem(data: DownloadData, returnToQueue?: () => void) {
 		this.getDefaults();
 		this.setDownloading(true);
 		try {
-			const error = await this.authenticationError(fromQueue);
+			const error = await this.authenticationError(returnToQueue);
 			if (error) {
 				this.setDownloadQueue(false);
 				this.alertError(error);

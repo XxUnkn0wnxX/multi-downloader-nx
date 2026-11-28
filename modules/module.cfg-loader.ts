@@ -239,7 +239,8 @@ export const saveRefreshedCRToken = (data: Record<string, unknown>, expectedSess
 	saveRefreshedCrunchySession(`${tokenFile.cr}.yml`, data, expectedSession);
 export const isCRDeviceSignInPending = (): boolean => isCrunchyDeviceSignInPending(`${tokenFile.cr}.yml`);
 export const withCRDeviceSignIn = <T>(signIn: () => Promise<T>): Promise<T | undefined> => withCrunchyDeviceSignIn(`${tokenFile.cr}.yml`, signIn);
-export const withCRTokenRefreshLock = <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>) => withCrunchyRefreshLock(`${tokenFile.cr}.yml`, slot, refresh);
+export const withCRTokenRefreshLock = <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>, onSignInPending?: () => void) =>
+	withCrunchyRefreshLock(`${tokenFile.cr}.yml`, slot, refresh, onSignInPending);
 
 const loadADNToken = () => {
 	let token = loadYamlCfgFile(tokenFile.adn, true);
