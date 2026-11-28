@@ -103,7 +103,7 @@ const { default: Download } = compile(
 				};
 			},
 			async unlink(file) {
-				if (failUnlink && file.endsWith('.resume')) throw new Error('fixture exit before removing receipt');
+				if (failUnlink && file.endsWith('.resume')) throw Object.assign(new Error('fixture checkpoint is locked'), { code: 'EBUSY' });
 				await fileSystem.unlink(file);
 			}
 		},
@@ -217,13 +217,35 @@ try {
 	});
 	const complete = path.join(work, 'complete');
 	failUnlink = true;
-	await assert.rejects(download(complete, { m3u8json: signed('original') }), /fixture exit/);
-	failUnlink = false;
+	assert.equal((await download(complete, { m3u8json: signed('original') })).ok, false);
+	const completeMedia = fs.readFileSync(complete);
+	assert.equal(completeMedia.toString(), 'init|0|1|2|3|4|');
+	const completeReceipt = fs.readFileSync(`${complete}.resume`);
 	const countBefore = jobs.length;
+	const nativeBefore = nativeRequests.length;
 	assert.equal(receipt(complete).completed, 5);
+	const retry = await download(complete, { aria2c: undefined, m3u8json: signed('rotated'), override: 'y' });
+	assert.equal(retry.ok, false);
+	assert.equal(retry.parts.completed, 5);
+	assert.deepEqual(fs.readFileSync(complete), completeMedia);
+	assert.deepEqual(fs.readFileSync(`${complete}.resume`), completeReceipt);
+	failUnlink = false;
 	assert.equal((await download(complete, { m3u8json: otherQuality, override: 'c' })).ok, false);
 	assert.equal((await download(complete, { m3u8json: signed('rotated') })).ok, true);
+	assert.deepEqual(fs.readFileSync(complete), completeMedia);
+	assert(!fs.existsSync(`${complete}.resume`));
 	assert.equal(jobs.length, countBefore);
+	assert.equal(nativeRequests.length, nativeBefore);
+
+	const cleared = path.join(work, 'already-cleared');
+	const result = await download(cleared, {
+		callback({ cur, total }) {
+			if (cur === total) fs.unlinkSync(`${cleared}.resume`);
+		}
+	});
+	assert.equal(result.ok, true);
+	assert.equal(result.parts.completed, 5);
+	assert.deepEqual(fs.readFileSync(cleared), completeMedia);
 
 	for (const [native, rollbackFails, failures] of [
 		[false, false, 1],

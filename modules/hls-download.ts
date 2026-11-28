@@ -187,12 +187,6 @@ class hlsDownload {
 						console.error('The download is shorter than its saved checkpoint.');
 					} else {
 						if (actualBytes > bytes) await fs.truncate(fn, bytes);
-						if (completed === total) {
-							await fs.unlink(`${fn}.resume`);
-							this.data.parts.completed = completed;
-							return { ok: true, parts: this.data.parts };
-						}
-						console.info('Resuming from the saved media checkpoint.');
 						resumeBytes = bytes;
 						this.data.offset = completed;
 						this.data.isResume = true;
@@ -201,7 +195,15 @@ class hlsDownload {
 			} catch {
 				console.warn('Could not read or restore the media checkpoint.');
 			}
-			if (!this.data.isResume) console.warn('This media checkpoint cannot be reused. Choose overwrite to start this track again.');
+			if (this.data.isResume) {
+				if (this.data.offset === this.data.parts.total) {
+					this.data.parts.completed = this.data.offset;
+					return this.finishDownload();
+				}
+				console.info('Resuming from the saved media checkpoint.');
+			} else {
+				console.warn('This media checkpoint cannot be reused. Choose overwrite to start this track again.');
+			}
 		}
 		// ask before rewrite file
 		if (fsp.existsSync(`${fn}`) && !this.data.isResume) {
@@ -309,8 +311,18 @@ class hlsDownload {
 					downloadSpeed: data.downloadSpeed
 				});
 		}
-		// return result
-		await fs.unlink(`${fn}.resume`);
+		return this.finishDownload();
+	}
+
+	private async finishDownload() {
+		try {
+			await fs.unlink(`${this.data.outputFile}.resume`);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+				console.error('The media file is complete. AniDL could not remove its .resume file. Check file access and run the same command again.');
+				return { ok: false, parts: this.data.parts };
+			}
+		}
 		return { ok: true, parts: this.data.parts };
 	}
 	private async aria2Options(segments: Segment[], init?: Segment) {
