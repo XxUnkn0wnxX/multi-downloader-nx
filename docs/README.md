@@ -39,10 +39,10 @@ Use `--service crunchy --device {type}` **(Crunchyroll only)** to sign in. Repla
 
 Replace `SEASON_ID` with your season ID to preview the choice for episode 6. Remove `--dry-run` to download it.
 
-**Windows (Command Prompt)**
+**Windows (PowerShell; also works in Command Prompt)**
 
-```cmd
-aniDL.exe --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0 --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0 --dry-run
 ```
 
 **Linux and macOS**

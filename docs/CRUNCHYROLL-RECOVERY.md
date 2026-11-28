@@ -8,13 +8,13 @@ If Crunchyroll refuses a playback request, start by checking the account's curre
 
 ## Read-only playback status
 
-Use `--check-status` **(Crunchyroll only)** with an existing sign-in. Open a terminal in the AniDL folder and run the command for your computer.
+Use `--check-status` **(Crunchyroll only)** with an existing sign-in. Open PowerShell in the AniDL folder and run the Windows command below. It also works in Command Prompt.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --check-status
+```powershell
+.\aniDL.exe --service crunchy --check-status
 ```
 
 </details>
@@ -55,10 +55,10 @@ Add `--tsd` **(Crunchyroll only)** to check capacity before each episode. **Even
 This example previews episode 1 of a season. Replace `SEASON_ID` with your own ID and keep any video and audio options your sign-in requires.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --tsd --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --tsd --dry-run
 ```
 
 </details>
@@ -94,10 +94,10 @@ When waiting for capacity, AniDL polls about every five seconds for up to 60 sec
 Running `--service crunchy --tsd` **(Crunchyroll only)** without an episode selector closes all listed sessions, **including other viewers’ streams**. Adding `--dry-run` or `--debug` still performs the reset. To see how many sessions are active first, use the [read-only status check](#read-only-playback-status).
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --tsd
+```powershell
+.\aniDL.exe --service crunchy --tsd
 ```
 
 </details>

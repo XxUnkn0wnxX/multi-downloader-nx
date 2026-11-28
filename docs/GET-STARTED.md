@@ -15,14 +15,14 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
    - **macOS** — Choose `macos-arm64` for Apple silicon or `macos-x64` for Intel. You can check under **Apple menu → About This Mac**.
 
 2. Extract the archive into a folder you can find again. Keep the folders together. The `docs/` folder contains the guides and screenshots for offline reading.
-3. Open a terminal in the extracted folder. On Windows, double-click `cmd-here.bat` to open Command Prompt there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
-4. Choose the command for your computer. Windows Command Prompt uses `aniDL.exe`. On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
+3. Open a terminal in the extracted folder. On Windows, double-click `cmd-here.bat` to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
+4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --help
+```powershell
+.\aniDL.exe --service crunchy --help
 ```
 
 </details>
@@ -36,7 +36,7 @@ aniDL.exe --service crunchy --help
 
 </details>
 
-The Android TV and Android phone CLI commands in this guide work from Rev7 onward. From Rev9 onward, `--device web` opens a browser sign-in window and `--check-auth` checks saved sign-ins **(Crunchyroll only)**. To check your installed revision, look for the number after `Rev` in the startup banner, or run `aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
+The Android TV and Android phone CLI commands in this guide work from Rev7 onward. From Rev9 onward, `--device web` opens a browser sign-in window and `--check-auth` checks saved sign-ins **(Crunchyroll only)**. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
 
 Keep this terminal open for the commands below. If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
 
@@ -129,10 +129,10 @@ The following examples use Crunchyroll. Run each command separately and wait for
 Search for a title. Replace `Spy x Family` with the series you want.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --search "Spy x Family"
+```powershell
+.\aniDL.exe --service crunchy --search "Spy x Family"
 ```
 
 </details>
@@ -153,10 +153,10 @@ Find the series in the results. AniDL shows the series ID after `Z:` and lists i
 Replace `SEASON_ID` with the season ID you copied. AniDL lists the episodes in that season.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID
 ```
 
 </details>
@@ -177,10 +177,10 @@ AniDL prints “Episodes not selected!” after the list because this command on
 Signed in with **both Android TV and Android phone**? Run the preview below. If you used just one method, go straight to the [single-login commands](#if-you-signed-in-with-one-method).
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --dry-run
 ```
 
 </details>
@@ -201,10 +201,10 @@ The preview contacts Crunchyroll and shows the available and selected streams. I
 First check the [download tools](#download-tools) and [CDM files](../widevine/README.md). Then run the same command without `--dry-run`.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1
 ```
 
 </details>
@@ -225,42 +225,42 @@ By default, AniDL writes downloads to the `videos` folder beside the application
 These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with. Replace `SEASON_ID` and the episode number in each command. Run **Preview** first. Once the episode, video and audio look right, check the [download tools](#download-tools) and run **Download**. The download goes to `videos/` by default.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
 **Android TV only** · Preview
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv --dry-run
 ```
 
 Download
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv
 ```
 
 **Android phone only** · Preview
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream android --astream android --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream android --astream android --dry-run
 ```
 
 Download
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream android --astream android
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream android --astream android
 ```
 
 **Web sign-in or cookie import** · Preview
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
 ```
 
 Download
 
-```bat
-aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome
 ```
 
 </details>
@@ -451,10 +451,10 @@ If combining the tracks into the final file fails, AniDL keeps its input files a
 Use `--check-status` **(Crunchyroll only)** to see the current capacity and the latest recorded wait. Choose your platform below. Add `--debug` if you need more detail.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --check-status
+```powershell
+.\aniDL.exe --service crunchy --check-status
 ```
 
 </details>

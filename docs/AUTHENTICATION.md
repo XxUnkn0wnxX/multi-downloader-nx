@@ -2,7 +2,7 @@
 
 [🚀 Getting started](GET-STARTED.md) · [📺 Crunchyroll](#crunchyroll) · [🔐 HIDIVE and ADN](#hidive-and-adn)
 
-Open a terminal in your extracted AniDL folder. Under your service, choose **Windows** for Command Prompt or **Linux and macOS** for Terminal.
+Open a terminal in your extracted AniDL folder. Windows examples use PowerShell; the `.\aniDL.exe` command also works in Command Prompt. Choose **Linux and macOS** for Terminal.
 
 ## Crunchyroll
 
@@ -19,10 +19,10 @@ Already have a [browser cookie](#browser-cookie), or prefer to use only one devi
 Use `--device androidtv` **(Crunchyroll only)** for Android TV video or audio. Leave the terminal open while you enter the activation code in your browser.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --device androidtv
+```powershell
+.\aniDL.exe --service crunchy --device androidtv
 ```
 
 </details>
@@ -51,10 +51,10 @@ Use `--device android` **(Crunchyroll only)** for phone or tablet streams. From 
 Keep the versioned Electron ZIP beside AniDL (in `lib/` for a source build). Leave it zipped. The first phone or web sign-in unpacks it into `electron-runtime/` in the same folder. AniDL needs write access for setup and reuses the runtime on later sign-ins.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --device android
+```powershell
+.\aniDL.exe --service crunchy --device android
 ```
 
 </details>
@@ -82,10 +82,10 @@ From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to
 On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --device web
+```powershell
+.\aniDL.exe --service crunchy --device web
 ```
 
 </details>
@@ -105,18 +105,18 @@ To import an existing session, use `--token` **(Crunchyroll only)** with **one**
 - **Have the value itself?** Replace `YOUR_COOKIE_VALUE` with your own `etp_rt` value.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
 **Cookies file**
 
-```bat
-aniDL.exe --service crunchy --token "cookies.txt"
+```powershell
+.\aniDL.exe --service crunchy --token "cookies.txt"
 ```
 
 **Cookie value**
 
-```bat
-aniDL.exe --service crunchy --token "YOUR_COOKIE_VALUE"
+```powershell
+.\aniDL.exe --service crunchy --token "YOUR_COOKIE_VALUE"
 ```
 
 </details>
@@ -151,10 +151,10 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
-```bat
-aniDL.exe --service crunchy --check-auth
+```powershell
+.\aniDL.exe --service crunchy --check-auth
 ```
 
 </details>
@@ -177,18 +177,18 @@ Exit status 0 means all three sessions passed. Status 1 means at least one is mi
 HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL will ask for your username or email, then your password.
 
 <details>
-<summary>🪟 Windows — Command Prompt</summary>
+<summary>🪟 Windows — PowerShell</summary>
 
 **HIDIVE**
 
-```bat
-aniDL.exe --service hidive --auth
+```powershell
+.\aniDL.exe --service hidive --auth
 ```
 
 **ADN**
 
-```bat
-aniDL.exe --service adn --auth
+```powershell
+.\aniDL.exe --service adn --auth
 ```
 
 </details>
