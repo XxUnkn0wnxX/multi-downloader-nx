@@ -102,6 +102,8 @@ test.*
 updates.json
 updates.json.*.tmp
 archive.json
+archive.json.*.tmp
+archive.json*.lock
 guistate.json
 /config/setup.json
 /logs/

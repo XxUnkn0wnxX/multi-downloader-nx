@@ -3088,7 +3088,7 @@ export default class Crunchy implements ServiceClass {
 					console.info('Skipping mux');
 				}
 				if (!isSeries) {
-					downloaded(
+					await downloaded(
 						{
 							service: 'crunchy',
 							type: 's'
@@ -3097,7 +3097,7 @@ export default class Crunchy implements ServiceClass {
 						[data.e]
 					);
 				} else {
-					downloaded(
+					await downloaded(
 						{
 							service: 'crunchy',
 							type: 'srz'

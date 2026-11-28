@@ -100,7 +100,9 @@ Use the main authentication endpoint first for device-code sign-in, with one war
 
 Store Android TV, Android phone and web sessions in separate blocks in `config/cr_token.yml`. Migrate flat files when saving, preserving the previous login. Write owner-only files atomically and serialize refreshes per session type. A refresh preserves the slot’s account and retries a busy local save with the same token. A fresh `--device` or `--token` sign-in can change the account. The `--vstream` and `--astream` options **(Crunchyroll only)** select the session used for each endpoint through discovery and final playback. Require the same account for mixed requests and keep each playback token bound to its original session and content ID.
 
-A real `--device` sign-in **(Crunchyroll only)** excludes new Crunchyroll operations and token refreshes using the same config. An existing download can continue with its current credentials. Keep the lock through save or cancellation, and recover it on the next Crunchyroll operation if its owner process has exited. Local help and dry-run previews do not acquire the sign-in lock.
+The CLI allows one running command per service for the current OS user, including commands launched from different install or output folders. Acquire the service lock before loading logs or provider configuration. A second command for that service exits with an error. Other services can run concurrently and rotate their own `logs/<service>/latest.log`. The next command can reclaim its service lock after the owner exits.
+
+A real `--device` sign-in **(Crunchyroll only)** also excludes token refreshes using the same config. Keep the sign-in lock through save or cancellation, and recover it on the next Crunchyroll operation if its owner process has exited. Local help and dry-run previews do not acquire the sign-in lock.
 
 `--service crunchy --check-auth` refreshes each saved Android TV, Android phone and web session and verifies the profile. Run it by itself. Preview and download check the selected sessions before quality discovery and playback, including subtitles and multi-dub passes. Both paths allow up to three refresh requests per saved session with a one-second wait between temporary failures. For TV sessions issued by `www`, two eligible failures there allow beta on the third request. Stop on rate limits or confirmed rejection and keep the tighter discovery budget for `--qall`. On cancellation, save a completed refresh when its owner is confirmed and stop before starting playback. See [checking saved Crunchyroll sign-ins](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins).
 
@@ -186,7 +188,7 @@ Build the final output map after existing timing analysis, independently of acqu
 
 ### Download archive
 
-Archive replay checks only the selected service and exits with a short notice if it has no entries. Completed episodes are stored under the Crunchyroll season or series, the HIDIVE season, or the ADN show. Replaying the collection skips its recorded episodes. Older HIDIVE or ADN entries can contain an episode ID in place of a collection ID. AniDL leaves those entries available for manual review. [CLI reference](ARGUMENTS.md#--downloadarchive)
+Archive replay checks only the selected service and exits with a short notice if it has no entries. Completed episodes are stored under the Crunchyroll season or series, the HIDIVE season, or the ADN show. All services share `config/archive.json` and take turns updating it. Replaying the collection skips its recorded episodes. Older HIDIVE or ADN entries can contain an episode ID in place of a collection ID. AniDL leaves those entries available for manual review. [CLI reference](ARGUMENTS.md#--downloadarchive)
 
 ### Preserve inputs when muxing fails
 

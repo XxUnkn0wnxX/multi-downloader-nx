@@ -3735,6 +3735,7 @@ try {
 				path.join(root, 'index.ts'),
 				(id) => {
 					if (id === './modules/module.crunchy-phone-runtime') return {};
+					if (id === './modules/module.service-instance') return { claimServiceInstance: () => {} };
 					if (id === './modules/log') return { console: fakeConsole };
 					if (id === './package.json') return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 					if (id === './modules/module.fork-display') return forkDisplay;

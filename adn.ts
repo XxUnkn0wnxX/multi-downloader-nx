@@ -487,7 +487,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 			}
 			const showId = data.show?.id;
 			if (Number.isSafeInteger(showId) && showId > 0) {
-				downloaded({ service: 'adn', type: 's' }, String(showId), [data.shortNumber]);
+				await downloaded({ service: 'adn', type: 's' }, String(showId), [data.shortNumber]);
 			}
 			return { isOk: res, value: undefined };
 		}

@@ -47,6 +47,8 @@ On pushes and pull requests targeting `develop` or `main`, **Tests** runs every 
 
 For a control build, open **Actions → Tests → Run workflow**, select `develop` or `main`, and pick one **Optional CLI package**. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
 
+For Windows x64, the archive is available as soon as the build uploads it. Check the following **Test packaged Windows sign-in** job for the result on Windows. It opens the Android and web sign-in windows on an exFAT volume with synthetic inputs and checks first-use extraction and runtime reuse. Account sign-in and a full episode download require separate verification.
+
 GitHub requires sign-in to download an Actions artifact. For a public run, testers can replace `github.com` in the run URL with `nightly.link` to download it without an account. [GitHub artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [nightly.link](https://nightly.link/)
 
 Leave **Optional CLI package** at `none` for tests only. A passing ordinary run on `main` can trigger [Nightly publication](#publish-a-nightly-release).

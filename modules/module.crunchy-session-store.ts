@@ -172,7 +172,7 @@ function removeAbandonedLock(lock: string): void {
 	removeEmptyLockDirectory(lock);
 }
 
-function releaseOwnerLock(lock: string, owner: string): void {
+export function releaseOwnerLock(lock: string, owner: string): void {
 	try {
 		fs.unlinkSync(path.join(lock, owner));
 		removeEmptyLockDirectory(lock);
@@ -218,7 +218,7 @@ function publishOwnerLock(staging: string, lock: string, windowsLegacy: boolean)
 	if (result.status !== 0) throw Object.assign(new Error('Cannot publish lock'), { code: 'EACCES' });
 }
 
-function acquireOwnerLock(file: string, lock: string, legacyWriteLock = false): { owner: string } | 'busy' | undefined {
+export function acquireOwnerLock(file: string, lock: string, legacyWriteLock = false): { owner: string } | 'busy' | undefined {
 	const owner = `${process.pid}-${randomUUID()}`;
 	const stagingRoot = `${file}.staging.lock`;
 	const windowsLegacy = process.platform === 'win32' && legacyWriteLock;

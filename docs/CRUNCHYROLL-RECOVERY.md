@@ -2,7 +2,7 @@
 
 [🚀 Getting started](GET-STARTED.md) · [🔑 Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll) · [📖 CLI options](ARGUMENTS.md)
 
-If Crunchyroll refuses a playback request, start by checking the account's current playback status. AniDL can show the available capacity and any recently recorded wait without starting playback or closing sessions.
+If Crunchyroll gives a retry time, let that wait expire before making another request. If the reason for a playback refusal is unclear, AniDL can show the account's available capacity and any recently recorded wait without starting playback or closing sessions.
 
 [Check status](#read-only-playback-status) · [Check before episodes](#episode-capacity-checks) · [Close active sessions](#explicit-standalone-reset) · [Retry limits](#retry-and-time-limits)
 
@@ -20,7 +20,7 @@ Use `--check-status` **(Crunchyroll only)** with an existing sign-in. Open Power
 </details>
 
 <details>
-<summary>🐧 Linux — Terminal</summary>
+<summary>💻 Linux and macOS — Terminal</summary>
 
 ```sh
 ./aniDL --service crunchy --check-status
@@ -64,7 +64,7 @@ This example previews episode 1 of a season. Replace `SEASON_ID` with your own I
 </details>
 
 <details>
-<summary>🐧 Linux — Terminal</summary>
+<summary>💻 Linux and macOS — Terminal</summary>
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --tsd --dry-run
@@ -103,7 +103,7 @@ Running `--service crunchy --tsd` **(Crunchyroll only)** without an episode sele
 </details>
 
 <details>
-<summary>🐧 Linux — Terminal</summary>
+<summary>💻 Linux and macOS — Terminal</summary>
 
 ```sh
 ./aniDL --service crunchy --tsd

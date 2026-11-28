@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import output from 'node:console';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(import.meta.url);
+const [directory, service, sharedData] = process.argv.slice(2);
+if (directory) {
+	// Keep the real account's AniDL state out of the fixture.
+	os.userInfo = () => ({ homedir: directory });
+	if (sharedData) {
+		process.env.contentDirectory = sharedData;
+		process.env.isGUI = 'false';
+		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', '--addArchive', '-s', '1234'];
+		await import('../index.ts');
+	} else {
+		const require = createRequire(import.meta.url);
+		require('tsx/cjs');
+		const { claimServiceInstance } = require('../modules/module.service-instance.ts');
+		process.on('message', (command) => {
+			if (command === 'exit') process.exit(0);
+			try {
+				claimServiceInstance(service);
+				process.send('claimed');
+			} catch (error) {
+				process.send(error.message);
+			}
+		});
+		process.send('ready');
+	}
+} else {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-instance-test-'));
+	const lock = path.join(home, '.anidl', 'service-instances', 'crunchy.lock');
+	const children = [];
+	async function start(provider, profile = home) {
+		const child = fork(script, [profile, provider], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+		children.push(child);
+		assert.equal((await once(child, 'message'))[0], 'ready');
+		return child;
+	}
+	async function claim(child) {
+		const reply = once(child, 'message');
+		child.send('claim');
+		return (await reply)[0];
+	}
+	async function stop(child, signal) {
+		const exited = once(child, 'exit');
+		if (signal) child.kill(signal);
+		else child.send('exit');
+		await exited;
+	}
+	try {
+		const first = await start('crunchy');
+		const second = await start('crunchy');
+		const claims = await Promise.all([claim(first), claim(second)]);
+		assert.equal(claims.filter((value) => value === 'claimed').length, 1);
+		const winner = claims[0] === 'claimed' ? first : second;
+		const other = winner === first ? second : first;
+		assert.match(
+			claims.find((value) => value !== 'claimed'),
+			/Another AniDL instance/
+		);
+		assert.match(fs.readdirSync(lock)[0], new RegExp('^' + winner.pid + '-'));
+		assert.equal(await claim(await start('hidive')), 'claimed');
+
+		await stop(winner, 'SIGKILL');
+		assert.equal(fs.existsSync(lock), true, 'forced exit leaves the owner marker');
+		assert.equal(await claim(other), 'claimed', 'the next command recovers from a dead owner');
+		assert.match(fs.readdirSync(lock)[0], new RegExp('^' + other.pid + '-'));
+		await stop(other);
+		assert.equal(fs.existsSync(lock), false, 'normal exit releases the lock');
+
+		const badHome = path.join(home, 'not-a-directory');
+		fs.writeFileSync(badHome, '');
+		assert.match(await claim(await start('adn', badHome)), /Cannot create.*lock/);
+
+		const data = path.join(home, 'shared-data');
+		const logs = path.join(data, 'logs');
+		const profile = path.join(home, 'cli-profile');
+		for (const provider of ['crunchy', 'hidive']) {
+			fs.mkdirSync(path.join(logs, provider), { recursive: true });
+			fs.writeFileSync(path.join(logs, provider, 'latest.log'), `previous ${provider}\n`);
+		}
+		fs.writeFileSync(path.join(logs, 'latest.log'), 'previous shared log\n');
+		const exits = ['crunchy', 'hidive'].map((provider) => {
+			const child = fork(script, [profile, provider, data], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+			children.push(child);
+			return once(child, 'exit');
+		});
+		assert.deepEqual(await Promise.all(exits), [
+			[0, null],
+			[0, null]
+		]);
+		assert.equal(fs.readFileSync(path.join(logs, 'latest.log'), 'utf8'), 'previous shared log\n');
+		for (const provider of ['crunchy', 'hidive']) {
+			const files = fs.readdirSync(path.join(logs, provider)).filter((name) => name !== 'latest.log');
+			assert.equal(files.length, 1);
+			assert.equal(fs.readFileSync(path.join(logs, provider, files[0]), 'utf8'), `previous ${provider}\n`);
+			assert.match(fs.readFileSync(path.join(logs, provider, 'latest.log'), 'utf8'), /Added 1234/);
+		}
+		const archive = JSON.parse(fs.readFileSync(path.join(data, 'config', 'archive.json'), 'utf8'));
+		assert.deepEqual(archive.crunchy.s, [{ id: '1234', already: [] }]);
+		assert.deepEqual(archive.hidive.s, [{ id: '1234', already: [] }]);
+		output.log('Service instance cross-process checks passed');
+	} finally {
+		await Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => stop(child, 'SIGKILL')));
+		fs.rmSync(home, { recursive: true, force: true });
+	}
+}

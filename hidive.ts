@@ -41,10 +41,10 @@ import { canDecrypt, getKeysWVD, cdm, getKeysPRD } from './modules/cdm';
 import { FetchParams } from './modules/module.fetch';
 import { KeyContainer } from 'widevine';
 
-function recordArchivedEpisode(episode: NewHidiveEpisodeExtra) {
+async function recordArchivedEpisode(episode: NewHidiveEpisodeExtra) {
 	const seasonId = episode.episodeInformation?.season;
 	if (Number.isSafeInteger(seasonId) && seasonId > 0) {
-		downloaded({ service: 'hidive', type: 's' }, String(seasonId), [String(episode.episodeInformation.episodeNumber)]);
+		await downloaded({ service: 'hidive', type: 's' }, String(seasonId), [String(episode.episodeInformation.episodeNumber)]);
 	}
 }
 
@@ -711,7 +711,7 @@ export default class Hidive implements ServiceClass {
 			} else {
 				console.info('Skipping mux');
 			}
-			recordArchivedEpisode(selectedEpisode);
+			await recordArchivedEpisode(selectedEpisode);
 			return { isOk: res, value: undefined };
 		}
 	}
@@ -799,7 +799,7 @@ export default class Hidive implements ServiceClass {
 			} else {
 				console.info('Skipping mux');
 			}
-			recordArchivedEpisode(selectedEpisode);
+			await recordArchivedEpisode(selectedEpisode);
 			return { isOk: res, value: undefined };
 		}
 	}

@@ -2,26 +2,32 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import process from 'node:process';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const nativeRequire = createRequire(import.meta.url);
 const filename = path.join(root, 'modules/module.downloadArchive.ts');
+const nativeRequire = createRequire(filename);
+nativeRequire('tsx/cjs');
+const { acquireOwnerLock, releaseOwnerLock } = nativeRequire('./module.crunchy-session-store.ts');
 const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
 }).outputText;
 
-function loadArchive(directory) {
+function loadArchive(directory, archiveFs = fs) {
 	const module = { exports: {} };
 	vm.runInNewContext(
 		compiled,
 		{
 			module,
 			exports: module.exports,
-			require: (id) => (id === './module.cfg-loader' ? { workingDir: directory } : nativeRequire(id)),
+			require: (id) => {
+				if (id === './module.cfg-loader') return { workingDir: directory };
+				return id === 'fs' ? archiveFs : nativeRequire(id);
+			},
 			__dirname: path.dirname(filename),
 			__filename: filename
 		},
@@ -31,11 +37,11 @@ function loadArchive(directory) {
 }
 
 const snapshot = (value) => JSON.parse(JSON.stringify(value));
-const withArchive = (fn) => {
+const withArchive = async (fn) => {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-download-archive-'));
 	fs.mkdirSync(path.join(directory, 'config'));
 	try {
-		fn(loadArchive(directory), path.join(directory, 'config/archive.json'));
+		await fn(loadArchive(directory), path.join(directory, 'config/archive.json'));
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
@@ -43,12 +49,12 @@ const withArchive = (fn) => {
 const writeArchive = (archiveFile, data) => fs.writeFileSync(archiveFile, JSON.stringify(data, null, 4));
 const readArchive = (archiveFile) => JSON.parse(fs.readFileSync(archiveFile, 'utf8'));
 
-withArchive((archive) => {
+await withArchive((archive) => {
 	for (const service of ['crunchy', 'hidive', 'adn']) assert.deepEqual(snapshot(archive.makeCommand(service)), [], `${service} handles a missing archive`);
 });
 
 for (const content of ['', '{ malformed nonempty JSON']) {
-	withArchive((archive, archiveFile) => {
+	await withArchive((archive, archiveFile) => {
 		fs.writeFileSync(archiveFile, content);
 		if (content)
 			assert.throws(
@@ -61,7 +67,7 @@ for (const content of ['', '{ malformed nonempty JSON']) {
 	});
 }
 
-withArchive((archive, archiveFile) => {
+await withArchive((archive, archiveFile) => {
 	const existing = { crunchy: { s: [{ id: '120', already: ['4'] }], srz: [{ id: '901', already: ['3'] }] } };
 	writeArchive(archiveFile, existing);
 	assert.deepEqual(snapshot(archive.makeCommand('hidive')), [], 'a missing provider is empty when another provider has entries');
@@ -77,13 +83,13 @@ for (const [service, data] of [
 	['crunchy', { crunchy: {} }],
 	['crunchy', { crunchy: { s: [], srz: [] } }]
 ]) {
-	withArchive((archive, archiveFile) => {
+	await withArchive((archive, archiveFile) => {
 		writeArchive(archiveFile, data);
 		assert.deepEqual(snapshot(archive.makeCommand(service)), [], `${service} handles an empty service shape ${JSON.stringify(data)}`);
 	});
 }
 
-withArchive((archive, archiveFile) => {
+await withArchive(async (archive, archiveFile) => {
 	const initial = {
 		hidive: {
 			s: [
@@ -100,11 +106,11 @@ withArchive((archive, archiveFile) => {
 	};
 	writeArchive(archiveFile, initial);
 
-	archive.downloaded({ service: 'hidive', type: 's' }, '1', ['4']);
-	archive.addToArchive({ service: 'hidive', type: 's' }, '120');
-	archive.downloaded({ service: 'hidive', type: 's' }, '120', ['4']);
-	archive.downloaded({ service: 'hidive', type: 's' }, '120', ['4']);
-	archive.addToArchive({ service: 'hidive', type: 's' }, '120');
+	await archive.downloaded({ service: 'hidive', type: 's' }, '1', ['4']);
+	await archive.addToArchive({ service: 'hidive', type: 's' }, '120');
+	await archive.downloaded({ service: 'hidive', type: 's' }, '120', ['4']);
+	await archive.downloaded({ service: 'hidive', type: 's' }, '120', ['4']);
+	await archive.addToArchive({ service: 'hidive', type: 's' }, '120');
 
 	const finalData = readArchive(archiveFile);
 	assert.deepEqual(
@@ -135,9 +141,9 @@ withArchive((archive, archiveFile) => {
 		{ but: true, all: false, service: 'hidive', e: '4', s: '1' },
 		{ but: true, all: false, service: 'hidive', e: '4', s: '120' }
 	]);
-	archive.addToArchive({ service: 'crunchy', type: 's' }, 'new-season');
-	archive.addToArchive({ service: 'crunchy', type: 'srz' }, 'new-series');
-	archive.addToArchive({ service: 'crunchy', type: 's' }, 'new-season');
+	await archive.addToArchive({ service: 'crunchy', type: 's' }, 'new-season');
+	await archive.addToArchive({ service: 'crunchy', type: 'srz' }, 'new-series');
+	await archive.addToArchive({ service: 'crunchy', type: 's' }, 'new-season');
 	assert.deepEqual(
 		readArchive(archiveFile).crunchy,
 		{
@@ -152,4 +158,42 @@ withArchive((archive, archiveFile) => {
 		},
 		'Crunchyroll add-archive retains both existing lists and deduplicates repeated season/series additions'
 	);
+});
+
+await withArchive(async (archive, archiveFile) => {
+	writeArchive(archiveFile, {});
+	if (process.platform !== 'win32') fs.chmodSync(archiveFile, 0o600);
+	const lock = `${archiveFile}.lock`;
+	const acquired = acquireOwnerLock(archiveFile, lock);
+	assert.ok(acquired?.owner, 'another writer owns the archive lock');
+	const pending = archive.downloaded({ service: 'hidive', type: 's' }, '2', ['2']);
+	try {
+		assert.deepEqual(readArchive(archiveFile), {}, 'the writer waits for the archive lock');
+		writeArchive(archiveFile, { crunchy: { s: [{ id: '1', already: ['1'] }] } });
+	} finally {
+		releaseOwnerLock(lock, acquired.owner);
+		await pending;
+	}
+	assert.deepEqual(readArchive(archiveFile), {
+		crunchy: { s: [{ id: '1', already: ['1'] }] },
+		hidive: { s: [{ id: '2', already: ['2'] }] }
+	});
+	if (process.platform !== 'win32') assert.equal(fs.statSync(archiveFile).mode & 0o777, 0o600);
+});
+
+await withArchive(async (archive, archiveFile) => {
+	const before = { crunchy: { s: [{ id: '1', already: ['1'] }] } };
+	writeArchive(archiveFile, before);
+	const config = path.dirname(archiveFile);
+	const { addToArchive } = loadArchive(path.dirname(config), {
+		...fs,
+		renameSync() {
+			throw new Error('Could not publish archive');
+		}
+	});
+	await assert.rejects(addToArchive({ service: 'hidive', type: 's' }, '2'), /Could not publish archive/);
+	assert.deepEqual(readArchive(archiveFile), before);
+	assert.deepEqual(fs.readdirSync(config), ['archive.json'], 'failed publication clears the lock and temporary file');
+	await archive.addToArchive({ service: 'hidive', type: 's' }, '2');
+	assert.deepEqual(readArchive(archiveFile).hidive.s, [{ id: '2', already: [] }]);
 });

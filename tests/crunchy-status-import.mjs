@@ -18,7 +18,7 @@ const nativeRequire = createRequire(import.meta.url);
 const transformed = new Map();
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
-async function run(args, { exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false } = {}) {
+async function run(args, { exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false, instanceBusy = false } = {}) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-status-import-'));
 	const originalExitCode = process.exitCode;
 	const originalStdoutWrite = process.stdout.write;
@@ -67,6 +67,12 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 				);
 			const localRequire = (id) => {
 				if (id === './log' || id === './modules/log') return { console: logger };
+				if (id === './modules/module.service-instance')
+					return {
+						claimServiceInstance: () => {
+							if (instanceBusy) throw new Error('Another AniDL instance is using crunchy. Wait for it to finish and try again.');
+						}
+					};
 				if (id === 'undici')
 					return {
 						Agent: class {},
@@ -137,6 +143,11 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
 		}
+		if (instanceBusy) {
+			assert.match(messages.join('\n'), /Another AniDL instance/);
+			for (const file of ['modules/log.ts', 'modules/module.app-args.ts', 'modules/module.cfg-loader.ts', 'crunchy.ts'])
+				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before busy rejection: ${file}`);
+		}
 		if (authReport) {
 			for (const label of ['Android TV', 'Android phone', 'Browser cookie']) {
 				assert(messages.some((message) => message.includes(label + ': Not present')));
@@ -150,6 +161,7 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 	}
 }
 
+await run(['--service', 'crunchy', '--check-status'], { instanceBusy: true });
 await run(['--service', 'crunchy', '--check-status']);
 // No arguments and a help flag alone always show general help, regardless of saved defaults.
 await run([], { exitCode: 0, page: /Usage:/ });

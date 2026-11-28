@@ -14,6 +14,8 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
    - **Linux** — Choose `linux-x64` or `linux-arm64` to match your processor. For Alpine Linux, choose the matching `alpine` archive.
    - **macOS** — Choose `macos-arm64` for Apple silicon or `macos-x64` for Intel. You can check under **Apple menu → About This Mac**.
 
+   To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux.
+
 2. Extract the archive into a folder you can find again. Keep the folders together. The `docs/` folder contains the guides and screenshots for offline reading.
 3. Open a terminal in the extracted folder. On Windows, double-click `cmd-here.bat` to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
 4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
@@ -38,7 +40,9 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
 
 The Android TV and Android phone CLI commands in this guide work from Rev7 onward. From Rev9 onward, `--device web` opens a browser sign-in window and `--check-auth` checks saved sign-ins **(Crunchyroll only)**. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
 
-Keep this terminal open for the commands below. If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
+Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
+
+If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
 
 These examples use the standalone CLI. If you built from source, use `node lib/index.js` from your checkout in place of `aniDL.exe` or `./aniDL`. See [Build from source](DEVELOPMENT.md#build-from-source).
 
@@ -312,6 +316,7 @@ Download
 - **The Android TV code expired.** Run the Android TV command again and use the new code.
 - **The browser cookie file cannot be read.** Check the filename and path, then follow [Browser cookie](AUTHENTICATION.md#browser-cookie) to provide the file or cookie value again.
 - **Your selected dub is unavailable.** Choose an available audio language using `--dubLang` or use `--allDubs` for the dubs available for each episode. Both options apply to Crunchyroll selections.
+- **Crunchyroll reports a rate limit (HTTP 429).** If the message gives a wait in seconds or a local retry time, wait until it expires before repeating the command. [Playback retry limits](CRUNCHYROLL-RECOVERY.md#retry-and-time-limits)
 
 A valid saved login is reused across episodes and dubs. For playback capacity and retry information, see [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).
 
@@ -321,7 +326,7 @@ For encrypted streams, place your device files in `widevine/` or `playready/` be
 
 ## Set defaults and output paths
 
-Edit `config/cli-defaults.yml` to save options for later commands. The [CLI reference](ARGUMENTS.md) lists the settings and their defaults. Use the `astream` setting **(Crunchyroll only)** to choose an audio endpoint. For example, you can set an endpoint and dub languages:
+Edit `config/cli-defaults.yml` to save options for later commands. If `config/cli-defaults.user.yml` exists, AniDL reads that file instead. The [CLI reference](ARGUMENTS.md) lists the settings and their defaults. This example selects the Android audio endpoint and requests Japanese and English dubs on Crunchyroll.
 
 ```yaml
 astream: "android"
@@ -433,6 +438,8 @@ Crunchyroll's automatic default flags take precedence over `defaultAudio` and `d
 </details>
 
 ### Keeping source files and retrying failures
+
+When running different services at the same time, give their outputs distinct filenames if you customize the filename template.
 
 If combining the tracks into the final file fails, AniDL keeps its input files and leaves the download unmarked. Use `--nocleanup` to keep the separate tracks after a successful download too.
 

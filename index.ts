@@ -4,6 +4,7 @@ import packageJson from './package.json';
 import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
 import { cliServices } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
+import { claimServiceInstance } from './modules/module.service-instance';
 
 (async () => {
 	const raw = process.argv.slice(2);
@@ -29,6 +30,13 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 			const example = raw.length === 1 && (first === '--device' || first === '--token' || first === '--check-auth') ? first : '--help';
 			global.console.error(`${message} For example:\n  ${cliInvocation()} --service crunchy ${example}`);
 		}
+		process.exitCode = 1;
+		return;
+	}
+	try {
+		claimServiceInstance(selectedService);
+	} catch (error) {
+		global.console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;
 		return;
 	}
@@ -99,7 +107,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		if (argv.service === 'crunchy') {
 			if (argv.s === undefined && argv.series === undefined) return console.error('`-s` or `--srz` not found');
 			if (argv.s && argv.series) return console.error('Both `-s` and `--srz` found');
-			addToArchive(
+			await addToArchive(
 				{
 					service: 'crunchy',
 					type: argv.s === undefined ? 'srz' : 's'
@@ -109,7 +117,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 			console.info('Added %s to the downloadArchive list', argv.s === undefined ? argv.series : argv.s);
 		} else if (argv.service === 'hidive') {
 			if (argv.s === undefined) return console.error('`-s` not found');
-			addToArchive(
+			await addToArchive(
 				{
 					service: 'hidive',
 					//type: argv.s === undefined ? 'srz' : 's'

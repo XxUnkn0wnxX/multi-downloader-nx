@@ -2,8 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import { workingDir } from './module.cfg-loader';
 import log4js from 'log4js';
+import { cliServices } from './module.args';
+import { leadingCliService } from './module.crunchy-cli-auth';
 
-const logFolder = path.join(workingDir, 'logs');
+const service = process.env.isGUI === 'true' ? undefined : leadingCliService(process.argv.slice(2));
+const logFolder = path.join(workingDir, 'logs', service && cliServices.includes(service) ? service : '');
 const latest = path.join(logFolder, 'latest.log');
 
 const makeLogFolder = () => {

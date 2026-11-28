@@ -12,7 +12,7 @@ With the default settings, complete [Android TV sign-in](#android-tv) for video 
 
 Already have a [browser cookie](#browser-cookie), or prefer to use only one device login? Pick that method here, then use its matching video and audio options in [Getting Started](GET-STARTED.md#choose-your-sign-in).
 
-**Sign in one device at a time.** Finish sign-in or press Ctrl-C in its terminal before starting another Crunchyroll command. A download already in progress can continue with its current login. If AniDL crashes during sign-in, the next Crunchyroll command clears the lock once the sign-in process has exited.
+**Sign in one device at a time.** Let any running Crunchyroll CLI command finish before starting sign-in. Finish sign-in or press Ctrl-C in its terminal before starting your download. If AniDL crashes, the next Crunchyroll command can reclaim the lock once the owning process has exited.
 
 ### Android TV
 

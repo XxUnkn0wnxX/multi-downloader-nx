@@ -66,6 +66,8 @@ After parsing, AniDL exchanges the cookie with Crunchyroll and requires both pro
 
 ## A sign-in or save stays busy
 
+If the CLI says another AniDL instance is using `crunchy`, wait for that command to finish or press Ctrl-C in its terminal. On the next run AniDL checks the recorded PID and reclaims the service lock if that process has exited.
+
 Device sign-in, refresh and session-file writes record the owning process ID. A later operation clears a lock when its owner has exited. A lock can also stay busy if the config folder is unwritable or an older AniDL version left a plain `.lock` file without an owner ID. In that case, close every AniDL process using that config, check folder permissions, and remove only the confirmed leftover lock. Keep `cr_token.yml`, which holds the saved sessions.
 
 ## Checking a provider change
@@ -77,6 +79,7 @@ Run these checks from the repository root after installing its dependencies.
 ```sh
 node tests/crunchy-token-input.mjs
 node tests/crunchy-signin-lock.mjs
+node tests/service-instance.mjs
 node tests/crunchy-oauth-errors.mjs
 node tests/crunchy-qall-args.mjs
 node tests/crunchy-status-import.mjs
