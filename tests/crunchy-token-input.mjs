@@ -2312,10 +2312,18 @@ try {
 					if (id === 'node:os') return { homedir: () => path.join(home, 'old-user-home'), release: () => '20.6.0' };
 					if (id === 'node:child_process')
 						return {
-							execFile: (_command, args, _options, callback) => {
+							execFile: (command, args, options, callback) => {
 								if (args[0] === '-v') return callback(null, '', '');
 								extractions++;
-								const destination = args.at(-1);
+								const windows = fixture.platform === 'win32';
+								if (windows) {
+									assert.equal(path.basename(command), 'powershell.exe');
+									assert(args.includes('-NonInteractive') && args.includes('-NoProfile'));
+									assert.match(args.at(-1), /Expand-Archive -LiteralPath .\/runtime\.zip -DestinationPath .\/runtime -ErrorAction Stop/);
+									assert(fs.existsSync(path.join(options.cwd, 'runtime.zip')));
+									assert(!args.join(' ').includes(options.cwd));
+								}
+								const destination = windows ? path.join(options.cwd, 'runtime') : args.at(-1);
 								const executablePath = path.join(destination, fixture.executable);
 								fs.mkdirSync(path.dirname(executablePath), { recursive: true });
 								fs.writeFileSync(executablePath, `installed ${fixture.platform}`, { mode: 0o700 });
@@ -2398,7 +2406,7 @@ try {
 						return {
 							execFile: (_command, args, _options, callback) => {
 								extractions++;
-								const destination = args.at(-1);
+								const destination = path.join(_options.cwd, 'runtime');
 								fs.writeFileSync(path.join(destination, 'electron.exe'), 'new windows executable', { mode: 0o700 });
 								callback(null, '', '');
 							}

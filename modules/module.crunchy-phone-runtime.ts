@@ -189,7 +189,9 @@ async function installationState(directory: string, executable: string, digest: 
 			})
 		: undefined;
 	if (!marker || !/^[a-f0-9]{64}$/.test(marker)) {
-		throw runtimeError(`AniDL found an existing electron-runtime folder it did not create. Move it outside the AniDL folder, then retry sign-in. It was left unchanged:\n${directory}`);
+		throw runtimeError(
+			`AniDL found an existing electron-runtime folder it did not create. Move it outside the AniDL folder, then retry sign-in. It was left unchanged:\n${directory}`
+		);
 	}
 	return marker === digest && (await executableExists(executable)) ? 'ready' : 'replace';
 }
@@ -217,7 +219,11 @@ export async function resolvePhoneRuntime(): Promise<string> {
 	const executableName = mac ? 'Electron.app/Contents/MacOS/Electron' : windows ? 'electron.exe' : 'electron';
 	const executable = join(installed, executableName);
 	const systemRoot = launchEnv.SystemRoot;
-	const extractor = mac ? '/usr/bin/ditto' : windows ? join(systemRoot && isAbsolute(systemRoot) ? systemRoot : 'C:\\Windows', 'System32', 'tar.exe') : 'unzip';
+	const extractor = mac
+		? '/usr/bin/ditto'
+		: windows
+			? join(systemRoot && isAbsolute(systemRoot) ? systemRoot : 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+			: 'unzip';
 	let staging: string | undefined;
 	try {
 		if ((await installationState(installed, executable, asset.digest)) === 'ready') return executable;
@@ -238,9 +244,13 @@ export async function resolvePhoneRuntime(): Promise<string> {
 			await downloadArchive(asset, archive);
 		}
 		await mkdir(unpacked, { mode: 0o700 });
-		const args = mac ? ['-x', '-k', archive, unpacked] : windows ? ['-xf', archive, '-C', unpacked] : ['-q', archive, '-d', unpacked];
+		const args = mac
+			? ['-x', '-k', archive, unpacked]
+			: windows
+				? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath ./runtime.zip -DestinationPath ./runtime -ErrorAction Stop']
+				: ['-q', archive, '-d', unpacked];
 		process.stdout.write('Extracting the Crunchyroll sign-in runtime.\n');
-		await exec(extractor, args, { timeout: 120_000, windowsHide: true, env: launchEnv });
+		await exec(extractor, args, { cwd: staging, timeout: 120_000, windowsHide: true, env: launchEnv });
 		if (!(await executableExists(join(unpacked, executableName)))) throw new Error('Runtime executable missing');
 		await writeFile(join(unpacked, runtimeMarker), asset.digest, { flag: 'wx', mode: 0o600 });
 		const previous = join(staging, 'previous');
