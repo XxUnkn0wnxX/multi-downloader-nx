@@ -46,7 +46,9 @@ aniDL.exe --service crunchy --device androidtv
 
 ### Android phone or tablet
 
-Use `--device android` **(Crunchyroll only)** for phone or tablet streams. From Rev9 onward, supported Windows, macOS and glibc Linux desktop builds include the sign-in window. Linux also needs `unzip`. If the bundled runtime archive is missing or corrupt, AniDL downloads a verified copy. On Alpine or headless Linux, use [Android TV](#android-tv) or [import a browser cookie](#browser-cookie).
+Use `--device android` **(Crunchyroll only)** for phone or tablet streams. From Rev9 onward, supported Windows, macOS and glibc Linux desktop builds include the sign-in window. Linux also needs `unzip`. On Alpine or headless Linux, use [Android TV](#android-tv) or [import a browser cookie](#browser-cookie).
+
+Keep the versioned Electron ZIP beside AniDL (in `lib/` for a source build). Leave it zipped. The first phone or web sign-in unpacks it into `electron-runtime/` in the same folder. AniDL needs write access for setup and reuses the runtime on later sign-ins.
 
 <details>
 <summary>🪟 Windows — Command Prompt</summary>
@@ -75,7 +77,7 @@ aniDL.exe --service crunchy --device android
 
 ### Browser sign-in or cookie import
 
-From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a session for Chrome or Firefox streams. It uses the same [desktop runtime as phone sign-in](#android-phone-or-tablet). A successful sign-in shows your account and ends with “Session saved.”
+From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a session for Chrome or Firefox streams. It shares the [Android phone sign-in window](#android-phone-or-tablet). A successful sign-in shows your account and ends with “Session saved.”
 
 On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
 
