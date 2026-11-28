@@ -370,7 +370,8 @@ async function main() {
 		requests.onErrorOccurred((details) => trace('web.error', details));
 	}
 	contents.once('render-process-gone', () => finish(3));
-	window.once('closed', () => finish(2));
+	// Let finish deliver the cancellation status before Electron quits after the last window closes.
+	app.on('window-all-closed', () => finish(2));
 	await contents.loadURL(signIn.url.href).catch(() => finish(3));
 }
 

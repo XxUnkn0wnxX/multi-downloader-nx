@@ -22,7 +22,7 @@ function patchDisposableHelper(file, phoneSentinel, webSentinel) {
 	const replacement = [
 		"if (process.argv.includes('--web-sign-in')) {",
 		`\t${result('web', webSentinel)}`,
-		'\twindow.close();',
+		'\tsetTimeout(() => window.close(), 500);',
 		'} else {',
 		'\tconst callback = new URL(signIn.url.href);',
 		"\tcallback.pathname = '/android/oauth-callback';",
