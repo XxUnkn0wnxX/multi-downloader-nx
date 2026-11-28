@@ -2,4 +2,6 @@ ffmpeg: 'ffmpeg.exe'
 mkvmerge: 'mkvmerge.exe'
 mp4decrypt: 'mp4decrypt.exe'
 shaka: 'shaka-packager.exe'
-# aria2c: 'path/to/aria2c'
+# Leave this commented out to find aria2c automatically.
+# Uncomment and set a custom executable path if needed. An uncommented empty value disables aria2c.
+# aria2c: ""
