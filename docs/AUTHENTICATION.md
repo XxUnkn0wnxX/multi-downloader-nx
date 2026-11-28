@@ -124,7 +124,7 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 Run AniDL with `--service crunchy --check-auth` to refresh and verify your Android TV, Android phone and web sessions. AniDL prints when it tries a refresh and gives the sign-in command for missing or rejected sessions. Temporary errors are reported as unverified.
 
-Crunchyroll downloads and quality discovery check the selected sign-in. AniDL refreshes expired or rejected access before continuing with video, audio or subtitles, including multi-dub downloads. A normal download allows two refresh attempts per check, with a one-second pause before the second.
+Crunchyroll downloads and quality discovery check the selected sign-in. AniDL refreshes expired or rejected access before continuing with video, audio or subtitles, including multi-dub downloads. A normal download allows three refresh attempts per check, with a one-second pause between attempts.
 
 The command exits with status 0 when all three checks confirm valid access and 1 otherwise.
 

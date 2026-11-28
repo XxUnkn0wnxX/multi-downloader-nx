@@ -2132,13 +2132,13 @@ try {
 			cfg.saveCRTokenAtomic = originalSave;
 		}
 	});
-	await test('each media refresh allows two attempts total and starts fresh after success', async () => {
+	await test('each media refresh allows three attempts total and starts fresh after success', async () => {
 		const session = { auth_type: 'web', account_id: 'fixture-account', device_id: 'web-device', access_token: 'expired', refresh_token: 'old-web', expires: 0 };
 		const temporary = () => ({ ok: false, res: new Response(null, { status: 503 }) });
 		const { service, calls } = makeService({});
 		const pauses = [];
 		service.sleep = async (ms) => { pauses.push(ms); };
-		for (const statuses of [[503, 200], [503, 200], [503, 503], [429]]) {
+		for (const statuses of [[503, 503, 200], [503, 503, 200], [503, 503, 503], [429]]) {
 			logs.length = 0;
 			calls.length = 0;
 			pauses.length = 0;
@@ -2158,7 +2158,7 @@ try {
 			assert.equal(!!status.session, statuses.includes(200));
 			assert.equal(calls.filter(({ url }) => url === 'auth').length, statuses.length);
 			assert.equal(logs.filter(([, line]) => line.includes('Refreshing Crunchyroll')).length, statuses.length);
-			assert.deepEqual(pauses, statuses.length === 2 ? [1000] : []);
+			assert.deepEqual(pauses, statuses.slice(1).map(() => 1000));
 			if (statuses[0] === 429) assert.equal(status.rateLimited, true);
 			if (!statuses.includes(200)) assert.match(status.message, /Unverified/);
 		}
@@ -2172,8 +2172,8 @@ try {
 			return result;
 		};
 		assert.match((await service.verifySavedAuth('androidtv', tv)).message, /Unverified/);
-		assert.deepEqual(calls.map(({ url }) => new URL(url).hostname), ['www.crunchyroll.com', 'beta-api.crunchyroll.com']);
-		assert.deepEqual(pauses, [1000]);
+		assert.deepEqual(calls.map(({ url }) => new URL(url).hostname), ['www.crunchyroll.com', 'beta-api.crunchyroll.com', 'www.crunchyroll.com']);
+		assert.deepEqual(pauses, [1000, 1000]);
 	});
 	await test('Android phone CLI dry-run skips preparing and launching the sign-in window', async () => {
 		const previousPhoneLogin = crunchyPhoneAuth.loginWithPhone;

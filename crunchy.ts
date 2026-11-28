@@ -1130,7 +1130,7 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async verifySavedAuth(slot: PlaybackSlot, session: CrunchySession | undefined, { online = true, refresh = false, maxAttempts = 2 } = {}): Promise<SavedAuthStatus> {
+	private async verifySavedAuth(slot: PlaybackSlot, session: CrunchySession | undefined, { online = true, refresh = false, maxAttempts = 3 } = {}): Promise<SavedAuthStatus> {
 		if (!session) return { message: 'Not present', failure: 'invalid' };
 		if (typeof session.refresh_token !== 'string' || !session.refresh_token.trim()) return { message: 'Invalid saved sign-in (missing refresh token)', failure: 'invalid' };
 		if (!online) return { message: 'Unverified (Crunchyroll rate limit)' };
@@ -1292,7 +1292,7 @@ export default class Crunchy implements ServiceClass {
 		return true;
 	}
 
-	private async verifyPlaybackOwner(auth: PlaybackAuth, role: PlaybackRole, maxAttempts = 2): Promise<boolean> {
+	private async verifyPlaybackOwner(auth: PlaybackAuth, role: PlaybackRole, maxAttempts = 3): Promise<boolean> {
 		if (auth.slot === 'legacy') return true;
 		const access = await this.verifySavedAuth(auth.slot, auth.session, { maxAttempts });
 		if (!access.session) {
