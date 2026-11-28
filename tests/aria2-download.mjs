@@ -22,13 +22,17 @@ const nativeRequests = [];
 let failOn;
 let proxyAll = false;
 
-function compile(name, dependencies) {
+function compile(name, dependencies, globals = {}) {
 	const file = path.join(root, 'modules', name);
 	const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
 		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
 	});
 	const module = { exports: {} };
-	vm.runInNewContext(outputText, { module, exports: module.exports, require: (id) => dependencies[id] ?? require(id), Buffer, URL, process, setTimeout }, { filename: file });
+	vm.runInNewContext(
+		outputText,
+		{ module, exports: module.exports, require: (id) => dependencies[id] ?? require(id), Buffer, URL, process, setTimeout, ...globals },
+		{ filename: file }
+	);
 	return module.exports;
 }
 
@@ -89,6 +93,32 @@ const download = (output, options) => new Download({ output, threads: 2, aria2c:
 const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8'));
 
 try {
+	const { loadBinCfg } = compile(
+		'module.cfg-loader.ts',
+		{
+			'dotenv/config': {},
+			'./log': { console: output },
+			'./module.crunchy-session-store': {},
+			lookpath: { lookpath: async (candidate) => candidate }
+		},
+		{ process: { env: { contentDirectory: work }, platform: process.platform } }
+	);
+	const binConfig = path.join(work, 'config', 'bin-path.yml');
+	fs.mkdirSync(path.dirname(binConfig));
+	const defaults = {
+		ffmpeg: path.join(work, 'ffmpeg'),
+		mkvmerge: path.join(work, 'mkvmerge'),
+		mp4decrypt: path.join(work, 'mp4decrypt'),
+		aria2c: path.join(work, process.platform === 'win32' ? 'aria2c.exe' : 'aria2c'),
+		shaka: path.join(work, 'shaka-packager')
+	};
+	for (const source of ['{}\n', '', '# Discover all tools automatically.\n']) {
+		fs.writeFileSync(binConfig, source);
+		assert.deepEqual({ ...(await loadBinCfg()) }, defaults);
+	}
+	fs.writeFileSync(binConfig, 'aria2c: ""\nshaka: "tools/custom-shaka"\n');
+	assert.deepEqual({ ...(await loadBinCfg()) }, { ...defaults, aria2c: undefined, shaka: path.join(work, 'tools', 'custom-shaka') });
+
 	assert.equal(aria2.isAria2Url(uri(0)), true);
 	for (const invalid of ['file:///test', 'https://user:pass@media.example.invalid/a', `${uri(0)}\n  out=unsafe`, `${uri(0)}\t${uri(1)}`]) {
 		assert.equal(aria2.isAria2Url(invalid), false);

@@ -147,7 +147,7 @@ const loadCfg = (readOnly = false): ConfigObject => {
 };
 
 const loadBinCfg = async () => {
-	const binCfg = loadYamlCfgFile<ConfigObject['bin']>(binCfgFile);
+	const binCfg = loadYamlCfgFile<ConfigObject['bin']>(binCfgFile) ?? {};
 	// binaries
 	const defaultBin = {
 		ffmpeg: 'ffmpeg',
