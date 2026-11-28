@@ -36,7 +36,7 @@ aniDL.exe --service crunchy --help
 
 </details>
 
-The Crunchyroll sign-in commands in this guide work from Rev7 onward. To check your installed revision, look for the number after `Rev` in the startup banner, or run `aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
+The Android TV and Android phone CLI commands in this guide work from Rev7 onward. From Rev9 onward, `--device web` opens a browser sign-in window and `--check-auth` checks saved sign-ins **(Crunchyroll only)**. To check your installed revision, look for the number after `Rev` in the startup banner, or run `aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
 
 Keep this terminal open for the commands below. If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
 
@@ -87,7 +87,7 @@ Already using Bento4? Its `mp4decrypt` tool is an alternative to Shaka Packager 
 <details>
 <summary>Optional aria2c for multithreaded downloads</summary>
 
-For advanced download tuning on Crunchyroll and HIDIVE, `--threads` requires aria2c. [Connection options](ARGUMENTS.md#--threads)
+If a compatible aria2c is installed, AniDL automatically uses it for eligible Crunchyroll and HIDIVE tracks. `--threads` sets aria2c connections per segment for those tracks. If aria2c is missing or a track is ineligible, AniDL uses its built-in downloader. [Connection options](ARGUMENTS.md#--threads)
 
 | Platform | Install aria2c | Package manager guide |
 | --- | --- | --- |
@@ -97,24 +97,24 @@ For advanced download tuning on Crunchyroll and HIDIVE, `--threads` requires ari
 | Linux (Debian or Ubuntu) | `sudo apt install aria2` | [APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/) |
 | Linux (Fedora) | `sudo dnf install aria2` | [DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) |
 
-AniDL looks beside the CLI and on `PATH`. Use the `aria2c` key in `config/bin-path.yml` for a custom path.
+AniDL looks beside the CLI and on `PATH`. For a custom path, set `aria2c` in `config/bin-path.yml`, or in `config/bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
 
 </details>
 
 ## Choose your sign-in
 
-The names Android TV, Android phone and browser cookie describe how AniDL connects to Crunchyroll. You run every command on your computer. The [sign-in guide](AUTHENTICATION.md) shows the full steps.
+Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. You run every command on your computer. The [sign-in guide](AUTHENTICATION.md) shows the full steps.
 
-**Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio.
+**Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio. On Alpine or headless Linux, choose **Android TV only** or **Web only** below. You can enter a TV activation code on another device or import an existing web cookie.
 
 | Your setup | Sign in | Video and audio options **(Crunchyroll only)** |
 | --- | --- | --- |
 | Default video and audio | [Android TV](AUTHENTICATION.md#android-tv) and [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | No extra options needed |
 | Android TV only | [Android TV](AUTHENTICATION.md#android-tv) | `--vstream androidtv --astream androidtv` |
 | Android phone only | [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | `--vstream android --astream android` |
-| Browser cookie only | [Browser cookie](AUTHENTICATION.md#browser-cookie) | `--vstream chrome --astream chrome` |
+| Web only | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream chrome --astream chrome` |
 
-The phone session also supports `androidtab`, and the browser cookie session also supports `firefox`. Available quality depends on the episode, account and service response.
+The phone session also supports `androidtab`, and the browser session also supports `firefox`. Available quality depends on the episode, account and service response.
 
 🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A working web login can still be used for Chrome or Firefox streams. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
 
@@ -251,7 +251,7 @@ Download
 aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream android --astream android
 ```
 
-**Browser cookie only** · Preview
+**Web sign-in or cookie import** · Preview
 
 ```bat
 aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
@@ -292,7 +292,7 @@ Download
 ./aniDL --service crunchy -s SEASON_ID -e 1 --vstream android --astream android
 ```
 
-**Browser cookie only** · Preview
+**Web sign-in or cookie import** · Preview
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
@@ -355,7 +355,7 @@ AniDL chooses video and audio connections separately. With the defaults, it uses
 | --- | --- |
 | `androidtv` | [`--device androidtv`](AUTHENTICATION.md#android-tv) |
 | `android` or `androidtab` | [`--device android`](AUTHENTICATION.md#android-phone-or-tablet) |
-| `chrome` or `firefox` | [`--token`](AUTHENTICATION.md#browser-cookie) |
+| `chrome` or `firefox` | [`--device web` or `--token`](AUTHENTICATION.md#browser-cookie) |
 
 If AniDL reports a missing login for video or audio, follow the named sign-in method and retry the command. Available quality depends on the episode, account and Crunchyroll's response.
 

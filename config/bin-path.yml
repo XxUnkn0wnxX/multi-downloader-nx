@@ -3,5 +3,5 @@ mkvmerge: 'mkvmerge.exe'
 mp4decrypt: 'mp4decrypt.exe'
 shaka: 'shaka-packager.exe'
 # Leave this commented out to find aria2c automatically.
-# Uncomment and set a custom executable path if needed. An uncommented empty value disables aria2c.
+# Set a custom executable path here, or use the quoted empty string below to disable aria2c.
 # aria2c: ""

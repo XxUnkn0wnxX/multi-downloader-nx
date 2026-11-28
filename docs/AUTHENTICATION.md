@@ -6,7 +6,7 @@ Open a terminal in your extracted AniDL folder. Under your service, choose **Win
 
 ## Crunchyroll
 
-🔄 **Previously used `--auth` for Crunchyroll?** Starting with Rev7, use `--service crunchy --device android` **(Crunchyroll only)** for phone sign-in. The old Crunchyroll command shows the sign-in options. HIDIVE and ADN still use `--auth`.
+🔄 **Previously used `--auth` for Crunchyroll?** From Rev7 onward, use `--service crunchy --device androidtv` or `--service crunchy --device android` **(Crunchyroll only)** to select Android TV or phone sign-in. Rev8 bundled the phone settings. Rev9 added the phone sign-in window, browser-window sign-in with `--device web`, and `--check-auth`. HIDIVE and ADN still use `--auth`.
 
 With the default settings, complete [Android TV sign-in](#android-tv) for video and [Android phone sign-in](#android-phone-or-tablet) for audio. Use the **same Crunchyroll account** both times. Both commands run on your computer.
 
@@ -44,7 +44,7 @@ aniDL.exe --service crunchy --device androidtv
 
 ### Android phone or tablet
 
-Use `--device android` **(Crunchyroll only)** for phone or tablet streams. The packaged CLI and local CLI build include the window runtime. If the archive is missing or fails verification, AniDL downloads a verified copy. Use a desktop session on Windows, macOS or Linux with glibc. On Linux, install `unzip` if needed.
+Use `--device android` **(Crunchyroll only)** for phone or tablet streams. From Rev9 onward, supported Windows, macOS and glibc Linux desktop builds include the sign-in window. Linux also needs `unzip`. If the bundled runtime archive is missing or corrupt, AniDL downloads a verified copy. On Alpine or headless Linux, use [Android TV](#android-tv) or [import a browser cookie](#browser-cookie).
 
 <details>
 <summary>🪟 Windows — Command Prompt</summary>
@@ -69,9 +69,31 @@ aniDL.exe --service crunchy --device android
 
 **Phone settings warning?** Check for a newer build. If you report the warning, share only the setting names. To continue with [Android TV](#android-tv) or [a browser cookie](#browser-cookie), use the [single-login commands](GET-STARTED.md#if-you-signed-in-with-one-method).
 
-### Browser cookie
+<a id="browser-cookie"></a>
 
-Use `--service crunchy --device web` to sign in through the Crunchyroll window and save a session for Chrome or Firefox streams. It uses the same desktop runtime as [Android phone sign-in](#android-phone-or-tablet). A successful sign-in shows your account and ends with “Session saved.”
+### Browser sign-in or cookie import
+
+From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a session for Chrome or Firefox streams. It uses the same [desktop runtime as phone sign-in](#android-phone-or-tablet). A successful sign-in shows your account and ends with “Session saved.”
+
+On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
+
+<details>
+<summary>🪟 Windows — Command Prompt</summary>
+
+```bat
+aniDL.exe --service crunchy --device web
+```
+
+</details>
+
+<details>
+<summary>💻 Linux and macOS — Terminal</summary>
+
+```sh
+./aniDL --service crunchy --device web
+```
+
+</details>
 
 To import an existing session, use `--token` **(Crunchyroll only)** with **one** command below. Using a file keeps your private cookie value out of the command and your shell history.
 
@@ -122,11 +144,29 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-Run AniDL with `--service crunchy --check-auth` to refresh and verify your Android TV, Android phone and web sessions. AniDL prints when it tries a refresh and gives the sign-in command for missing or rejected sessions. Temporary errors are reported as unverified.
+From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update the saved session data in `config/cr_token.yml`. AniDL prints when it tries a refresh and gives the sign-in command for missing or rejected sessions. Temporary errors are reported as unverified.
+
+<details>
+<summary>🪟 Windows — Command Prompt</summary>
+
+```bat
+aniDL.exe --service crunchy --check-auth
+```
+
+</details>
+
+<details>
+<summary>💻 Linux and macOS — Terminal</summary>
+
+```sh
+./aniDL --service crunchy --check-auth
+```
+
+</details>
 
 Crunchyroll downloads and quality discovery check the selected sign-in. AniDL refreshes expired or rejected access before continuing with video, audio or subtitles, including multi-dub downloads. A normal download allows three refresh attempts per check, with a one-second pause between attempts.
 
-The command exits with status 0 when all three checks confirm valid access and 1 otherwise.
+Exit status 0 means all three sessions passed. Status 1 means at least one is missing, rejected or unverified. If you only use Android TV, for example, its row can say **Valid** while the overall command exits with status 1.
 
 ## HIDIVE and ADN
 

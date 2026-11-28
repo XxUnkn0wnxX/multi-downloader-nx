@@ -10,6 +10,7 @@ Start Crunchyroll CLI commands with `--service crunchy` and specify the service 
 | --- | --- | --- |
 | `--device android` | Email and password in the Crunchyroll sign-in window | Matching callback and browser device ID, usable tokens, profile lookup and CMS authorization |
 | `--device androidtv` | User code entered on the TV activation page | Provider approval, usable tokens, profile lookup and fresh CMS authorization |
+| `--device web` | Sign-in completed in the Crunchyroll window | Web session cookie and device ID from the same login, successful exchange, profile lookup and fresh CMS authorization |
 | `--token` | Browser cookie value or cookies file | Successful web-cookie exchange, profile lookup and fresh CMS authorization |
 
 Device sign-in previews **(Crunchyroll only)** show the terminal prompts and then cancel automatically.
@@ -17,9 +18,10 @@ Device sign-in previews **(Crunchyroll only)** show the terminal prompts and the
 ```sh
 aniDL --service crunchy --device android --dry-run
 aniDL --service crunchy --device androidtv --dry-run
+aniDL --service crunchy --device web --dry-run
 ```
 
-Phone preview shows that the sign-in window would open and cancels before preparing it. TV preview requests a real device code and reports its initial expiry, then cancels before opening the activation page or polling for approval. Neither flow exchanges a token or changes a saved session.
+Phone and web previews cancel before preparing the window runtime. TV preview requests a real device code and reports its initial expiry, then cancels before opening the activation page or polling for approval. All three previews leave the saved sessions untouched.
 
 ## Android phone callback
 
@@ -35,7 +37,7 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 - **Device ID.** The window verifies that the authorize redirect used the `device_id` cookie from that attempt’s password response. AniDL uses the same ID in the exchange and names the device `Android Phone (xxxx)`.
 - **Exchange.** AniDL sends the code and verifier from the same attempt, validates the returned tokens and account, and checks profile and CMS access before saving. A failed sign-in leaves the saved session intact.
 
-- If the **window does not start**, check the desktop requirements. AniDL verifies and extracts the bundled Electron archive into its cache. If the archive is missing or corrupt, it downloads a verified copy. Set `ANIDL_CRUNCHY_PHONE_WEBVIEW` in your shell to use an existing Electron executable by its absolute path. The macOS packages use Electron 37 for Big Sur compatibility. Electron 37 no longer receives updates. [Electron support schedule](https://releases.electronjs.org/schedule)
+- If the **window does not start**, check the desktop requirements. AniDL verifies and extracts the bundled Electron archive into its cache. If the archive is missing or corrupt, it downloads a verified copy. Set `ANIDL_CRUNCHY_PHONE_WEBVIEW` in your shell to use a compatible Electron executable by its absolute path. Use the version pinned for that platform in the [runtime manifest](../modules/crunchyroll-signin-runtimes.json). The macOS packages use Electron 37 for Big Sur compatibility. Electron 37 no longer receives updates. [Electron support schedule](https://releases.electronjs.org/schedule)
 - If the **callback or device ID could not be verified**, start a fresh phone sign-in. [Callback parser](../modules/module.crunchy-phone-auth.ts)
 - For an **app settings warning**, check `phone_client_id` and `phone_client_secret` for missing or malformed values, or an explicit `invalid_client` response during sign-in or refresh. Report only the setting names and the stage that failed. [Bundled sign-in settings](DEVELOPMENT.md#bundled-sign-in-settings)
 
@@ -48,6 +50,8 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 If the activation page opens but approval never completes, compare the two code fields, the polling issuer, the time units and the provider’s pending response. [Device-code flow](../modules/module.crunchy-device-auth.ts) · [Provider validation and save](../crunchy.ts)
 
 ## Browser cookie inputs
+
+Both `--device web` and `--token` **(Crunchyroll only)** save to the same web session used by Chrome and Firefox streams. For a window sign-in failure, check whether the helper completed, then whether the web session passed exchange, profile and CMS checks. For an import failure, start with the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
 
 | Input passed to `--token` **(Crunchyroll only)** | Accepted format |
 | --- | --- |

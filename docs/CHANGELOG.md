@@ -4,11 +4,13 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ## Unreleased
 
-### Nightly Rev9 — Crunchyroll sign-in
+### Nightly Rev9 — Crunchyroll sign-in and optional aria2c downloads
 
-- `--device android` opens a Crunchyroll sign-in window and handles the return automatically. It reuses Crunchyroll’s device ID for the Android Phone entry. [Sign-in guide](AUTHENTICATION.md#android-phone-or-tablet)
-- `--device web` opens the Crunchyroll window to sign in for Chrome or Firefox streams. [Browser sign-in](AUTHENTICATION.md#browser-cookie)
-- `--check-auth` refreshes and verifies the three saved Crunchyroll sign-ins. Downloads and quality discovery refresh selected sessions when needed. [Sign-in check](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
+- **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
+- **(Crunchyroll only)** `--check-auth` refreshes saved sign-ins and reports the result for each one. Downloads check the sessions needed for the selected streams. [Check saved sign-ins](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
+- Crunchyroll and HIDIVE can use aria2c for eligible media downloads. `--threads` sets the connection limit per segment and defaults to four. [Install aria2c](GET-STARTED.md#download-tools) · [Connection settings](ARGUMENTS.md#--threads)
+
+## 2026-11-28
 
 ### Nightly Rev8 — Sign-in and subtitle fonts
 
@@ -16,8 +18,6 @@ Changes specific to this fork are grouped below with their implementation commit
 - If Crunchyroll or HIDIVE explicitly rejects a bundled app setting, AniDL names the setting a maintainer needs to update and keeps the saved login. [Warning guide](DEVELOPMENT.md#bundled-sign-in-settings) · [Sign-in diagnostics](https://github.com/XxUnkn0wnxX/multi-downloader-nx/commit/ca1b2057285eb280f37f07c9045d005d06ba0470)
 - HIDIVE now stops after two session recovery attempts if the service keeps returning HTTP 401. [Retry behavior](fork-changes.md#hidive-session-recovery)
 - The CLI now ships 31 subtitle fonts and their licenses in `fonts/`, replacing the loose `NotoSans-Regular.ttf`. For Crunchyroll MKVs, AniDL fetches missing catalog fonts used by selected ASS subtitles, lists any unavailable fonts and continues. [Bundled fonts](../fonts/README.md) · [Font packaging change](https://github.com/XxUnkn0wnxX/multi-downloader-nx/commit/dd108d5a77123aea17352b3e42e0a1adc8d845b3)
-
-## 2026-11-28
 
 ### Nightly Rev7 — Crunchyroll CLI sign-in
 

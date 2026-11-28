@@ -38,7 +38,7 @@ Print the application version. Put the service selector first, for example `aniD
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
-Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for the former phone login, `--device androidtv` for TV, or `--token` for a browser cookie. [Service sign-in guide](AUTHENTICATION.md).
+Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
 
 ### Fonts
 #### `--fontName`
@@ -189,7 +189,7 @@ Set the number of segments per batch in the built-in downloader or the maximum n
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--fsRetryTime ${time in seconds}` | `number` | `No` | `—` | `5` | `fsRetryTime: ` |
 
-Set the time the downloader waits before retrying if an error while writing the file occurs
+Wait this many seconds before the built-in downloader retries a failed media-file write. The optional aria2c backend stops on a failed write and uses the last saved checkpoint when you rerun the download.
 #### `--force`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **cli-default Entry** |
@@ -624,7 +624,7 @@ Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
 
-Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
+Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in the active `bin-path.yml` or `bin-path.user.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--keepAllVideos`
@@ -761,7 +761,7 @@ Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
 
-Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
+Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in the active `bin-path.yml` or `bin-path.user.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--defaultAudio`

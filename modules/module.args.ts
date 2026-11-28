@@ -67,7 +67,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'auth',
 		service: ['all'],
 		docDescribe:
-			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for the former phone login, `--device androidtv` for TV, or `--token` for a browser cookie. [Service sign-in guide](AUTHENTICATION.md).',
+			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
 		usage: ''
 	},
 	{
@@ -939,7 +939,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'threads',
 		describe: 'Set the aria2c connection limit per media segment (1–16)',
 		docDescribe:
-			'Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).',
+			'Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in the active `bin-path.yml` or `bin-path.user.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).',
 		group: 'dl',
 		service: ['crunchy', 'hidive'],
 		type: 'number',
@@ -1022,7 +1022,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'fsRetryTime',
 		describe: 'Set the time the downloader waits before retrying if an error while writing the file occurs',
-		docDescribe: true,
+		docDescribe:
+			'Wait this many seconds before the built-in downloader retries a failed media-file write. The optional aria2c backend stops on a failed write and uses the last saved checkpoint when you rerun the download.',
 		group: 'dl',
 		service: ['all'],
 		type: 'number',

@@ -33,7 +33,7 @@ Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `
 
 ## Check a change
 
-Run the test that covers the behavior you changed. For Crunchyroll sign-in, the maintenance notes list the relevant tests and describe how to check the Android callback, Android TV approval and browser cookie formats. [Crunchyroll sign-in maintenance notes](CRUNCHYROLL-AUTH.md)
+Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 
 To check types, lint and formatting locally, run the same commands as CI.
 
