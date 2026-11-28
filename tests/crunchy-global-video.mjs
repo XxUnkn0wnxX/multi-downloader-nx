@@ -1329,7 +1329,7 @@ const mediaDeps = {
 		withCRTokenRefreshLock: (_slot, fn) => fn()
 	},
 	'./modules/module.api-urls': {
-		api: { crunchyDefHeader: {}, drm_widevine: 'https://license.invalid/', me: 'https://api.example.test/me', streaming_sessions: 'https://api.example.test/sessions' },
+		api: { crunchyDefHeader: {}, drm_widevine: 'https://license.invalid/', me: 'https://api.example.test/me', streaming_sessions: 'https://api.example.test/sessions', profile: 'https://api.example.test/profile' },
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
 	},
 	'./@types/enums': {
@@ -1352,6 +1352,7 @@ const mediaDeps = {
 				downloads.push(options);
 			}
 			async download() {
+				control.onMediaDownload?.(downloads.at(-1));
 				return { ok: true };
 			}
 		},
@@ -3963,7 +3964,9 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			argv: { debug: false },
 			async getData(url, options = {}) {
 				observed.push({ url, method: options.method, bearer: options.headers?.Authorization });
+				if (url === 'https://api.example.test/profile') return { ok: true, res: Response.json({ username: 'fixture-user', account_id: 'same-account' }) };
 				if (options.method === 'DELETE') return { ok: true, res: new Response(null, { status: 204 }) };
+				if (options.method === 'PATCH') return { ok: true, res: new Response(null, { status: 204 }) };
 				if (url === manifest) return { ok: true, res: new Response(mediaMpd('EN', 'current')) };
 				if (url.includes('/play?queue=')) {
 					if (reject === 'video' && options.headers?.Authorization === 'Bearer fake-tv-bearer') {
@@ -3995,16 +3998,37 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				['www.crunchyroll.com', 'Bearer fake-phone-bearer']
 			]
 		);
-		const roleErrors = () => mediaLogs.map(([message]) => String(message)).filter((message) => message.includes('has no valid'));
+		observed.length = downloads.length = 0;
+		const refresh = service.refreshStoredSession;
+		try {
+			control.onMediaDownload = ({ output }) => {
+				observed.push({ url: output, method: 'MEDIA' });
+				if (output.includes('.video.')) phone.expires = 0;
+			};
+			service.refreshStoredSession = async (session) => {
+				assert.equal(session, phone);
+				observed.push({ method: 'REFRESH' });
+				return { ...phone, access_token: 'renewed-phone', expires: new Date(4e12) };
+			};
+			assert.equal((await service.downloadMediaList(mediaData, { ...opts, dryRun: false }))?.error, false);
+			const video = observed.findIndex(({ method, url }) => method === 'MEDIA' && url.includes('.video.'));
+			const renewal = observed.findIndex(({ method }) => method === 'REFRESH');
+			const verified = observed.findIndex(({ bearer }) => bearer === 'Bearer renewed-phone');
+			const audio = observed.findIndex(({ method, url }) => method === 'MEDIA' && url.includes('.audio.'));
+			assert(video >= 0 && video < renewal && renewal < verified && verified < audio);
+		} finally {
+			phone.expires = new Date(4e12);
+			service.refreshStoredSession = refresh;
+			delete control.onMediaDownload;
+		}
+		const roleErrors = () => mediaLogs.map(([message]) => String(message)).filter((message) => message.includes('rejected the access token during playback'));
 		reject = 'audio';
 		observed.length = mediaLogs.length = 0;
 		assert.equal(await service.downloadMediaList(mediaData, opts), undefined);
 		assert.equal(roleErrors().length, 1);
-		assert.match(roleErrors()[0], /Audio endpoint "android" has no valid Android phone session\. Sign in first\./);
+		assert.match(roleErrors()[0], /Audio endpoint "android" rejected the access token during playback\./);
 		assert.match(roleErrors()[0], /Check your saved sign-ins with --check-auth\./);
-		assert.match(roleErrors()[0], /Keep your Crunchyroll command and replace its options with:[\s\S]*--device android/);
-		assert.doesNotMatch(roleErrors()[0], /--service|aniDL|anidl/);
-		assert.match(roleErrors()[0], /run your download command again\./i);
+		assert.doesNotMatch(roleErrors()[0], /Sign in first|--device/);
 		assert.deepEqual(
 			observed.filter((item) => item.method === 'DELETE').map((item) => item.bearer),
 			['Bearer fake-tv-bearer']
@@ -4013,11 +4037,11 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		observed.length = mediaLogs.length = 0;
 		assert.equal(await service.downloadEpisode(mediaData, opts), false);
 		assert.equal(roleErrors().length, 1);
-		assert.match(roleErrors()[0], /Video endpoint "androidtv" has no valid Android TV session\. Sign in first\./);
-		assert.match(roleErrors()[0], /Keep your Crunchyroll command and replace its options with:[\s\S]*--device androidtv/);
-		assert.doesNotMatch(roleErrors()[0], /--service|aniDL|anidl/);
-		assert.match(roleErrors()[0], /run your download command again\./i);
+		assert.match(roleErrors()[0], /Video endpoint "androidtv" rejected the access token during playback\./);
+		assert.match(roleErrors()[0], /Check your saved sign-ins with --check-auth\./);
+		assert.doesNotMatch(roleErrors()[0], /Sign in first|--device/);
 		assert.equal(observed.filter((item) => item.url.includes('/play?')).length, 1);
+		assert.equal(observed[0].url, 'https://api.example.test/profile');
 		reject = undefined;
 		phone.account_id = 'different-account';
 		observed.length = mediaLogs.length = 0;

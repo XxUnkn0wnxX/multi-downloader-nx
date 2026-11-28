@@ -78,7 +78,11 @@ function serializeStore(store: Store): string {
 	return `${header}${root}sessions:\n${blocks.join('\n')}`;
 }
 
-export function saveCrunchySession(file: string, session: CrunchySession, options: { activate?: boolean; expectedRefresh?: string } = {}): boolean {
+export function saveCrunchySession(
+	file: string,
+	session: CrunchySession,
+	options: { activate?: boolean; expectedRefresh?: string; expectedSession?: CrunchySession | null } = {}
+): boolean {
 	let lock: number | undefined;
 	let temporary: string | undefined;
 	const lockFile = `${file}.lock`;
@@ -88,6 +92,11 @@ export function saveCrunchySession(file: string, session: CrunchySession, option
 		const store = loadCrunchySessions(file);
 		const slot = crunchySessionSlot(session);
 		if (options.expectedRefresh !== undefined && store.sessions[slot]?.refresh_token !== options.expectedRefresh) return false;
+		if (options.expectedSession !== undefined) {
+			const current = store.sessions[slot];
+			const previous = options.expectedSession;
+			if (previous === null ? current : !current || ['account_id', 'device_id', 'access_token', 'refresh_token'].some((key) => current[key] !== previous[key])) return false;
+		}
 		store.sessions[slot] = session;
 		if (options.activate !== false || !store.active) store.active = slot;
 		const next = `${file}.${randomUUID()}.tmp`;

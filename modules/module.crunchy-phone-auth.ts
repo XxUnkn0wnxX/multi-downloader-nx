@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { api, domain } from './module.api-urls';
 import { classifyOAuthError, validDeviceToken } from './module.crunchy-device-auth';
-import type { Req } from './module.fetch';
+import type { FetchParams, Req } from './module.fetch';
 import type { CrunchySession } from './module.crunchy-session-store';
 import { phoneWindowEnvironment, phoneWindowPath, resolvePhoneRuntime } from './module.crunchy-phone-runtime';
 
@@ -126,7 +126,9 @@ export async function readCrunchyWebCookies(profile = firefoxWebAuthProfile()): 
 	if (cookies) return { refreshToken: cookies[0], deviceId: cookies[1] };
 }
 
-async function exchangePhoneToken(request: Req['getData'], fields: Record<string, string>, device: CrunchySession, onRejected?: () => void): Promise<CrunchySession | undefined> {
+async function exchangePhoneToken(
+	request: Req['getData'], fields: Record<string, string>, device: CrunchySession, onRejected?: () => void, onResponse?: FetchParams['onResponse']
+): Promise<CrunchySession | undefined> {
 	const form = new URLSearchParams({
 		...fields,
 		scope: 'offline_access',
@@ -148,6 +150,7 @@ async function exchangePhoneToken(request: Req['getData'], fields: Record<string
 			useProxy: true,
 			quietDebug: true,
 			deferErrorBody: true,
+			onResponse,
 			signal: AbortSignal.timeout(15_000)
 		});
 		if (!result.ok || !result.res) {
@@ -244,10 +247,10 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false): P
 	);
 }
 
-export function refreshPhoneToken(request: Req['getData'], session: CrunchySession, onRejected?: () => void): Promise<CrunchySession | undefined> {
+export function refreshPhoneToken(request: Req['getData'], session: CrunchySession, onRejected?: () => void, onResponse?: FetchParams['onResponse']): Promise<CrunchySession | undefined> {
 	if (!['refresh_token', 'account_id', 'device_id', 'device_name', 'device_type'].every((key) => typeof session[key] === 'string' && session[key])) {
 		onRejected?.();
 		return Promise.resolve(undefined);
 	}
-	return exchangePhoneToken(request, { grant_type: 'refresh_token', refresh_token: session.refresh_token }, session, onRejected);
+	return exchangePhoneToken(request, { grant_type: 'refresh_token', refresh_token: session.refresh_token }, session, onRejected, onResponse);
 }

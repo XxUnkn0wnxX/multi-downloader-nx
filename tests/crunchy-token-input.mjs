@@ -255,7 +255,10 @@ try {
 		service.req = {
 			getData: async (url, options) => {
 				calls.push({ url, options });
-				return responses[url] ?? { ok: false, res: undefined };
+				const response = responses[url];
+				const result = (Array.isArray(response) ? response.shift() : response) ?? { ok: false, res: undefined };
+				if (result.res) options.onResponse?.(result.res);
+				return result;
 			}
 		};
 		return { service, calls };
@@ -1307,7 +1310,7 @@ try {
 				400,
 				/has no valid Android TV session\. Sign in first\.[\s\S]*Keep your Crunchyroll command and replace its options with:[\s\S]*--device androidtv[\s\S]*run your download command again\./i
 			],
-			[429, 'could not refresh the saved session. Retry later.']
+			[429, 'could not verify the saved session. Retry later.']
 		]) {
 			const auth = 'https://www.crunchyroll.com/auth/v1/token';
 			const { service, calls } = makeService({ [auth]: { ok: false, res: Response.json({ error: 'invalid_grant' }, { status }) } });
@@ -1339,7 +1342,9 @@ try {
 				config.loadCRSessions = () => ({ sessions: { androidtv: active, web } });
 				const { service } = makeService({});
 				service.token = active;
-				service.req.getData = async () => ({ ok: false, res: Response.json({ error: 'invalid_client', error_description: 'fixture-secret' }, { status: 401 }) });
+				service.req.getData = async (url) => url === 'profile'
+					? { ok: true, res: Response.json({ username: 'fixture-user', account_id: 'fixture-account' }) }
+					: { ok: false, res: Response.json({ error: 'invalid_client', error_description: 'fixture-secret' }, { status: 401 }) };
 				logs.length = 0;
 				if (role === 'owner') assert.equal(await service.refreshPlaybackOwner({ session: tv, slot: 'androidtv' }), false);
 				else if (role === 'regular') assert.equal(await service.refreshToken(), false);
@@ -1576,6 +1581,10 @@ try {
 		assert.equal(updated.sessions.androidtv.refresh_token, 'old-tv');
 		assert.equal(updated.sessions.android.refresh_token, 'new-phone');
 		assert.equal(updated.sessions.web.refresh_token, 'old-web');
+		const staleWeb = updated.sessions.web;
+		assert(sessionStore.saveCrunchySession(target, { ...staleWeb, device_id: 'new-web-device', access_token: 'new-web-access' }));
+		assert.equal(sessionStore.saveCrunchySession(target, { ...staleWeb, access_token: 'stale-refresh-result' }, { expectedSession: staleWeb }), false);
+		assert.equal(sessionStore.loadCrunchySessions(target).sessions.web.access_token, 'new-web-access');
 		if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o777, 0o600);
 		for (const invalid of ['version: 999\nsessions: {}\n', 'private: [']) {
 			fs.writeFileSync(target, invalid);
@@ -2006,92 +2015,165 @@ try {
 			cfg.saveCRTokenAtomic = save;
 		}
 	});
-	await test('check-auth reports the three slots independently and makes only bounded profile reads', async () => {
+	await test('check-auth refreshes saved slots and distinguishes invalid credentials from temporary failures', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];
-		const load = cfg.loadCRSessions;
-		const savedBefore = saved.length;
+		const originalLoad = cfg.loadCRSessions;
+		const originalSave = cfg.saveCRTokenAtomic;
+		cfg.saveCRTokenAtomic = (token) => (saved.push(token), true);
 		const current = new Date(Date.now() + 60_000).toISOString();
-		const tv = { auth_type: 'device', access_token: 'fixture-tv', refresh_token: 'fixture-refresh', expires: current };
-		const phone = { ...tv, auth_type: 'android', access_token: 'fixture-phone', device_user_agent: 'fixture-phone-agent' };
-		const web = { ...tv, auth_type: 'web', access_token: 'fixture-web' };
-		const valid = () => Response.json({ username: 'fixture-private-profile' });
+		const slots = ['androidtv', 'android', 'web'];
+		const labels = ['Android TV', 'Android phone', 'Browser cookie'];
+		const sessions = Object.fromEntries(slots.map((slot, index) => [
+			slot,
+			{ auth_type: index === 0 ? 'device' : slot, account_id: 'fixture-account', device_id: slot,
+				device_type: slot, device_name: slot, access_token: 'old-' + slot, refresh_token: 'refresh-' + slot, expires: index === 0 ? current : 0 }
+		]));
 		try {
-			for (const example of [
-				{ sessions: {}, replies: [], messages: ['Not present', 'Not present', 'Not present'] },
-				{
-					sessions: { androidtv: tv, android: { ...phone, expires: 1 }, web: { ...web, refresh_token: '' } },
-					replies: [valid()],
-					messages: ['Valid', 'Expired access token', 'Invalid saved sign-in']
-				},
-				{
-					sessions: { androidtv: tv, android: phone, web },
-					replies: [
-						Response.json({ error: 'fixture-private-error' }, { status: 401, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } }),
-						new Response('fixture-private-challenge', { status: 403 }),
-						valid()
-					],
-					messages: ['Rejected access token', 'Unverified (HTTP 403)', 'Valid']
-				},
-				{
-					sessions: { androidtv: tv, android: phone, web },
-					replies: [Response.json({ error: 'fixture-private-inconclusive' }, { status: 401 }), valid(), valid()],
-					messages: ['Unverified (HTTP 401)', 'Valid', 'Valid']
-				},
-				{
-					sessions: { androidtv: { ...tv, expires: null }, android: { ...phone, expires: false } },
-					replies: [],
-					messages: ['Invalid access-token expiry', 'Invalid access-token expiry', 'Not present']
-				},
-				{
-					sessions: { androidtv: tv, android: phone, web },
-					replies: [new Response(null, { status: 429 })],
-					messages: ['Unverified (HTTP 429 rate limit)', 'Unverified (Crunchyroll rate limit)', 'Unverified (Crunchyroll rate limit)']
-				},
-				{ sessions: { androidtv: tv, android: phone, web }, replies: [valid(), valid(), valid()], messages: ['Valid', 'Valid', 'Valid'] }
-			]) {
+			for (const scenario of ['valid', 'rejected', 'limited', 'missing', 'unreadable']) {
 				logs.length = 0;
+				const savedBefore = saved.length;
 				cfg.loadCRSessions = (strict) => {
 					assert.equal(strict, true);
-					return { sessions: example.sessions };
+					if (scenario === 'unreadable') throw new Error('fixture-private-file-content');
+					return { sessions: scenario === 'missing' ? { android: { ...sessions.android, refresh_token: '' } } : sessions };
 				};
 				const { service } = makeService({});
-				const original = { access_token: 'fixture-original' };
-				service.token = original;
+				service.token = sessions.web;
 				const calls = [];
 				service.req.getData = async (url, options) => {
-					assert.equal(url, 'profile');
-					assert.equal(options.redirect, 'manual');
-					assert.equal(options.useProxy, undefined);
 					assert.equal(options.quietDebug, true);
-					assert.equal(options.skipErrorBody, true);
 					assert.equal(options.signal.aborted, false);
-					const res = example.replies[calls.length];
-					calls.push(options.headers.Authorization);
+					if (url === 'profile') {
+						const slot = options.headers.Authorization.replace('Bearer new-', '');
+						assert(slots.includes(slot));
+						calls.push('profile:' + slot);
+						assert.equal(options.skipErrorBody, true);
+						return { ok: true, res: Response.json({ username: 'fixture-private-profile', account_id: 'fixture-account' }) };
+					}
+					assert.equal(options.method, 'POST');
+					const slot = new URLSearchParams(options.body).get('device_id');
+					assert(slots.includes(slot));
+					calls.push('refresh:' + slot);
+					let status = 200;
+					let body = { access_token: 'new-' + slot, account_id: 'fixture-account', expires_in: 300 };
+					if (scenario === 'rejected' && slot === 'android') {
+						status = 400;
+						body = { error: 'invalid_grant' };
+					} else if (scenario === 'rejected' && slot === 'web') {
+						status = 503;
+						body = {};
+					} else if (scenario === 'limited') {
+						status = 429;
+						body = {};
+					}
+					const res = Response.json(body, { status });
+					options.onResponse?.(res);
 					return { ok: res.ok, res };
 				};
-				assert.equal(
-					await service.checkAuth(),
-					example.messages.every((message) => message === 'Valid')
-				);
-				assert.equal(calls.length, example.replies.length);
-				assert.deepEqual(calls, ['Bearer fixture-tv', 'Bearer fixture-phone', 'Bearer fixture-web'].slice(0, example.replies.length));
-				assert.equal(service.token, original);
-				assert.equal(saved.length, savedBefore);
-				for (const [i, label] of ['Android TV', 'Android phone', 'Browser cookie'].entries()) assert(logs[i][1].startsWith(`${label}: ${example.messages[i]}`));
-				assert(!logs.some(([, line]) => /fixture-private|fixture-tv|fixture-phone|fixture-web/.test(line)));
+				assert.equal(await service.checkAuth(), scenario === 'valid');
+				const expectedCalls = {
+					valid: slots.flatMap((slot) => ['refresh:' + slot, 'profile:' + slot]),
+					rejected: ['refresh:androidtv', 'profile:androidtv', 'refresh:android', 'refresh:web'],
+					limited: ['refresh:androidtv'],
+					missing: [],
+					unreadable: []
+				};
+				assert.deepEqual(calls, expectedCalls[scenario]);
+				const summary = labels.map((label) => logs.find(([, line]) => line.startsWith(label + ':'))?.[1]);
+				if (scenario === 'valid') assert(summary.every((line) => line.endsWith('Valid (refreshed)')));
+				if (scenario === 'rejected') {
+					assert.match(summary[1], /refresh rejected.*Sign in again with .*--device android/);
+					assert.match(summary[2], /Unverified.*retry later/);
+					assert.doesNotMatch(summary[2], /Sign in again/);
+				}
+				if (scenario === 'limited') assert(summary.every((line) => /Unverified.*rate limit/.test(line)));
+				if (scenario === 'missing') {
+					assert.match(summary[0], /Not present.*--device androidtv/);
+					assert.match(summary[1], /missing refresh token.*Sign in again/);
+					assert.match(summary[2], /Not present.*--device web/);
+				}
+				if (scenario === 'unreadable') assert(summary.every((line) => line.endsWith('Unverified (cannot read saved sign-ins)')));
+				assert.equal(service.token, sessions.web);
+				assert.equal(saved.length - savedBefore, scenario === 'valid' ? 3 : scenario === 'rejected' ? 1 : 0);
+				assert.equal(logs.filter(([, line]) => line.startsWith('Refreshing Crunchyroll ')).length, calls.filter((call) => call.startsWith('refresh:')).length);
+				assert(!logs.some(([, line]) => /fixture-private|old-(?:android|web)|refresh-(?:android|web)/.test(line)));
 			}
-			logs.length = 0;
-			cfg.loadCRSessions = () => {
-				throw new Error('fixture-private-file-content');
-			};
-			const { service, calls } = makeService({});
-			assert.equal(await service.checkAuth(), false);
-			assert.equal(calls.length, 0);
-			assert.equal(logs.length, 3);
-			assert(logs.every(([, line]) => line.includes('Unverified (cannot read saved sign-ins)') && !line.includes('fixture-private')));
 		} finally {
-			cfg.loadCRSessions = load;
+			cfg.loadCRSessions = originalLoad;
+			cfg.saveCRTokenAtomic = originalSave;
 		}
+	});
+	await test('download preflight refreshes a rejected unexpired access token before CMS', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLoad = cfg.loadCRSessions;
+		const originalSave = cfg.saveCRTokenAtomic;
+		cfg.saveCRTokenAtomic = (token) => (saved.push(token), true);
+		const session = { auth_type: 'device', account_id: 'fixture-account', device_id: 'test-tv', access_token: 'outdated', refresh_token: 'test-refresh', expires: new Date(Date.now() + 60_000) };
+		const refreshed = { access_token: 'renewed', account_id: 'fixture-account', expires_in: 300 };
+		try {
+			cfg.loadCRSessions = () => ({ sessions: { androidtv: session } });
+			const { service, calls } = makeService({
+				profile: [
+					{ ok: false, res: new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer error="invalid_token"' } }) },
+					successfulResponses.profile
+				],
+				'https://www.crunchyroll.com/auth/v1/token': { ok: true, res: Response.json(refreshed) },
+				cms: successfulResponses.cms
+			});
+			service.token = session;
+			logs.length = 0;
+			assert.equal(await service.prepareMediaDownload({ vstream: 'androidtv', astream: 'androidtv' }), true);
+			assert.deepEqual(calls.map(({ url }) => url), ['profile', 'https://www.crunchyroll.com/auth/v1/token', 'profile', 'cms']);
+			assert.equal(calls.at(-1).options.headers.Authorization, 'Bearer renewed');
+			assert.equal(saved.at(-1).refresh_token, session.refresh_token);
+			assert(logs.some(([, line]) => line === 'Refreshing Crunchyroll Android TV session...'));
+		} finally {
+			cfg.loadCRSessions = originalLoad;
+			cfg.saveCRTokenAtomic = originalSave;
+		}
+	});
+	await test('each media refresh allows two attempts total and starts fresh after success', async () => {
+		const session = { auth_type: 'web', account_id: 'fixture-account', device_id: 'web-device', access_token: 'expired', refresh_token: 'old-web', expires: 0 };
+		const temporary = () => ({ ok: false, res: new Response(null, { status: 503 }) });
+		const { service, calls } = makeService({});
+		const pauses = [];
+		service.sleep = async (ms) => { pauses.push(ms); };
+		for (const statuses of [[503, 200], [503, 200], [503, 503], [429]]) {
+			logs.length = 0;
+			calls.length = 0;
+			pauses.length = 0;
+			const responses = statuses.map((status) => {
+				if (status === 503) return temporary();
+				if (status === 429) return { ok: false, res: new Response(null, { status }) };
+				return { ok: true, res: Response.json({ access_token: 'refreshed', account_id: 'fixture-account', expires_in: 300 }) };
+			});
+			service.req.getData = async (url, options) => {
+				calls.push({ url, options });
+				if (url === 'profile') return successfulResponses.profile;
+				const response = responses.shift();
+				options.onResponse(response.res);
+				return response;
+			};
+			const status = await service.verifySavedAuth('web', session);
+			assert.equal(!!status.session, statuses.includes(200));
+			assert.equal(calls.filter(({ url }) => url === 'auth').length, statuses.length);
+			assert.equal(logs.filter(([, line]) => line.includes('Refreshing Crunchyroll')).length, statuses.length);
+			assert.deepEqual(pauses, statuses.length === 2 ? [1000] : []);
+			if (statuses[0] === 429) assert.equal(status.rateLimited, true);
+			if (!statuses.includes(200)) assert.match(status.message, /Unverified/);
+		}
+		const tv = { ...session, auth_type: 'device', device_id: 'tv-device' };
+		calls.length = 0;
+		pauses.length = 0;
+		service.req.getData = async (url, options) => {
+			calls.push({ url, options });
+			const result = temporary();
+			options.onResponse(result.res);
+			return result;
+		};
+		assert.match((await service.verifySavedAuth('androidtv', tv)).message, /Unverified/);
+		assert.deepEqual(calls.map(({ url }) => new URL(url).hostname), ['www.crunchyroll.com', 'beta-api.crunchyroll.com']);
+		assert.deepEqual(pauses, [1000]);
 	});
 	await test('Android phone CLI dry-run skips preparing and launching the sign-in window', async () => {
 		const previousPhoneLogin = crunchyPhoneAuth.loginWithPhone;
