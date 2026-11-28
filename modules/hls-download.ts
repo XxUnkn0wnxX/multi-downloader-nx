@@ -364,7 +364,8 @@ class hlsDownload {
 					await this.saveCheckpoint(completed, bytes);
 					return bytes;
 				}
-				const file = await fs.open(this.data.outputFile, 'a');
+				// A Windows append-only handle cannot be truncated if a partial batch fails.
+				const file = await fs.open(this.data.outputFile, fsp.constants.O_RDWR | fsp.constants.O_CREAT);
 				try {
 					if ((await file.stat()).size !== committedBytes) {
 						safeToRetry = false;
@@ -372,7 +373,16 @@ class hlsDownload {
 					}
 					safeToRetry = false;
 					try {
-						for (const part of parts) await file.writeFile(part);
+						let position = committedBytes;
+						for (const part of parts) {
+							let offset = 0;
+							while (offset < part.length) {
+								const { bytesWritten } = await file.write(part, offset, part.length - offset, position);
+								if (!bytesWritten) throw new Error('Could not write the media batch.');
+								offset += bytesWritten;
+								position += bytesWritten;
+							}
+						}
 						await file.sync();
 						await this.saveCheckpoint(completed, bytes);
 					} catch (error) {

@@ -24,6 +24,7 @@ const nativeRequests = [];
 let failOn;
 let proxyAll = false;
 let failPartWrite = 0;
+let shortWrites = 0;
 let failRollback = false;
 let failUnlink = false;
 const fsWaits = [];
@@ -92,13 +93,17 @@ const { default: Download } = compile(
 						if (failRollback) throw new Error('fixture disk failure during rollback');
 						await handle.truncate(bytes);
 					},
-					async writeFile(buffer) {
+					async write(buffer, offset, length, position) {
 						if (failPartWrite > 0 && buffer.toString() === '3|') {
 							failPartWrite--;
-							await handle.writeFile(buffer.subarray(0, 1));
-							throw new Error('fixture disk failure after partial append');
+							await handle.write(buffer, offset, 1, position);
+							throw new Error('fixture disk failure after partial write');
 						}
-						await handle.writeFile(buffer);
+						if (shortWrites > 0 && length > 1) {
+							shortWrites--;
+							return handle.write(buffer, offset, 1, position);
+						}
+						return handle.write(buffer, offset, length, position);
 					}
 				};
 			},
@@ -271,6 +276,12 @@ try {
 			assert.equal(fs.readFileSync(file, 'utf8'), 'init|0|1|2|3|4|');
 		}
 	}
+
+	shortWrites = 1;
+	const shortWriteFile = path.join(work, 'short-write');
+	assert.equal((await download(shortWriteFile, { aria2c: undefined })).ok, true);
+	assert.equal(shortWrites, 0);
+	assert.equal(fs.readFileSync(shortWriteFile, 'utf8'), 'init|0|1|2|3|4|');
 
 	const key = Buffer.alloc(16, 5);
 	const mediaSequence = 1234;
