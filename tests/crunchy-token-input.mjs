@@ -2023,7 +2023,7 @@ try {
 							profiles.push(args[1]);
 							assert.equal(options.timeout, 600_000);
 							assert.equal(options.maxBuffer, 8230);
-							assert.equal(options.windowsHide, true);
+							assert.equal(options.windowsHide, false, 'the Electron sign-in window must be visible on Windows');
 							assert.equal(options.env.ELECTRON_NO_ATTACH_CONSOLE, '1');
 							assert.equal(options.env.ELECTRON_RUN_AS_NODE, undefined);
 							return {

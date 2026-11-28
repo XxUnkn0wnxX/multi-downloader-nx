@@ -97,7 +97,7 @@ async function readSignInWindow(
 					timeout: inputTimeoutMs,
 					maxBuffer: 8230,
 					signal: controller.signal,
-					windowsHide: true,
+					windowsHide: false,
 					env
 				},
 				(error, stdout) => {
