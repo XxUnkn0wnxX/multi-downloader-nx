@@ -146,7 +146,7 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL reports each attempt and retries temporary refresh failures up to three attempts total, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
+From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
 <details>
 <summary>🪟 Windows — Command Prompt</summary>
