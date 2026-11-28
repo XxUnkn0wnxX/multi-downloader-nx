@@ -113,6 +113,10 @@ import {
 	CR_WEB_BASIC_REJECTED
 } from './modules/module.crunchy-device-auth';
 
+function authTransportNotice(error: unknown): string | undefined {
+	return error instanceof Error && error.name === 'AuthHttp2RequiredError' ? error.message : undefined;
+}
+
 const clientSettingsNotice = (error: unknown): string | undefined => {
 	const message = error && typeof error === 'object' && 'message' in error ? error.message : undefined;
 	return typeof message === 'string' &&
@@ -989,6 +993,12 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
+	private async authRequest(url: string, options?: FetchParams) {
+		const result = await this.req.getData(url, { ...options, requireHttp2: true });
+		if (authTransportNotice(result.error)) throw result.error;
+		return result;
+	}
+
 	public async doAuth(data: AuthData): Promise<AuthResponse> {
 		// GUI workaround: a UUID-shaped username is treated as an etp_rt cookie and logged in like --token
 		if (/^(etp_rt=)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.username.trim())) {
@@ -1020,7 +1030,7 @@ export default class Crunchy implements ServiceClass {
 			useProxy: true,
 			quietDebug: true
 		};
-		const authReq = await this.req.getData(api.auth, authReqOpts);
+		const authReq = await this.authRequest(api.auth, authReqOpts);
 		if (!authReq.ok || !authReq.res) {
 			if ((await classifyOAuthError(authReq.res)) === 'invalid_client') {
 				console.error(CR_BASIC_REJECTED);
@@ -1084,7 +1094,7 @@ export default class Crunchy implements ServiceClass {
 			useProxy: true,
 			quietDebug: true
 		};
-		const authReq = await this.req.getData(api.auth, authReqOpts);
+		const authReq = await this.authRequest(api.auth, authReqOpts);
 		if (!authReq.ok || !authReq.res) {
 			if ((await classifyOAuthError(authReq.res)) === 'invalid_client') {
 				console.error(CR_BASIC_REJECTED);
@@ -1129,7 +1139,7 @@ export default class Crunchy implements ServiceClass {
 		const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
 		if (signal.aborted) return { message: 'Unverified (auth check cancelled)' };
 		try {
-			const { ok, res } = await this.req.getData(api.profile, {
+			const { ok, res } = await this.authRequest(api.profile, {
 				headers: { ...headers, Authorization: `Bearer ${session.access_token}` },
 				redirect: 'manual',
 				quietDebug: true,
@@ -1147,7 +1157,9 @@ export default class Crunchy implements ServiceClass {
 			if ((!accountId && !hasIdentity) || signal.aborted) return { message: 'Unverified (unexpected profile response)' };
 			if (showProfile) console.info('USER: %s (%s)', profile.username, profile.email);
 			return { message: 'Valid', session, accountId };
-		} catch {
+		} catch (error) {
+			const transport = authTransportNotice(error);
+			if (transport) return { message: transport };
 			return { message: 'Unverified (profile request unavailable)' };
 		}
 	}
@@ -1209,6 +1221,8 @@ export default class Crunchy implements ServiceClass {
 							: undefined
 				});
 			} catch (error) {
+				const transport = authTransportNotice(error);
+				if (transport) return { message: transport };
 				const notice = clientSettingsNotice(error);
 				if (notice) return { message: notice, clientSettingsNotice: notice };
 			}
@@ -1435,7 +1449,7 @@ export default class Crunchy implements ServiceClass {
 				Authorization: `Bearer ${this.token.access_token}`
 			}
 		};
-		const profileReq = await this.req.getData(api.profile, profileReqOptions);
+		const profileReq = await this.authRequest(api.profile, profileReqOptions);
 		if (!profileReq.ok || !profileReq.res) {
 			if (quietErrors) onError?.(await deviceErrorDetails(profileReq));
 			else console.error('Get profile failed!');
@@ -1492,7 +1506,7 @@ export default class Crunchy implements ServiceClass {
 			...(signal ? { signal, redirect: 'manual' as const } : {})
 		};
 		onRequest?.();
-		const authReq = await this.req.getData(api.auth, authReqOpts);
+		const authReq = await this.authRequest(api.auth, authReqOpts);
 		if (!authReq.ok || !authReq.res) {
 			const providerError = await classifyOAuthError(authReq.res);
 			if (providerError === 'invalid_client') throw new Error(CR_WEB_BASIC_REJECTED);
@@ -1549,7 +1563,7 @@ export default class Crunchy implements ServiceClass {
 			console.error('Crunchyroll web sign-in was cancelled.');
 		} catch (error) {
 			const windowError = error instanceof Error && (error.name === PHONE_RUNTIME_ERROR || [WEB_WINDOW_FAILED, WEB_COOKIES_MISSING].includes(error.message));
-			console.error(clientSettingsNotice(error) ?? (windowError ? error.message : WEB_WINDOW_FAILED));
+			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? (windowError ? error.message : WEB_WINDOW_FAILED));
 		}
 		return false;
 	}
@@ -1587,7 +1601,7 @@ export default class Crunchy implements ServiceClass {
 			console.info(`Signed in with a Crunchyroll browser cookie (${source}). Session saved.`);
 			return true;
 		} catch (error) {
-			console.error(clientSettingsNotice(error) ?? `Token authentication failed (${source}).`);
+			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? `Token authentication failed (${source}).`);
 			return false;
 		} finally {
 			if (!committed) {
@@ -1602,7 +1616,7 @@ export default class Crunchy implements ServiceClass {
 		const previousCMS = this.cmsToken;
 		let committed = false;
 		try {
-			const token = await loginWithPhone(this.req.getData.bind(this.req), dryRun);
+			const token = await loginWithPhone(this.authRequest.bind(this), dryRun);
 			if (token === 'dry-run') return true;
 			if (!token) {
 				console.error('Android phone sign-in failed or was cancelled.');
@@ -1626,7 +1640,7 @@ export default class Crunchy implements ServiceClass {
 		} catch (error) {
 			const callbackError =
 				error instanceof Error && (error.name === PHONE_RUNTIME_ERROR || error.message === PHONE_WEBVIEW_FAILED || error.message === PHONE_BROWSER_DEVICE_MISSING);
-			console.error(clientSettingsNotice(error) ?? (callbackError ? error.message : 'Android phone sign-in failed.'));
+			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? (callbackError ? error.message : 'Android phone sign-in failed.'));
 			return false;
 		} finally {
 			if (!committed) {
@@ -1663,7 +1677,7 @@ export default class Crunchy implements ServiceClass {
 			const deviceId = randomUUID();
 			const token = await requestDeviceToken({
 				dryRun,
-				request: this.req.getData.bind(this.req),
+				request: this.authRequest.bind(this),
 				authUrl: `${domain.cr_www}/auth/v1/token`,
 				fallbackAuthUrl: `${domain.cr_api}/auth/v1/token`,
 				warn: (message) => console.warn(message),
@@ -1751,7 +1765,7 @@ export default class Crunchy implements ServiceClass {
 	): Promise<CrunchySession | undefined> {
 		const request: reqModule.Req['getData'] = (url, options) => {
 			onRequest?.();
-			return this.req.getData(url, options);
+			return this.authRequest(url, options);
 		};
 		if (previous.auth_type === 'android') return refreshPhoneToken(request, previous, onRejected, onResponse);
 		if (previous.auth_type === 'web') {
@@ -1800,7 +1814,7 @@ export default class Crunchy implements ServiceClass {
 		if (device) {
 			const doAttempt = async (selected: 'www' | 'api') => {
 				const url = `${selected === 'www' ? domain.cr_www : domain.cr_api}/auth/v1/token`;
-				if (this.debug) console.debug(`[DEBUG] Refresh request: ${url} (HTTP/2 preferred)`);
+				if (this.debug) console.debug(`[DEBUG] Refresh request: ${url} (HTTP/2 required)`);
 				return deviceAuthAttempt(request, url, requestOptions);
 			};
 			if (origin === 'api') console.warn(DEVICE_BETA_WARNING);
@@ -1976,7 +1990,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			return await this.getCMStoken();
 		} catch (error) {
-			console.error(clientSettingsNotice(error) ?? 'Authentication failed; retry later. Saved login was retained.');
+			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? 'Authentication failed; retry later. Saved login was retained.');
 			return false;
 		}
 	}
@@ -2003,7 +2017,7 @@ export default class Crunchy implements ServiceClass {
 				...this.deviceHeaders()
 			}
 		};
-		const cmsTokenReq = await this.req.getData(api.cms_auth, cmsTokenReqOpts);
+		const cmsTokenReq = await this.authRequest(api.cms_auth, cmsTokenReqOpts);
 		if (!cmsTokenReq.ok || !cmsTokenReq.res) {
 			if (quietErrors) onError?.(await deviceErrorDetails(cmsTokenReq));
 			else console.error('Authentication CMS token failed!');

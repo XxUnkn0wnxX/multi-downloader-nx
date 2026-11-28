@@ -1195,7 +1195,8 @@ try {
 			throw new Error(`Unexpected transport import ${id}`);
 		});
 		const { service } = makeService({});
-		service.req = new Req();
+		const req = new Req();
+		service.req = { getData: (url, options) => req.getData(new URL(url, 'https://example.invalid/').href, options) };
 		service.token = { access_token: 'candidate', auth_type: 'device' };
 		let details = '';
 		assert.equal(await service.getProfile(true, undefined, true, (value) => (details = value)), false);
@@ -2609,7 +2610,7 @@ try {
 			])
 		);
 		try {
-			for (const scenario of ['valid', 'rejected', 'limited', 'missing', 'unreadable']) {
+			for (const scenario of ['valid', 'rejected', 'limited', 'http1', 'missing', 'unreadable']) {
 				logs.length = 0;
 				const savedBefore = saved.length;
 				cfg.loadCRSessions = (strict) => {
@@ -2622,6 +2623,7 @@ try {
 				service.sleep = async () => {};
 				const calls = [];
 				service.req.getData = async (url, options) => {
+					assert.equal(options.requireHttp2, true);
 					assert.equal(options.quietDebug, true);
 					assert.equal(options.signal.aborted, false);
 					if (url === 'profile') {
@@ -2635,6 +2637,7 @@ try {
 					const slot = new URLSearchParams(options.body).get('device_id');
 					assert(slots.includes(slot));
 					calls.push('refresh:' + slot);
+					if (scenario === 'http1') return { ok: false, error: Object.assign(new Error('HTTP/2 is required'), { name: 'AuthHttp2RequiredError' }) };
 					let status = 200;
 					let body = { access_token: 'new-' + slot, account_id: 'fixture-account', expires_in: 300 };
 					if (scenario === 'rejected' && slot === 'android') {
@@ -2656,11 +2659,13 @@ try {
 					valid: slots.flatMap((slot) => ['refresh:' + slot, 'profile:' + slot]),
 					rejected: ['refresh:androidtv', 'profile:androidtv', 'refresh:android', 'refresh:web', 'refresh:web', 'refresh:web'],
 					limited: ['refresh:androidtv'],
+					http1: slots.map((slot) => 'refresh:' + slot),
 					missing: [],
 					unreadable: []
 				};
 				assert.deepEqual(calls, expectedCalls[scenario]);
 				const summary = labels.map((label) => logs.find(([, line]) => line.startsWith(label + ':'))?.[1]);
+				if (scenario === 'http1') assert(summary.every((line) => line.includes('HTTP/2 is required') && !line.includes('Sign in again')));
 				if (scenario === 'valid') assert(summary.every((line) => line.endsWith('Valid (refreshed)')));
 				if (scenario === 'rejected') {
 					assert.match(summary[1], /refresh rejected.*Sign in again with .*--device android/);
@@ -3922,6 +3927,8 @@ try {
 		}
 		assert.equal(await service.downloadMediaList({ data: [{ mediaId: 'episode', playback: 'available' }] }, { vstream: 'androidtv', astream: 'androidtv' }), undefined);
 		const playback = calls.at(-1);
+		assert(calls.slice(0, -1).every((call) => call.options.requireHttp2 === true));
+		assert.equal(playback.options.requireHttp2, undefined);
 		assert(playback.url.includes('/play?queue=0'));
 		assert.equal(playback.options.headers['User-Agent'], deviceUA);
 	});

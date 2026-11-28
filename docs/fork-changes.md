@@ -106,7 +106,7 @@ A real `--device` sign-in **(Crunchyroll only)** excludes new Crunchyroll operat
 
 ### Prefer HTTP/2 for provider requests
 
-The [shared request client](../modules/module.fetch.ts) prefers HTTP/2 for built-in provider requests, including authentication, playback, manifests, and media segments. Apply the same preference when connecting to a destination through a configured proxy. Keep HTTP/1.1 available through TLS negotiation for destinations that only support it. HTTP/1.1 requests to the Crunchyroll Android phone playback gateway repeatedly hit Cloudflare challenges. The same saved session successfully acquired playback and retrieved its manifest over HTTP/2.
+AniDL requires HTTP/2 for Crunchyroll account requests, including device sign-in, token exchange and renewal, `--check-auth`, and profile and CMS validation. If the destination cannot negotiate HTTP/2, the request stops before sending credentials. This also applies through a configured HTTP or HTTPS proxy. Electron handles the interactive sign-in page in its own network stack. Other built-in provider requests, including playback, manifests and media segments, continue to prefer HTTP/2 and can negotiate HTTP/1.1. [Shared request client](../modules/module.fetch.ts)
 
 ### Optional aria2c media transfers
 

@@ -102,7 +102,8 @@ export async function deviceAuthAttempt(
 		// Consume a clone while the timer is active so a stalled response body also times out.
 		if (result.res && typeof result.res.clone === 'function') await result.res.clone().arrayBuffer();
 		return { result: timedOut ? { ...result, ok: false } : result, timedOut, cancelled: !!parentSignal?.aborted };
-	} catch {
+	} catch (error) {
+		if (error instanceof Error && error.name === 'AuthHttp2RequiredError') throw error;
 		return { result: { ...result, ok: false }, timedOut, cancelled: !!parentSignal?.aborted };
 	} finally {
 		clearTimeout(timer);

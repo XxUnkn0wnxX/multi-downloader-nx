@@ -2,9 +2,39 @@ import * as yamlCfg from './module.cfg-loader';
 import * as yargs from './module.app-args';
 import { console } from './log';
 import { argvC } from './module.app-args';
-import { Agent, ProxyAgent, fetch, RequestInit } from 'undici';
+import { Agent, buildConnector, Pool, ProxyAgent, fetch, RequestInit } from 'undici';
 
 const directAgent = new Agent({ connections: 16, connect: { preferH2: true }, allowH2: true });
+
+class AuthHttp2RequiredError extends Error {
+	override name = 'AuthHttp2RequiredError';
+	constructor() {
+		super('Crunchyroll authentication requires an HTTPS connection that negotiates HTTP/2.');
+	}
+}
+
+function requireHttp2(connect: buildConnector.connector): buildConnector.connector {
+	return (options, callback) => {
+		if (options.protocol !== 'https:') return callback(new AuthHttp2RequiredError(), null);
+		connect(options, (error, socket) => {
+			if (error) return callback(error, null);
+			if (!('alpnProtocol' in socket) || socket.alpnProtocol !== 'h2') {
+				socket.destroy();
+				return callback(new AuthHttp2RequiredError(), null);
+			}
+			callback(null, socket);
+		});
+	};
+}
+
+// ProxyAgent supplies the origin TLS connector after CONNECT. Check that socket, not the proxy hop.
+const authPool: NonNullable<Agent.Options['factory']> = (origin, options) => {
+	const poolOptions = options as Pool.Options;
+	const connect = typeof poolOptions.connect === 'function' ? poolOptions.connect : buildConnector({ allowH2: true, preferH2: true });
+	return new Pool(origin, { ...poolOptions, allowH2: true, connect: requireHttp2(connect) });
+};
+
+let authAgent: Agent | undefined;
 
 export type FetchParams = Partial<RequestInit & CustomParams>;
 
@@ -18,6 +48,7 @@ export type Params = {
 
 type CustomParams = {
 	useProxy: boolean;
+	requireHttp2?: boolean;
 	quietErrors?: boolean;
 	onResponse?: (response: Response) => void;
 	skipErrorBody?: boolean;
@@ -66,15 +97,24 @@ export class Req {
 		if (params.body) {
 			options.body = params.body;
 		}
-		if (typeof params.redirect == 'string') {
+		if (params.requireHttp2) {
+			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') return { ok: false, error: new AuthHttp2RequiredError() };
+			options.redirect = params.redirect === 'error' ? 'error' : 'manual';
+		} else if (typeof params.redirect == 'string') {
 			options.redirect = params.redirect;
 		}
 
 		// Proxy Handler
-		let dispatcher: Agent | ProxyAgent = directAgent;
+		let dispatcher: Agent | ProxyAgent = params.requireHttp2 ? (authAgent ??= new Agent({ connections: 16, allowH2: true, factory: authPool })) : directAgent;
 		const validProxy = this.argv.proxy ? this.isValidProxyUrl(this.argv.proxy) : false;
 		if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && validProxy) {
-			dispatcher = new ProxyAgent({ uri: this.argv.proxy, connections: 16, allowH2: true, requestTls: { allowH2: true, preferH2: true } });
+			dispatcher = new ProxyAgent({
+				uri: this.argv.proxy,
+				connections: 16,
+				allowH2: true,
+				...(params.requireHttp2 ? { factory: authPool } : {}),
+				requestTls: { allowH2: true, preferH2: true }
+			});
 		} else if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && !validProxy) {
 			console.warn('[Fetch] Provided invalid Proxy URL, not proxying traffic.');
 		}
@@ -147,6 +187,11 @@ export class Req {
 				headers: params.headers as Record<string, string>
 			};
 		} catch (_error) {
+			const cause = (_error as { cause?: unknown })?.cause;
+			if (params.requireHttp2 && cause instanceof AuthHttp2RequiredError) {
+				if (logRequestErrors) console.error(cause.message);
+				return { ok: false, error: cause };
+			}
 			const error = _error as {
 				name: string;
 			} & TypeError & {

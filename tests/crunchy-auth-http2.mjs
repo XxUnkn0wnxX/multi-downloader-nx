@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import dns from 'node:dns';
+import fs from 'node:fs';
+import output from 'node:console';
+import http from 'node:http';
+import http2 from 'node:http2';
+import https from 'node:https';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { createRequire } from 'node:module';
+import { fileURLToPath, URL } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const { AbortSignal } = globalThis;
+
+// Public, test-only localhost certificate and key. The certificate is trusted only
+// by the child process; production trust settings are never changed.
+const key = `-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCnyBxXk2KQDRlx
+vHJ2QROa/IqdZp1CbFUIUWU7Irc031UzE3x9x48Y0NVU3FL/vJK43rPSLo/CWPgm
+OMm4DftQBOKfZyNBtzkR8FSkiCO7IBXMiH/qy5LYwGg/1xV1T7WMgNmVE9oWjHjZ
+HntE49bqnfWF8pWY+89fbLOV/qKksMggpy/6/4dxXg/I8tmH1rM+3Ve0VG60cU6P
+h3WpAIjx8DH1NzKIyVMcqvLN2qF3JTOg9n3/O+EW1Ag8kfoovB1BVwFBF+0bUXqf
+P4Flgm5l7rB9480F9NuIIg5AMUPVGObjD00Ch5C6Uv9FbFhhhEBuyTc2iuKrAFnt
+kJgHNUalAgMBAAECggEACXOGkzFYe0Rdo1BKA1rRm6ivt0OlRq1bEeOh5/Wh697L
+yhuGJwCzkSKMbeIWY9UPz82txAB+9SP1YJPQ2ycgeca4rGGPNR+43YeUAQuxNZSO
+Xc3vpL6QeFjIVpZLXWce0zob55+taJlDonlq2Lvb6q34u3GplytSKG4zZJbqOwwp
+3/NIJGWpEB8F74bCb9072Fb+iF6inGZ3JAbY06u1lfsFmAz+aEnrakcaBhZUqSx6
+V1M2J1blhpHx07EwVb6/KWt7WwGvvtkXPshBNm/sTEg49V+fRtPwA/FnPCQWPr/s
+uub22H5ZowP0yPAzJWIP7Clj2lTbwCHNI45ADEPbmQKBgQDhIIPrBOI+7zdJ8uvG
+kd34Em5TsNztDSMorP8iq5Kst0rEyvvo+Cl6mShimq1amG+7svjAVlijbwppl+1G
+LIe6hBqUQ7SdlNSSKvb5pyltIFKyCuu6fkAP2yvqzljfEWn45T0ydfE6z+BIVPg5
+RbNm4MsUG9RJ6FZX9fYKo5S1DQKBgQC+ymKtiWoRIptntzm3BQrDa53z89pSnl84
+l0crIiTo/hWRSb4FSzBGVzK6R0vxu5gMX6078tbfUMNeWhkCEiVy1S8yV9OhUGBd
+2EJ/aLLbtUBfxDeQRW7xTYzPag50e2pQu1Lo9DU+yBlhAySPnP0oGw0P96mkHbnr
+rt6od4Sh+QKBgDds8O2As075SCxtoTyvFu4HY6A5L/swu9I83Uek5CSfr8nJi8Gs
+r1GeuYGlQT7HvuKASpvX5lS+dtrOa71WI0h5U63jCWmuhbNC3rFSRXG3foSVCbpN
+cOo2dJaHnPu2Zte/YJS20uA+46ILQV2gWm3etEDMJTTY/cEELkIqSedVAoGAVZVH
+iny3nZQejfm85AJY/6xIoGPkrWbpY+NIQ2r/j5xaZF/l404FC6iV0sWkpXz3CaXp
+eZjHFkmOOcbErQ8iyU4j67tF7Xi2oaIewjRe9vtpMww7uHXM/GVDIs96SHoMCMbe
+vCy/rbfo2oGkZt+PF+x6gY0hBcNn4PcCXiOu1VECgYA+AKjrcQvmnW4ItA8tH2Ay
+A2fo0C764648JOavjD+tTkcjTEDZa2W7F941MXdXB/RrkVjK+G6YB/oeKj0FUV5z
+RMTrarp4bXNiYOycu8tScu7AkCcwJhq+P4Mb/uICrvOCygNHziGlBObMUu7vPkHh
+qFXpsvxpZfBhBx+mFQjtqg==
+-----END PRIVATE KEY-----
+`;
+const cert = `-----BEGIN CERTIFICATE-----
+MIIDITCCAgmgAwIBAgIUO5DnOeIApTSKRi+jTqEGkaZvgz0wDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTEyODE4MjU1NVoYDzIxMjYx
+MTA0MTgyNTU1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQCnyBxXk2KQDRlxvHJ2QROa/IqdZp1CbFUIUWU7Irc0
+31UzE3x9x48Y0NVU3FL/vJK43rPSLo/CWPgmOMm4DftQBOKfZyNBtzkR8FSkiCO7
+IBXMiH/qy5LYwGg/1xV1T7WMgNmVE9oWjHjZHntE49bqnfWF8pWY+89fbLOV/qKk
+sMggpy/6/4dxXg/I8tmH1rM+3Ve0VG60cU6Ph3WpAIjx8DH1NzKIyVMcqvLN2qF3
+JTOg9n3/O+EW1Ag8kfoovB1BVwFBF+0bUXqfP4Flgm5l7rB9480F9NuIIg5AMUPV
+GObjD00Ch5C6Uv9FbFhhhEBuyTc2iuKrAFntkJgHNUalAgMBAAGjaTBnMB0GA1Ud
+DgQWBBQWFH/Mo48EgyitMXb19vlsyYly/TAfBgNVHSMEGDAWgBQWFH/Mo48Egyit
+MXb19vlsyYly/TAPBgNVHRMBAf8EBTADAQH/MBQGA1UdEQQNMAuCCWxvY2FsaG9z
+dDANBgkqhkiG9w0BAQsFAAOCAQEAosc+rYMk07zat+88WB/7rGZFE0/jwOuK4Pqe
+nXGgdm+nx6QdGF369vODOyuFb6nWM2hte6wBrEWM0va4YotiAqjrhoCch1Ko4c9G
+XzaTgT0aZWrIXPZKOxkz0kc7l0OjJAj5lShdTO93gaEA7OG/vzJLIG9cB0643J+D
+q5al4hVZEfqvhL3vViD14fVHydk7yr+/Ki3xlCp/MG+mIoYFLkNlw8rqbgpAPQBs
+dcHB3nLAuHg/2xg16ro491EMeR66XgpOYXqoUa7bAc+bCwMCt4fBM9/r3P8f/vRe
+WUgAIHsK4aVjx4JhKQkZoOedkL8FbWyB5EGTJWfPhJx4s1FQUA==
+-----END CERTIFICATE-----
+`;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-http2-'));
+	try {
+		const caFile = path.join(dir, 'localhost-ca.pem');
+		fs.writeFileSync(caFile, cert);
+		const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+			cwd: root,
+			env: { ...process.env, NODE_OPTIONS: '', NODE_TLS_REJECT_UNAUTHORIZED: '1', NODE_EXTRA_CA_CERTS: caFile, ANIDL_HTTP2_FIXTURE_CHILD: '1' },
+			stdio: 'inherit',
+			timeout: 30000
+		});
+		if (child.error) throw child.error;
+		assert.equal(child.status, 0, `fixture child exited with ${child.status} (${child.signal ?? 'no signal'})`);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+} else {
+	dns.setDefaultResultOrder('ipv4first');
+	const require = createRequire(import.meta.url);
+	const source = fs.readFileSync(path.join(root, 'modules/module.fetch.ts'), 'utf8');
+	const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
+	const exports = {};
+	const module = { exports };
+	const argv = {};
+	const stubs = {
+		'./module.cfg-loader': { loadCfg: () => ({ cli: {} }) },
+		'./module.app-args': { appArgv: () => argv },
+		'./log': { console: output }
+	};
+	vm.runInThisContext(`(function(exports, module, require) { ${code}\n})`, { filename: 'module.fetch.ts' })(exports, module, (id) => stubs[id] ?? require(id));
+	const { Req } = module.exports;
+	const sockets = new Set();
+	const servers = [];
+	const sessions = new Set();
+	const watch = (server) => {
+		servers.push(server);
+		server.on('connection', (socket) => {
+			sockets.add(socket);
+			socket.on('close', () => sockets.delete(socket));
+		});
+		return server;
+	};
+	const listen = (server) =>
+		new Promise((resolve, reject) => {
+			server.once('error', reject);
+			server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+		});
+	const h2Requests = [];
+	const h2 = watch(http2.createSecureServer({ key, cert }));
+	h2.on('session', (session) => {
+		sessions.add(session);
+		session.on('close', () => sessions.delete(session));
+	});
+	h2.on('stream', (stream, headers) => {
+		let body = '';
+		stream.setEncoding('utf8');
+		stream.on('data', (chunk) => {
+			body += chunk;
+		});
+		stream.on('end', () => {
+			h2Requests.push({ authorization: headers.authorization, body });
+			stream.respond({ ':status': 200 });
+			stream.end('h2-ok');
+		});
+	});
+	const h1Requests = [];
+	const h1Bytes = [];
+	const makeH1 = (alpn) => {
+		const server = watch(
+			https.createServer({ key, cert, ...(alpn ? { ALPNProtocols: ['http/1.1'] } : {}) }, (req, res) => {
+				h1Requests.push({ authorization: req.headers.authorization, url: req.url });
+				req.resume();
+				res.end('h1-ok');
+			})
+		);
+		server.on('secureConnection', (socket) => socket.on('data', (chunk) => h1Bytes.push(chunk.toString())));
+		return server;
+	};
+	const h1 = makeH1(true);
+	const noAlpn = makeH1(false);
+	const connects = [];
+	const proxy = watch(http.createServer());
+	proxy.on('connect', (req, client, head) => {
+		connects.push(req.url);
+		const target = new URL(`http://${req.url}`);
+		// Reject any target except these loopback fixtures.
+		if (!['localhost', '127.0.0.1'].includes(target.hostname) || !allowedPorts.has(Number(target.port))) return client.destroy();
+		const upstream = net.connect(Number(target.port), '127.0.0.1', () => {
+			client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+			if (head.length) upstream.write(head);
+			client.pipe(upstream).pipe(client);
+		});
+		sockets.add(upstream);
+		upstream.on('close', () => sockets.delete(upstream));
+		upstream.on('error', () => client.destroy());
+		client.on('error', () => upstream.destroy());
+	});
+	const allowedPorts = new Set();
+	try {
+		const h2Port = await listen(h2);
+		const h1Port = await listen(h1);
+		const noAlpnPort = await listen(noAlpn);
+		const proxyPort = await listen(proxy);
+		for (const port of [h2Port, h1Port, noAlpnPort]) allowedPorts.add(port);
+		const url = (port, hostname = 'localhost') => `https://${hostname}:${port}/synthetic`;
+		const auth = {
+			requireHttp2: true,
+			method: 'POST',
+			headers: { authorization: 'Bearer synthetic-auth' },
+			body: 'synthetic-body',
+			quietErrors: true,
+			signal: AbortSignal.timeout(4000)
+		};
+		const req = new Req();
+		let result = await req.getData(url(h2Port), auth);
+		assert.equal(result.ok, true, 'direct strict H2 succeeds');
+		assert.equal(await result.res.text(), 'h2-ok');
+		assert.deepEqual(h2Requests, [{ authorization: 'Bearer synthetic-auth', body: 'synthetic-body' }]);
+		for (const [label, port] of [
+			['H1 ALPN', h1Port],
+			['no ALPN', noAlpnPort]
+		]) {
+			const count = h1Bytes.length;
+			result = await req.getData(url(port), { ...auth, signal: AbortSignal.timeout(4000) });
+			assert.equal(result.ok, false, `direct strict ${label} rejected`);
+			assert.equal(h1Bytes.length, count, `direct strict ${label} sent no HTTP bytes`);
+		}
+		result = await req.getData(url(h2Port, '127.0.0.1'), { ...auth, signal: AbortSignal.timeout(4000) });
+		assert.equal(result.ok, false, 'strict H2 verifies hostname against certificate');
+		assert.equal(h2Requests.length, 1, 'invalid certificate did not deliver credentials');
+		result = await req.getData(url(h1Port), { quietErrors: true, signal: AbortSignal.timeout(4000) });
+		assert.equal(result.ok, true, 'ordinary direct H1 works');
+		assert.equal(await result.res.text(), 'h1-ok');
+		argv.proxy = `http://127.0.0.1:${proxyPort}`;
+		result = await req.getData(url(h2Port), { ...auth, useProxy: true, signal: AbortSignal.timeout(4000) });
+		assert.equal(result.ok, true, 'proxied strict H2 succeeds');
+		assert.equal(await result.res.text(), 'h2-ok');
+		assert.equal(h2Requests.length, 2);
+		assert.deepEqual(h2Requests[1], { authorization: 'Bearer synthetic-auth', body: 'synthetic-body' });
+		result = await req.getData(url(h2Port, '127.0.0.1'), { ...auth, useProxy: true, signal: AbortSignal.timeout(4000) });
+		assert.equal(result.ok, false, 'proxied strict H2 verifies hostname against certificate');
+		assert.equal(h2Requests.length, 2, 'proxied invalid certificate did not deliver credentials');
+		for (const [label, port] of [
+			['H1 ALPN', h1Port],
+			['no ALPN', noAlpnPort]
+		]) {
+			const count = h1Bytes.length;
+			result = await req.getData(url(port), { ...auth, useProxy: true, signal: AbortSignal.timeout(4000) });
+			assert.equal(result.ok, false, `proxied strict ${label} rejected`);
+			assert.equal(h1Bytes.length, count, `proxied strict ${label} sent no HTTP bytes`);
+		}
+		result = await req.getData(url(h1Port), { useProxy: true, quietErrors: true, signal: AbortSignal.timeout(4000) });
+		assert.equal(result.ok, true, 'ordinary proxied H1 works');
+		assert.equal(await result.res.text(), 'h1-ok');
+		assert.equal(h1Requests.length, 2, 'only ordinary H1 requests reached responder');
+		assert(h1Requests.every((request) => request.authorization === undefined));
+		assert(
+			connects.includes(`localhost:${h2Port}`) && connects.includes(`localhost:${h1Port}`) && connects.includes(`localhost:${noAlpnPort}`),
+			'proxy exercised all three target protocols'
+		);
+		output.log('ok - strict HTTP/2 auth transport, direct and CONNECT');
+	} finally {
+		for (const session of sessions) session.destroy();
+		for (const socket of sockets) socket.destroy();
+		await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+	}
+}
