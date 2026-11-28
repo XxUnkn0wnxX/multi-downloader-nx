@@ -127,7 +127,11 @@ export async function readCrunchyWebCookies(profile = firefoxWebAuthProfile()): 
 }
 
 async function exchangePhoneToken(
-	request: Req['getData'], fields: Record<string, string>, device: CrunchySession, onRejected?: () => void, onResponse?: FetchParams['onResponse']
+	request: Req['getData'],
+	fields: Record<string, string>,
+	device: CrunchySession,
+	onRejected?: () => void,
+	onResponse?: FetchParams['onResponse']
 ): Promise<CrunchySession | undefined> {
 	const form = new URLSearchParams({
 		...fields,
@@ -247,7 +251,12 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false): P
 	);
 }
 
-export function refreshPhoneToken(request: Req['getData'], session: CrunchySession, onRejected?: () => void, onResponse?: FetchParams['onResponse']): Promise<CrunchySession | undefined> {
+export function refreshPhoneToken(
+	request: Req['getData'],
+	session: CrunchySession,
+	onRejected?: () => void,
+	onResponse?: FetchParams['onResponse']
+): Promise<CrunchySession | undefined> {
 	if (!['refresh_token', 'account_id', 'device_id', 'device_name', 'device_type'].every((key) => typeof session[key] === 'string' && session[key])) {
 		onRejected?.();
 		return Promise.resolve(undefined);

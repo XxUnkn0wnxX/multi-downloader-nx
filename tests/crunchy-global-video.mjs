@@ -1329,7 +1329,13 @@ const mediaDeps = {
 		withCRTokenRefreshLock: (_slot, fn) => fn()
 	},
 	'./modules/module.api-urls': {
-		api: { crunchyDefHeader: {}, drm_widevine: 'https://license.invalid/', me: 'https://api.example.test/me', streaming_sessions: 'https://api.example.test/sessions', profile: 'https://api.example.test/profile' },
+		api: {
+			crunchyDefHeader: {},
+			drm_widevine: 'https://license.invalid/',
+			me: 'https://api.example.test/me',
+			streaming_sessions: 'https://api.example.test/sessions',
+			profile: 'https://api.example.test/profile'
+		},
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
 	},
 	'./@types/enums': {

@@ -1123,7 +1123,8 @@ export default class Crunchy implements ServiceClass {
 			const profile = await res.json();
 			const hasIdentity = [profile?.username, profile?.email].some((value) => typeof value === 'string' && value.trim());
 			if (!hasIdentity || signal.aborted) return { message: 'Unverified (unexpected profile response)' };
-			if (session.account_id && profile.account_id && session.account_id !== profile.account_id) return { message: 'Invalid (profile account does not match)', failure: 'account' };
+			if (session.account_id && profile.account_id && session.account_id !== profile.account_id)
+				return { message: 'Invalid (profile account does not match)', failure: 'account' };
 			return { message: 'Valid', session };
 		} catch {
 			return { message: 'Unverified (profile request unavailable)' };
@@ -1687,7 +1688,10 @@ export default class Crunchy implements ServiceClass {
 			const saved = previous.web_auth_profile;
 			const profile = typeof saved?.userAgent === 'string' && typeof saved?.deviceType === 'string' ? saved : undefined;
 			const token = await this.requestWebToken(previous.refresh_token, previous.device_id || randomUUID(), 'Token Refresh Failed!', {
-				onRejected, profile, onResponse, signal: AbortSignal.timeout(15_000)
+				onRejected,
+				profile,
+				onResponse,
+				signal: AbortSignal.timeout(15_000)
 			});
 			if (!token) return;
 			if (!Object.prototype.hasOwnProperty.call(token, 'refresh_token')) token.refresh_token = previous.refresh_token;
@@ -1732,7 +1736,7 @@ export default class Crunchy implements ServiceClass {
 			if (origin === 'api') console.warn(DEVICE_BETA_WARNING);
 			let attempt = await doAttempt(origin);
 			primaryTimedOut = attempt.timedOut;
-			if (origin === 'www' && !attempt.result.ok && (await deviceFallbackEligible(attempt.result)) && (await allowFallback?.() ?? true)) {
+			if (origin === 'www' && !attempt.result.ok && (await deviceFallbackEligible(attempt.result)) && ((await allowFallback?.()) ?? true)) {
 				console.warn(DEVICE_BETA_WARNING);
 				origin = 'api';
 				attempt = await doAttempt(origin);
@@ -2719,14 +2723,18 @@ export default class Crunchy implements ServiceClass {
 							ignoreTiming: !!options.noaudio || !!options.bypasssync,
 							debug: this.debug || !!this.req.argv?.debug,
 							acquire: async (source, signal) => {
-									signal.throwIfAborted();
-									if (routing.video.slot !== 'legacy' && !this.sessionIsCurrent(routing.video.session) && !(await this.verifyPlaybackOwner(routing.video, 'Video', 1))) {
-										videoAuthRejected = true;
-										throw new Error('Playback session could not be verified');
-									}
-									signal.throwIfAborted();
+								signal.throwIfAborted();
+								if (
+									routing.video.slot !== 'legacy' &&
+									!this.sessionIsCurrent(routing.video.session) &&
+									!(await this.verifyPlaybackOwner(routing.video, 'Video', 1))
+								) {
+									videoAuthRejected = true;
+									throw new Error('Playback session could not be verified');
+								}
+								signal.throwIfAborted();
 								const response = await this.req.getData(this.playbackURL(routing.video, source.guid), {
-										...this.playbackHeaders(routing.video),
+									...this.playbackHeaders(routing.video),
 									signal,
 									onResponse: observePlayback,
 									...(options.queueRecovery ? { quietErrors: true, deferErrorBody: true } : {})
@@ -2774,7 +2782,7 @@ export default class Crunchy implements ServiceClass {
 							resolve: (_source, lease, downloadUrl) => this.convertDownloadToPlayback(downloadUrl, lease.url),
 							close: async (source, token, signal) => {
 								const response = await this.req.getData(this.playbackTokenURL(routing.video, source.guid, token), {
-										...this.playbackHeaders(routing.video),
+									...this.playbackHeaders(routing.video),
 									signal,
 									method: 'DELETE'
 								});
