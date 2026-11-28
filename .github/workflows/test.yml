@@ -200,4 +200,4 @@ jobs:
             - name: Verify first-use extraction and sign-in window startup
               shell: pwsh
               run: |
-                  & .github/scripts/test-windows-exfat.ps1 "$env:RUNNER_TEMP/anidl-artifact/multi-downloader-nx-windows-x64-cli.7z"
+                  & .\.github\scripts\test-windows-exfat.ps1 "$env:RUNNER_TEMP\anidl-artifact\multi-downloader-nx-windows-x64-cli.7z"
