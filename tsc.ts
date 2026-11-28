@@ -121,8 +121,8 @@ export { ignore };
 
 	process.stdout.write('✓\n');
 	if (!isTest && !isGUI && !argv.includes('--skip-signin-runtime')) {
-		const { stagePhoneRuntimeArchives } = await import('./modules/module.crunchy-phone-runtime');
-		await stagePhoneRuntimeArchives(path.join(__dirname, 'lib'));
+		const { stagePhoneRuntimeArchive } = await import('./modules/module.crunchy-phone-runtime');
+		await stagePhoneRuntimeArchive(path.join(__dirname, 'lib'));
 	}
 })();
 

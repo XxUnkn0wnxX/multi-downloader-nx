@@ -1846,7 +1846,7 @@ try {
 		const helper = path.join(path.dirname(packagedExecutable), 'crunchyroll-phone-signin.cjs');
 		const processFixture = { env: {}, platform: 'darwin', arch: 'x64', pkg: {}, execPath: packagedExecutable, stdout: { write() {} } };
 		const releases = require('../config/crunchyroll-signin-runtimes.json');
-		const key = `${releases.macOS.versionsByDarwin['20']}-darwin-x64`;
+		const key = `${releases.macOS.version}-darwin-x64`;
 		const verified = 'verified-archive-fixture';
 		const digest = createHash('sha256').update(verified).digest('hex');
 		let downloadBody = 'corrupt-download-fixture';
@@ -1924,11 +1924,12 @@ try {
 				}
 			}
 		);
-		const { defaultVersion } = releases;
-		const mac = [...Object.values(releases.macOS.versionsByDarwin), defaultVersion].map((version) => `${version}-darwin-x64`);
+		const { defaultVersion, macOS } = releases;
+		const macIntel = `${macOS.version}-darwin-x64`;
+		const macAppleSilicon = `${macOS.version}-darwin-arm64`;
 		const verify = async (name, keys, target) => {
 			const directory = path.join(home, name);
-			await runtime.stagePhoneRuntimeArchives(directory, target);
+			await runtime.stagePhoneRuntimeArchive(directory, target);
 			const staged = path.join(directory, 'crunchyroll-signin-runtime');
 			if (keys.length === 0) {
 				assert(!fs.existsSync(staged));
@@ -1937,27 +1938,29 @@ try {
 			assert.deepEqual(fs.readdirSync(staged).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
 			for (const key of keys) assert.equal(fs.readFileSync(path.join(staged, `electron-v${key}.zip`), 'utf8'), key);
 		};
-		await verify('mac-package', mac, 'macos-x64');
+		await verify('mac-intel-package', [macIntel], 'macos-x64');
+		await verify('mac-apple-silicon-package', [macAppleSilicon], 'macos-arm64');
 		await verify('windows-package', [`${defaultVersion}-win32-arm64`], 'windows-arm64');
 		await verify('linux-package', [`${defaultVersion}-linux-x64`], 'linuxstatic-x64');
 		await verify('alpine-package', [], 'alpine-x64');
 		await verify('android-package', [], 'linuxstatic-armv7');
-		assert.deepEqual(requested, [...mac, `${defaultVersion}-win32-arm64`, `${defaultVersion}-linux-x64`]);
+		assert.deepEqual(requested, [macIntel, macAppleSilicon, `${defaultVersion}-win32-arm64`, `${defaultVersion}-linux-x64`]);
 		requested.length = 0;
 		for (const [release, keys] of [
 			['19.6.0', []],
-			['20.6.0', [mac[0]]],
-			['21.6.0', [mac[1]]],
-			['22.0.0', [mac[2]]]
+			['20.6.0', [macIntel]],
+			['21.6.0', [macIntel]],
+			['22.0.0', [macIntel]],
+			['25.0.0', [macIntel]]
 		]) {
 			darwin = release;
 			await verify(`host-${darwin}`, keys);
 		}
-		await verify('mac-package', mac, 'macos-x64');
+		await verify('mac-intel-package', [macIntel], 'macos-x64');
 		assert.deepEqual(requested, []);
-		fs.writeFileSync(path.join(cache, `electron-v${mac[0]}.zip`), 'corrupt restored ZIP');
-		await verify('mac-package', mac, 'macos-x64');
-		assert.deepEqual(requested, [mac[0]]);
+		fs.writeFileSync(path.join(cache, `electron-v${macIntel}.zip`), 'corrupt restored ZIP');
+		await verify('mac-intel-package', [macIntel], 'macos-x64');
+		assert.deepEqual(requested, [macIntel]);
 	});
 	await test('Android phone reports the signed-in profile and country and saves only after validation', async () => {
 		const login = crunchyPhoneAuth.loginWithPhone;

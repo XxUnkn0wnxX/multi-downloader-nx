@@ -14,7 +14,6 @@ const launchEnv = { ...process.env };
 const launchHome = homedir();
 const archiveDirectory = 'crunchyroll-signin-runtime';
 const archiveLimit = 256 * 1024 * 1024;
-const macVersions: Record<number, string> = releases.macOS.versionsByDarwin;
 
 type RuntimeAsset = { version: string; name: string; digest: string };
 
@@ -59,7 +58,7 @@ function runtimeAsset(): RuntimeAsset | undefined {
 	if (platform !== 'darwin') return findAsset(releases.defaultVersion, platform, process.arch);
 	const darwin = Number(release().split('.')[0]);
 	if (darwin < releases.macOS.minimumDarwin) return;
-	return findAsset(macVersions[darwin] ?? releases.defaultVersion, platform, process.arch);
+	return findAsset(releases.macOS.version, platform, process.arch);
 }
 
 async function isAlpineLinux(): Promise<boolean> {
@@ -145,32 +144,24 @@ async function removeStaging(staging: string): Promise<void> {
 	await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
 }
 
-async function buildAssets(build?: string): Promise<RuntimeAsset[]> {
-	if (!build) {
-		const asset = runtimeAsset();
-		return asset && !(await isAlpineLinux()) ? [asset] : [];
-	}
+async function buildAsset(build?: string): Promise<RuntimeAsset | undefined> {
+	if (!build) return (await isAlpineLinux()) ? undefined : runtimeAsset();
 	const [platform, arch] = build.split('-');
 	const targets: Record<string, string> = { windows: 'win32', macos: 'darwin', linux: 'linux', linuxstatic: 'linux' };
 	const target = targets[platform];
-	if (!target || (arch !== 'x64' && arch !== 'arm64')) return [];
-	const versions = target === 'darwin' ? [...new Set([...Object.values(macVersions), releases.defaultVersion])] : [releases.defaultVersion];
-	return versions.map((version) => {
-		const asset = findAsset(version, target, arch);
-		if (!asset) throw new Error(`Missing Electron archive checksum for ${version} (${build})`);
-		return asset;
-	});
+	if (!target || (arch !== 'x64' && arch !== 'arm64')) return;
+	const version = target === 'darwin' ? releases.macOS.version : releases.defaultVersion;
+	const asset = findAsset(version, target, arch);
+	if (!asset) throw new Error(`Missing Electron archive checksum for ${version} (${build})`);
+	return asset;
 }
 
-export async function stagePhoneRuntimeArchives(buildDirectory: string, build?: string): Promise<void> {
-	const assets = await buildAssets(build);
-	if (assets.length === 0) return;
+export async function stagePhoneRuntimeArchive(buildDirectory: string, build?: string): Promise<void> {
+	const asset = await buildAsset(build);
+	if (!asset) return;
 	const directory = join(buildDirectory, archiveDirectory);
 	await mkdir(directory, { recursive: true, mode: 0o700 });
-	for (const asset of assets) {
-		const file = join(directory, `${asset.name}.zip`);
-		await copyFile(await cachedArchive(asset), file);
-	}
+	await copyFile(await cachedArchive(asset), join(directory, `${asset.name}.zip`));
 }
 
 async function copyBundledArchive(asset: RuntimeAsset, destination: string): Promise<boolean> {
