@@ -60,6 +60,15 @@ function readEvents(trace) {
 		.map((line) => JSON.parse(line).event);
 }
 
+function checkStartupLog(root, output, expected) {
+	const saved = fs.readFileSync(path.join(root, 'logs', 'latest.log'), 'utf8');
+	for (const stage of expected) {
+		const message = `[DEBUG] Crunchyroll window: ${stage}`;
+		assert(output.includes(message) && saved.includes(message), `Missing terminal or file trace for ${stage}.`);
+	}
+	assert(!saved.includes('TEST_CODE') && !saved.includes('TEST_STATE_MISMATCH'), 'The startup log included callback data.');
+}
+
 function runtimeIdentity(root) {
 	const runtime = path.join(root, 'electron-runtime');
 	const marker = path.join(runtime, '.anidl-runtime');
@@ -136,6 +145,10 @@ function main() {
 	assert(fs.existsSync(phoneSentinel), `Android BrowserWindow was not created. Trace: ${phoneEvents.join(', ') || 'none'}.`);
 	const phoneResult = JSON.parse(fs.readFileSync(phoneSentinel, 'utf8'));
 	const phoneOutput = `${phoneChild.stdout}\n${phoneChild.stderr}`;
+	checkStartupLog(root, phoneOutput, ['checking helper=', 'extractor=', 'extractor stdout:', 'extractor stderr:', 'execFile ', 'spawned PID ', 'child result=0']);
+	const extractionReport = /extractor stdout:\r?\n([\s\S]*?)\[DEBUG\] Crunchyroll window: extractor stderr:/.exec(phoneOutput)?.[1];
+	assert(extractionReport?.trim() && extractionReport.trim() !== '[empty]', 'Expected Windows PowerShell verbose ZIP output.');
+	assert(fs.readFileSync(path.join(root, 'logs', 'latest.log'), 'utf8').includes(extractionReport.trim()), 'The log did not preserve ZIP stdout.');
 	assert(phoneResult.mode === 'android' && phoneResult.windowCreated, 'Android fixture did not reach BrowserWindow creation.');
 	assert(phoneOutput.includes('could not complete sign-in in the Crunchyroll window'), 'The CLI did not report the rejected Android callback.');
 	assert(phoneOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'First sign-in did not report runtime extraction.');
@@ -164,6 +177,7 @@ function main() {
 	assert(fs.existsSync(webSentinel), `Web BrowserWindow was not created. Trace: ${webEvents.join(', ') || 'none'}.`);
 	const webResult = JSON.parse(fs.readFileSync(webSentinel, 'utf8'));
 	const webOutput = `${webChild.stdout}\n${webChild.stderr}`;
+	checkStartupLog(root, webOutput, ['checking helper=', 'reusing executable=', 'execFile ', 'child result=2']);
 	assert(webResult.mode === 'web' && webResult.windowCreated, 'Web fixture did not reach BrowserWindow creation.');
 	assert(webOutput.includes('Crunchyroll web sign-in was cancelled.'), 'Web cancellation did not reach the CLI.');
 	assert(!webOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'Second sign-in unnecessarily extracted Electron again.');
@@ -175,6 +189,13 @@ function main() {
 	assert(path.resolve(webResult.executable).toLowerCase() === path.join(runtimePath, 'electron.exe').toLowerCase(), 'Web helper did not reuse the flat packaged electron.exe.');
 	assert(!process.env.LOCALAPPDATA || !fs.existsSync(path.join(process.env.LOCALAPPDATA, 'AniDL', 'phone-signin')), 'Second sign-in created a legacy per-user runtime.');
 	console.log(`PASS: Electron ${phoneResult.electron} handled both windows; web cancellation reused the installed runtime without extraction.`);
+	fs.renameSync(helper, helper + '.fixture-backup');
+	const missing = runCli(exe, cwd, 'android', trace);
+	assert(missing.status === 1, 'Missing helper did not fail sign-in.');
+	const output = `${missing.stdout}\n${missing.stderr}`;
+	checkStartupLog(root, output, ['checking helper=']);
+	assert(output.includes('sign-in helper is missing') && !output.includes('spawned PID '), 'Missing helper did not stop before launch.');
+	console.log('PASS: an early setup failure was recorded in the terminal and logs/latest.log.');
 }
 
 process.on('uncaughtException', (error) => {

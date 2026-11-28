@@ -196,7 +196,8 @@ async function installationState(directory: string, executable: string, digest: 
 	return marker === digest && (await executableExists(executable)) ? 'ready' : 'replace';
 }
 
-export async function resolvePhoneRuntime(): Promise<string> {
+export async function resolvePhoneRuntime(log?: (line: string) => void): Promise<string> {
+	log?.(`checking helper=${JSON.stringify(phoneWindowPath())} platform=${process.platform}/${process.arch}`);
 	const helperExists = await stat(phoneWindowPath()).then(
 		(entry) => entry.isFile(),
 		() => false
@@ -204,6 +205,7 @@ export async function resolvePhoneRuntime(): Promise<string> {
 	if (!helperExists) throw runtimeError('The Crunchyroll sign-in helper is missing. Keep the files from the AniDL build together.');
 	const override = launchEnv.ANIDL_CRUNCHY_PHONE_WEBVIEW;
 	if (override) {
+		log?.(`checking executable override=${JSON.stringify(override)}`);
 		if (isAbsolute(override) && (await executableExists(override))) return override;
 		throw runtimeError('Set ANIDL_CRUNCHY_PHONE_WEBVIEW to the absolute path of a working Electron executable.');
 	}
@@ -226,7 +228,10 @@ export async function resolvePhoneRuntime(): Promise<string> {
 			: 'unzip';
 	let staging: string | undefined;
 	try {
-		if ((await installationState(installed, executable, asset.digest)) === 'ready') return executable;
+		log?.(`checking runtime=${JSON.stringify(installed)} archive=${JSON.stringify(join(root, `${asset.name}.zip`))}`);
+		const state = await installationState(installed, executable, asset.digest);
+		log?.(state === 'ready' ? `reusing executable=${JSON.stringify(executable)}` : `runtime installation state=${state}`);
+		if (state === 'ready') return executable;
 		if (linux) {
 			try {
 				await exec(extractor, ['-v'], { timeout: 3000, env: launchEnv });
@@ -249,8 +254,23 @@ export async function resolvePhoneRuntime(): Promise<string> {
 			: windows
 				? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath ./runtime.zip -DestinationPath ./runtime -ErrorAction Stop']
 				: ['-q', archive, '-d', unpacked];
+		if (windows && log) {
+			const last = args.length - 1;
+			args[last] = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${args[last]} -Verbose`;
+		}
+		log?.(`extractor=${JSON.stringify(extractor)} argv=${JSON.stringify(args)} cwd=${JSON.stringify(staging)} source=${bundled ? 'bundled' : 'download'}`);
 		process.stdout.write('Extracting the Crunchyroll sign-in runtime.\n');
-		await exec(extractor, args, { cwd: staging, timeout: 120_000, windowsHide: true, env: launchEnv });
+		const extraction = exec(extractor, args, { cwd: staging, timeout: 120_000, windowsHide: true, env: launchEnv, ...(log && { maxBuffer: Infinity }) });
+		if (log) {
+			const logOutput = (output: { stdout?: string; stderr?: string }) => {
+				log(`extractor stdout:\n${output?.stdout || '[empty]'}`);
+				log(`extractor stderr:\n${output?.stderr || '[empty]'}`);
+			};
+			await extraction.then(logOutput, (error) => {
+				logOutput(error);
+				throw error;
+			});
+		} else await extraction;
 		if (!(await executableExists(join(unpacked, executableName)))) throw new Error('Runtime executable missing');
 		await writeFile(join(unpacked, runtimeMarker), asset.digest, { flag: 'wx', mode: 0o600 });
 		const previous = join(staging, 'previous');
@@ -289,8 +309,11 @@ export async function resolvePhoneRuntime(): Promise<string> {
 			return executable;
 		});
 		if (!published) throw runtimeError('Another AniDL process is preparing the sign-in runtime. Try again in a moment.');
+		log?.(`runtime ready=${JSON.stringify(published)}`);
 		return published;
 	} catch (error) {
+		const native = error as NodeJS.ErrnoException;
+		log?.(`runtime setup failed: ${native.name ?? 'Error'} code=${native.code ?? 'none'} syscall=${native.syscall ?? 'none'}`);
 		if (error instanceof Error && error.name === PHONE_RUNTIME_ERROR) throw error;
 		if (['EACCES', 'EPERM', 'EROFS', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) {
 			throw runtimeError('Close any sign-in window and make sure the AniDL folder is writable, then try again.');

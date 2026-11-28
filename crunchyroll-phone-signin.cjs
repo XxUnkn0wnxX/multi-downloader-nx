@@ -15,6 +15,23 @@ const webOrigins = new Set(['https://www.crunchyroll.com', 'https://crunchyroll.
 const callbackPath = '/android/oauth-callback';
 const browserDevicePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+function startup(stage, error) {
+	const file = process.env.ANIDL_WINDOW_STARTUP_LOG;
+	if (!file || !isAbsolute(file)) return;
+	const fields = error ? [error.name, error.code, error.errno, error.syscall].filter((value) => /^[\w.-]{1,80}$/.test(String(value ?? ''))).join(' ') : '';
+	try {
+		appendFileSync(file, `${new Date().toISOString()} ${stage}${fields ? ' ' + fields : ''}\n`, { mode: 0o600 });
+		if (error?.stack) {
+			for (const frame of String(error.stack).split('\n').slice(1, 10)) {
+				const location = /(?:crunchyroll-phone-signin\.cjs|node:[\w/.-]+):\d+:\d+/.exec(frame);
+				if (location) appendFileSync(file, `  at ${location[0]}\n`);
+			}
+		}
+	} catch {
+		// The optional startup trace must never interrupt sign-in.
+	}
+}
+
 const header = (headers, name) => Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
 
 function readBrowserCookie(pairs, name) {
@@ -137,7 +154,9 @@ async function readSignInInput(web) {
 		let url;
 		let userAgent;
 		for await (const line of input) {
-			if (Buffer.byteLength(line) > 8192) return;
+			const bytes = Buffer.byteLength(line);
+			startup(`received ${url ? 'user agent' : 'sign-in address'} via ${process.platform === 'win32' ? 'Windows launch data' : 'stdin'} (${bytes} bytes)`);
+			if (bytes > 8192) return;
 			if (!url) {
 				url = ssoUrl(line);
 				if (web ? url?.href !== `${origin}/login` : url?.pathname !== '/en/authorize' || url.href.includes('#')) return;
@@ -219,16 +238,26 @@ function watchWebCookies(finish, trace) {
 }
 
 async function main() {
+	startup(`helper entered, Electron ${process.versions?.electron}, ${process.platform}/${process.arch}`);
 	const profile = process.argv[2];
 	const web = process.argv.includes('--web-sign-in');
-	if (!profile || !isAbsolute(profile)) return app.exit(3);
+	if (!profile || !isAbsolute(profile)) {
+		startup('missing absolute profile argument');
+		return app.exit(3);
+	}
 	app.setPath('userData', profile);
 	app.setPath('sessionData', profile);
 	app.enableSandbox();
+	startup('profile set, reading sign-in input');
 	const signIn = await readSignInInput(web);
-	if (!signIn) return app.exit(3);
+	if (!signIn) {
+		startup('sign-in input missing or rejected');
+		return app.exit(3);
+	}
 
+	startup('input accepted, waiting for Electron');
 	await app.whenReady();
+	startup('Electron ready, creating sign-in session');
 	const signInSession = session.fromPartition('anidl-phone-signin');
 	if (signIn.userAgent) signInSession.setUserAgent(signIn.userAgent);
 	const traceFile = process.env.ANIDL_CRUNCHY_PHONE_TRACE;
@@ -244,6 +273,7 @@ async function main() {
 	signInSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
 	signInSession.on('will-download', (event) => event.preventDefault());
 
+	startup('creating BrowserWindow');
 	const window = new BrowserWindow({
 		width: 620,
 		height: 680,
@@ -258,6 +288,7 @@ async function main() {
 			devTools: false
 		}
 	});
+	startup('BrowserWindow created');
 	let finished = false;
 	let loginResponseSeen = false;
 	let issuedDeviceId;
@@ -266,6 +297,7 @@ async function main() {
 	function finish(status, output) {
 		if (finished) return;
 		finished = true;
+		startup(`helper exit ${status}`);
 		trace?.('web.finish', undefined, { status });
 		if (output && process.platform === 'win32') {
 			// Electron's Windows console stream can redirect writes away from the CLI's pipe.
@@ -369,9 +401,18 @@ async function main() {
 		requests.onCompleted((details) => trace('web.completed', details));
 		requests.onErrorOccurred((details) => trace('web.error', details));
 	}
-	contents.once('render-process-gone', () => finish(3));
+	contents.once('render-process-gone', (_event, details) => {
+		startup(`renderer exited: ${details?.reason} (${details?.exitCode})`);
+		finish(3);
+	});
+	window.once('ready-to-show', () => startup('window ready to show'));
+	contents.once('did-fail-load', (_event, code, description) => startup(`page load failed (${code})`, { code: description }));
+	startup('opening sign-in page');
 	window.once('closed', () => finish(2));
 	await contents.loadURL(signIn.url.href).catch(() => finish(3));
 }
 
-main().catch(() => app.exit(3));
+main().catch((error) => {
+	startup('helper exception', error);
+	app.exit(3);
+});
