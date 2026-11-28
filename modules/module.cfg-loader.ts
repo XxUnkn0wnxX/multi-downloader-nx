@@ -5,7 +5,15 @@ import fs from 'fs';
 import { lookpath } from 'lookpath';
 import { console } from './log';
 import { GuiState } from '../@types/messageHandler';
-import { CrunchySessionSlot, loadCrunchySessions, saveCrunchySession, saveRefreshedCrunchySession, withCrunchyRefreshLock } from './module.crunchy-session-store';
+import {
+	CrunchySessionSlot,
+	isCrunchyDeviceSignInPending,
+	loadCrunchySessions,
+	saveCrunchySession,
+	saveRefreshedCrunchySession,
+	withCrunchyDeviceSignIn,
+	withCrunchyRefreshLock
+} from './module.crunchy-session-store';
 
 // new-cfg
 const workingDir = (
@@ -229,6 +237,8 @@ const saveCRTokenAtomic = (data: Record<string, unknown>, options?: Parameters<t
 const saveCRToken = (data: Record<string, unknown>): boolean => saveCRTokenAtomic(data, { preserveOwner: true });
 export const saveRefreshedCRToken = (data: Record<string, unknown>, expectedSession: Record<string, unknown> | null): Promise<boolean> =>
 	saveRefreshedCrunchySession(`${tokenFile.cr}.yml`, data, expectedSession);
+export const isCRDeviceSignInPending = (): boolean => isCrunchyDeviceSignInPending(`${tokenFile.cr}.yml`);
+export const withCRDeviceSignIn = <T>(signIn: () => Promise<T>): Promise<T | undefined> => withCrunchyDeviceSignIn(`${tokenFile.cr}.yml`, signIn);
 export const withCRTokenRefreshLock = <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>) => withCrunchyRefreshLock(`${tokenFile.cr}.yml`, slot, refresh);
 
 const loadADNToken = () => {

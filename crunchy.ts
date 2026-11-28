@@ -621,12 +621,18 @@ export default class Crunchy implements ServiceClass {
 		}
 		// select mode
 		if (argv.device === 'androidtv' || argv.device === 'android' || argv.device === 'web') {
-			let completed: boolean;
-			if (argv.device === 'androidtv') completed = await this.loginWithDevice(undefined, argv.dryRun);
-			else if (argv.device === 'android') completed = await this.loginWithAndroidPhone(argv.dryRun);
-			else completed = await this.loginWithWebWindow(argv.dryRun);
-			if (!completed) process.exitCode = 1;
-			else if (argv.dryRun) console.info('Dry run: sign-in cancelled.');
+			const signIn = () => {
+				if (argv.device === 'androidtv') return this.loginWithDevice(undefined, argv.dryRun);
+				if (argv.device === 'android') return this.loginWithAndroidPhone(argv.dryRun);
+				return this.loginWithWebWindow(argv.dryRun);
+			};
+			const completed = argv.dryRun ? await signIn() : await yamlCfg.withCRDeviceSignIn(signIn);
+			if (completed === undefined) console.error('Could not start Crunchyroll sign-in. Wait for any sign-in or token refresh to finish, then try again.');
+			if (!completed) {
+				process.exitCode = 1;
+				return false;
+			}
+			if (argv.dryRun) console.info('Dry run: sign-in cancelled.');
 		} else if (argv.dlFonts) {
 			await this.getFonts(argv.dryRun);
 		} else if (typeof argv.token === 'string') {
@@ -1027,24 +1033,26 @@ export default class Crunchy implements ServiceClass {
 			return { isOk: false, reason: new Error('Authentication failed') };
 		}
 
-		// To prevent any Cloudflare errors in the future
-		if (authReq.res.headers.get('Set-Cookie')) {
-			api.crunchyDefHeader['Cookie'] = authReq.res.headers.get('Set-Cookie') as string;
-			api.crunchyAuthHeader['Cookie'] = authReq.res.headers.get('Set-Cookie') as string;
-		}
-		if (authReq.headers && authReq.headers['Set-Cookie']) {
-			api.crunchyDefHeader['Cookie'] = authReq.headers['Set-Cookie'];
-			api.crunchyAuthHeader['Cookie'] = authReq.headers['Set-Cookie'];
-			api.crunchyDefHeader['User-Agent'] = authReq.headers['User-Agent'];
-			api.crunchyAuthHeader['User-Agent'] = authReq.headers['User-Agent'];
-		}
+		const loginHeaders: Record<string, string> = {};
+		const cookie = authReq.headers?.['Set-Cookie'] || authReq.res.headers.get('Set-Cookie');
+		if (cookie) loginHeaders.Cookie = cookie;
+		if (authReq.headers?.['Set-Cookie'] && authReq.headers['User-Agent']) loginHeaders['User-Agent'] = authReq.headers['User-Agent'];
 
 		const token = await authReq.res.json();
 		token.device_id = uuid;
 		token.expires = new Date(Date.now() + token.expires_in * 1000);
+		const issuedOwner = sessionAccountId(token.account_id);
+		if (!issuedOwner) {
+			const previousOwner = yamlCfg.loadCRSessions().sessions[crunchySessionSlot(token)]?.account_id;
+			const profile = await this.savedAuthStatus(token, undefined, !previousOwner, { ...this.sessionHeaders(token), ...loginHeaders });
+			if (previousOwner && profile.accountId !== previousOwner) return { isOk: false, reason: new Error('Could not confirm the saved Crunchyroll account') };
+			if (profile.accountId) token.account_id = profile.accountId;
+		}
 		if (!yamlCfg.saveCRToken(token)) return { isOk: false, reason: new Error('Could not save the Crunchyroll sign-in') };
+		Object.assign(api.crunchyDefHeader, loginHeaders);
+		Object.assign(api.crunchyAuthHeader, loginHeaders);
 		this.token = token;
-		await this.getProfile();
+		if (issuedOwner) await this.getProfile();
 		console.info('Your Country: %s', this.token.country);
 		return { isOk: true, value: undefined };
 	}
@@ -1113,14 +1121,14 @@ export default class Crunchy implements ServiceClass {
 		return token.auth_type === 'device' ? { ...api.crunchyDefHeader, 'User-Agent': this.deviceUserAgent(token) } : api.crunchyDefHeader;
 	}
 
-	private async savedAuthStatus(session: CrunchySession, parentSignal?: AbortSignal, showProfile = false): Promise<SavedAuthStatus> {
+	private async savedAuthStatus(session: CrunchySession, parentSignal?: AbortSignal, showProfile = false, headers = this.sessionHeaders(session)): Promise<SavedAuthStatus> {
 		if (!this.sessionIsCurrent(session)) return { message: 'Missing or expired access token', refresh: true };
 		const timeout = AbortSignal.timeout(8000);
 		const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
 		if (signal.aborted) return { message: 'Unverified (auth check cancelled)' };
 		try {
 			const { ok, res } = await this.req.getData(api.profile, {
-				headers: { ...this.sessionHeaders(session), Authorization: `Bearer ${session.access_token}` },
+				headers: { ...headers, Authorization: `Bearer ${session.access_token}` },
 				redirect: 'manual',
 				quietDebug: true,
 				skipErrorBody: true,
@@ -1733,7 +1741,10 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async requestRefreshedSession(previous: CrunchySession, { onRejected, onRequest, onResponse, deviceAttempt }: RefreshOptions): Promise<CrunchySession | undefined> {
+	private async requestRefreshedSession(
+		previous: CrunchySession,
+		{ onRejected, onRequest, onResponse, deviceAttempt, signal }: RefreshOptions
+	): Promise<CrunchySession | undefined> {
 		const request: reqModule.Req['getData'] = (url, options) => {
 			onRequest?.();
 			return this.req.getData(url, options);
@@ -1792,6 +1803,7 @@ export default class Crunchy implements ServiceClass {
 			let attempt = await doAttempt(origin);
 			primaryTimedOut = attempt.timedOut;
 			if (origin === 'www' && !attempt.result.ok && (await deviceFallbackEligible(attempt.result))) {
+				if (signal?.aborted) return;
 				if (deviceAttempt) deviceAttempt.onRetryableFailure();
 				else {
 					console.warn(DEVICE_BETA_WARNING);
@@ -1871,7 +1883,7 @@ export default class Crunchy implements ServiceClass {
 				if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
 					return current;
 				// A bounded exchange may rotate the credential even if the current command stops.
-				const updated = await this.requestRefreshedSession(current, options);
+				const updated = await this.requestRefreshedSession(current, { ...options, signal });
 				if (!updated) return;
 				const expected = sessionAccountId(current.account_id);
 				const issued = sessionAccountId(updated.account_id);
@@ -1940,11 +1952,15 @@ export default class Crunchy implements ServiceClass {
 					showProfile: !silent
 				});
 				if (!token) return false;
-				if (!(report.profile ?? (await this.savedAuthStatus(token, undefined, !silent))).session) {
+				const profile = report.profile ?? (await this.savedAuthStatus(token, undefined, !silent));
+				if (profile.failure !== 'account') {
+					if (this.token.access_token !== token.access_token) this.cmsToken = {};
+					this.token = token;
+				}
+				if (!profile.session) {
 					console.error('Get profile failed!');
 					return false;
 				}
-				this.token = token;
 			}
 			return await this.getCMStoken();
 		} catch (error) {

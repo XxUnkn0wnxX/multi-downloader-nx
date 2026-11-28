@@ -82,17 +82,11 @@ function serializeStore(store: Store): string {
 type SaveOptions = { activate?: boolean; expectedRefresh?: string; expectedSession?: CrunchySession | null; preserveOwner?: boolean };
 
 function writeCrunchySession(file: string, session: CrunchySession, options: SaveOptions): boolean | 'busy' {
-	let lock: number | undefined;
 	let temporary: string | undefined;
 	const lockFile = `${file}.lock`;
+	const owner = acquireOwnerLock(file, lockFile);
+	if (!owner) return isLockPending(lockFile) ? 'busy' : false;
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		try {
-			lock = fs.openSync(lockFile, 'wx', 0o600);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'busy';
-			throw error;
-		}
 		const store = loadCrunchySessions(file);
 		const slot = crunchySessionSlot(session);
 		const current = store.sessions[slot];
@@ -125,17 +119,10 @@ function writeCrunchySession(file: string, session: CrunchySession, options: Sav
 				/* Renamed or already removed. */
 			}
 		}
-		if (lock !== undefined) {
-			try {
-				fs.closeSync(lock);
-			} catch {
-				/* The lock file is still ours. */
-			}
-			try {
-				fs.unlinkSync(lockFile);
-			} catch {
-				/* A later write will report a lock failure. */
-			}
+		try {
+			releaseOwnerLock(lockFile, owner);
+		} catch {
+			/* A later write will report a lock failure. */
 		}
 	}
 }
@@ -153,7 +140,18 @@ export async function saveRefreshedCrunchySession(file: string, session: Crunchy
 	return false;
 }
 
-function removeEmptyRefreshLock(lock: string): void {
+function isLiveOwner(owner: string): boolean {
+	const pid = /^([1-9]\d*)-[a-f0-9-]+$/.exec(owner)?.[1];
+	if (!pid) return true;
+	try {
+		process.kill(Number(pid), 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+	}
+}
+
+function removeEmptyLockDirectory(lock: string): void {
 	try {
 		fs.rmdirSync(lock);
 	} catch (error) {
@@ -162,51 +160,117 @@ function removeEmptyRefreshLock(lock: string): void {
 	}
 }
 
-function removeAbandonedRefreshLock(lock: string): void {
+function removeAbandonedLock(lock: string): void {
 	const owners = fs.readdirSync(lock);
 	if (owners.length) {
 		const [owner] = owners;
-		const pid = /^([1-9]\d*)-[a-f0-9-]+$/.exec(owner)?.[1];
-		if (owners.length !== 1 || !pid) return;
-		try {
-			process.kill(Number(pid), 0);
-			return;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return;
-		}
+		if (owners.length !== 1 || isLiveOwner(owner)) return;
 		fs.unlinkSync(path.join(lock, owner));
 	}
-	removeEmptyRefreshLock(lock);
+	removeEmptyLockDirectory(lock);
+}
+
+function releaseOwnerLock(lock: string, owner: string): void {
+	try {
+		fs.unlinkSync(path.join(lock, owner));
+		removeEmptyLockDirectory(lock);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+	}
+}
+
+function isLockPending(lock: string): boolean {
+	try {
+		removeAbandonedLock(lock);
+		return fs.existsSync(lock);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'ENOENT' ? fs.existsSync(lock) : true;
+	}
+}
+
+export function isCrunchyDeviceSignInPending(file: string): boolean {
+	return isLockPending(`${file}.signin.lock`);
+}
+
+function acquireOwnerLock(file: string, lock: string): string | undefined {
+	const owner = `${process.pid}-${randomUUID()}`;
+	const stagingRoot = `${file}.staging.lock`;
+	let staging: string | undefined;
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.mkdirSync(stagingRoot, { recursive: true });
+		try {
+			staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+			fs.mkdirSync(stagingRoot, { recursive: true });
+			staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
+		}
+		fs.writeFileSync(path.join(staging, owner), '', { flag: 'wx', mode: 0o600 });
+		try {
+			fs.renameSync(staging, lock);
+		} catch {
+			try {
+				removeAbandonedLock(lock);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+			}
+			fs.renameSync(staging, lock);
+		}
+		staging = undefined;
+		return owner;
+	} catch {
+		return;
+	} finally {
+		try {
+			if (staging) fs.rmSync(staging, { recursive: true, force: true });
+			removeEmptyLockDirectory(stagingRoot);
+		} catch {
+			/* Temporary staging does not affect the published lock. */
+		}
+	}
+}
+
+export async function withCrunchyDeviceSignIn<T>(file: string, signIn: () => Promise<T>): Promise<T | undefined> {
+	const lock = `${file}.signin.lock`;
+	const owner = acquireOwnerLock(file, lock);
+	if (!owner) return;
+	let owned = true;
+	const release = () => {
+		if (!owned) return;
+		owned = false;
+		releaseOwnerLock(lock, owner);
+	};
+	const interrupt = (signal: NodeJS.Signals) => {
+		if (process.listenerCount(signal) !== 1) return;
+		process.removeListener(signal, signal === 'SIGINT' ? onInterrupt : onTerminate);
+		release();
+		process.kill(process.pid, signal);
+	};
+	const onInterrupt = () => interrupt('SIGINT');
+	const onTerminate = () => interrupt('SIGTERM');
+	process.on('exit', release);
+	process.prependListener('SIGINT', onInterrupt);
+	process.prependListener('SIGTERM', onTerminate);
+	try {
+		if (slots.some((slot) => isLockPending(`${file}.${slot}.lock`))) return;
+		return await signIn();
+	} finally {
+		process.removeListener('exit', release);
+		process.removeListener('SIGINT', onInterrupt);
+		process.removeListener('SIGTERM', onTerminate);
+		release();
+	}
 }
 
 export async function withCrunchyRefreshLock<T>(file: string, slot: CrunchySessionSlot, refresh: () => Promise<T>): Promise<T | undefined> {
 	const lockFile = `${file}.${slot}.lock`;
-	const owner = `${process.pid}-${randomUUID()}`;
-	let staging: string | undefined;
+	const owner = acquireOwnerLock(file, lockFile);
+	if (!owner) return;
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		staging = fs.mkdtempSync(`${lockFile}.`);
-		fs.writeFileSync(path.join(staging, owner), '', { flag: 'wx', mode: 0o600 });
-		try {
-			fs.renameSync(staging, lockFile);
-		} catch {
-			try {
-				removeAbandonedRefreshLock(lockFile);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
-			}
-			fs.renameSync(staging, lockFile);
-		}
-		staging = undefined;
-	} catch {
-		return;
-	} finally {
-		if (staging) fs.rmSync(staging, { recursive: true, force: true });
-	}
-	try {
+		if (isCrunchyDeviceSignInPending(file)) return;
 		return await refresh();
 	} finally {
-		fs.unlinkSync(path.join(lockFile, owner));
-		removeEmptyRefreshLock(lockFile);
+		releaseOwnerLock(lockFile, owner);
 	}
 }

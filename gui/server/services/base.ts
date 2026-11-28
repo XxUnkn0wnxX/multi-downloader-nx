@@ -122,14 +122,20 @@ export default class Base {
 		return this.workOnQueue;
 	}
 
+	protected canStartQueuedDownload(): boolean {
+		return true;
+	}
+
 	private async queueChange() {
 		this.sendMessage({ name: 'queueChange', data: this.queue });
 		if (this.workOnQueue && this.queue.length > 0 && !(await this.isDownloading())) {
-			this.setDownloading(true);
-			this.sendMessage({ name: 'current', data: this.queue[0] });
-			this.downloadItem(this.queue[0]);
-			this.queue = this.queue.slice(1);
-			this.queueChange();
+			if (this.canStartQueuedDownload()) {
+				this.setDownloading(true);
+				this.sendMessage({ name: 'current', data: this.queue[0] });
+				this.downloadItem(this.queue[0], true);
+				this.queue = this.queue.slice(1);
+				this.queueChange();
+			} else this.workOnQueue = false;
 		}
 		this.state.services[this.name].queue = this.queue;
 		setState(this.state);
@@ -142,7 +148,7 @@ export default class Base {
 
 	//Overriten
 	// eslint-disable-next-line
-	public async downloadItem(_: QueueItem) {
+	public async downloadItem(_: QueueItem, _fromQueue = false) {
 		throw new Error('downloadItem not overriden');
 	}
 }

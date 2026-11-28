@@ -47,6 +47,12 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	}
 	const cliDefaults = yamlCfg.loadCliCfg();
 	const argv = appArgv(cliDefaults);
+	const authDecision = crunchyCliAuthDecision(argv);
+	if (argv.service === 'crunchy' && (status === 'valid' || authStatus === 'valid' || authDecision.kind === 'continue') && yamlCfg.isCRDeviceSignInPending()) {
+		console.error('A Crunchyroll device sign-in is in progress. Finish it or press Ctrl-C in its terminal, then try again.');
+		process.exitCode = 1;
+		return;
+	}
 	if (status === 'valid' || authStatus === 'valid') {
 		const { default: Crunchy } = await import('./crunchy');
 		const service = new Crunchy(false, recoveryBudget, true);
@@ -63,7 +69,6 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		process.exitCode = 1;
 		return;
 	}
-	const authDecision = crunchyCliAuthDecision(argv);
 	if (authDecision.kind !== 'continue') {
 		(authDecision.kind === 'notice' ? console.info : console.error)(authDecision.message);
 		if (authDecision.kind === 'error') process.exitCode = 1;

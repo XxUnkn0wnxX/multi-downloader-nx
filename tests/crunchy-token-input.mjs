@@ -148,6 +148,7 @@ try {
 		auth: 'auth',
 		profile: 'profile',
 		cms_auth: 'cms',
+		crunchyAuthHeader: {},
 		crunchyWebAuthHeader: {},
 		crunchyDefHeader: {},
 		basic_auth_token: Buffer.from('fixture-client:fixture-secret').toString('base64'),
@@ -156,6 +157,9 @@ try {
 	const saved = [];
 	const openedActivationUrls = [];
 	let helperPrompts = 0;
+	let exclusiveDeviceSignIn = async (run) => run();
+	let exclusiveDeviceSignInCalls = 0;
+	let deviceSignInPending = false;
 	let loadBinCalls = 0;
 	let parsedArgv = {};
 	const stubs = {
@@ -181,6 +185,11 @@ try {
 			saveRefreshedCRToken: async (token, expectedSession) => stubs['./modules/module.cfg-loader'].saveCRTokenAtomic(token, { activate: false, expectedSession }),
 			loadCRSessions: () => ({ sessions: {} }),
 			withCRTokenRefreshLock: (_slot, fn) => fn(),
+			isCRDeviceSignInPending: () => deviceSignInPending,
+			withCRDeviceSignIn: async (run) => {
+				exclusiveDeviceSignInCalls++;
+				return exclusiveDeviceSignIn(run);
+			},
 			loadCfg: () => ({ cli: {} }),
 			loadBinCfg: async () => {
 				loadBinCalls++;
@@ -312,8 +321,12 @@ try {
 	});
 	await test('web window uses its cookie and device ID once and only saves after verification', async () => {
 		const readCookies = crunchyPhoneAuth.readCrunchyWebCookies;
+		const previousPhoneClientId = api.phone_client_id;
+		const previousPhoneClientSecret = api.phone_client_secret;
 		const issuedId = '123e4567-e89b-42d3-a456-42661417c111';
 		const profile = phoneAuth.firefoxWebAuthProfile();
+		api.phone_client_id = '';
+		api.phone_client_secret = '';
 		try {
 			for (const mode of ['success', 'profile rejected', 'CMS rejected', 'window cancelled', 'dry run']) {
 				logs.length = 0;
@@ -361,6 +374,8 @@ try {
 			}
 		} finally {
 			crunchyPhoneAuth.readCrunchyWebCookies = readCookies;
+			api.phone_client_id = previousPhoneClientId;
+			api.phone_client_secret = previousPhoneClientSecret;
 		}
 	});
 	await test('refreshing a Firefox login reuses the saved browser identity without opening Electron', async () => {
@@ -1401,6 +1416,7 @@ try {
 			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US' }) };
 			if (id === '../../../modules/module.args') return {};
 			if (id === '../../../modules/module.langsData') return {};
+			if (id === '../../../modules/module.cfg-loader') return { isCRDeviceSignInPending: () => false };
 			if (id === '../../../modules/log') return { console: fakeConsole };
 			throw new Error(`Unexpected GUI import ${id}`);
 		});
@@ -1412,6 +1428,182 @@ try {
 		same(handler.states, [true, false]);
 		assert.equal(finished, 1);
 		assert.equal(calls, 0);
+	});
+	await test('GUI blocks new Crunchy operations during device sign-in and resumes afterward', async () => {
+		let pending = true;
+		const calls = [];
+		class FakeCrunchy {
+			constructor() {
+				this.cfg = { cli: {} };
+				calls.push('construct');
+			}
+			async refreshToken(ifNeeded) {
+				calls.push(`refresh:${ifNeeded}`);
+				return true;
+			}
+			async getProfile() {
+				calls.push('profile');
+				return true;
+			}
+			async listSeriesID() {
+				calls.push('list');
+				return { list: [] };
+			}
+			async doSearch() {
+				calls.push('search');
+				return { isOk: true, value: [] };
+			}
+			async downloadFromSeriesID() {
+				calls.push('resolve');
+				return { isOk: true, value: [] };
+			}
+			async downloadEpisode() {
+				calls.push('download');
+				return true;
+			}
+			async doAuth() {
+				calls.push('auth');
+				return { isOk: true };
+			}
+		}
+		class FakeBase {
+			initState() {}
+			getDefaults() {}
+			setDownloadQueue() {}
+			setDownloading() {}
+			addToQueue() {
+				calls.push('queue');
+			}
+			alertError() {}
+			sendMessage() {}
+			onFinish() {}
+			makeProgressHandler() {}
+		}
+		const { default: Handler } = compile(path.join(root, 'gui/server/services/crunchyroll.ts'), (id) => {
+			if (id === '../../../crunchy') return { default: FakeCrunchy, __esModule: true };
+			if (id === '../../../modules/module.cfg-loader') return { isCRDeviceSignInPending: () => pending };
+			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US' }) };
+			if (id === '../../../modules/module.args') return { getDefault: () => undefined };
+			if (id === '../../../modules/module.langsData') return { languages: [], subtitleLanguagesFilter: [] };
+			if (id === '../../../modules/log') return { console: fakeConsole };
+			if (id === './base') return { default: FakeBase, __esModule: true };
+			if (id === '../websocket') return { default: class {}, __esModule: true };
+			throw new Error(`Unexpected GUI import ${id}`);
+		});
+		const handler = new Handler({});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(calls, ['construct'], 'constructor does not refresh while a device sign-in is pending');
+		assert.equal((await handler.search({})).isOk, false);
+		assert.equal((await handler.listEpisodes('series')).isOk, false);
+		assert.equal(await handler.resolveItems({ id: 'series' }), false);
+		await handler.downloadItem({ id: 'series' });
+		assert.equal((await handler.checkToken()).isOk, false);
+		for (const data of [
+			{ username: 'fixture-user', password: 'fixture-password' },
+			{ username: '123e4567-e89b-12d3-a456-426614174000', password: '' }
+		])
+			assert.equal((await handler.auth(data)).isOk, false);
+		assert.deepEqual(calls, ['construct'], 'blocked GUI actions do not call the Crunchy provider');
+
+		pending = false;
+		assert.equal((await handler.search({})).isOk, true);
+		assert.equal((await handler.auth({ username: 'fixture-user', password: 'fixture-password' })).isOk, true);
+		assert.deepEqual(calls, ['construct', 'refresh:true', 'search', 'auth']);
+	});
+	await test('pending Crunchy GUI queue keeps items intact and resumes without interrupting admitted work', async () => {
+		let pending = true;
+		const state = {
+			services: {
+				crunchy: {
+					queue: [
+						{ id: 'first', e: '1', dubLang: ['eng'], q: 0, dlsubs: ['none'] },
+						{ id: 'second', e: '2', dubLang: ['eng'], q: 0, dlsubs: ['none'] }
+					]
+				}
+			}
+		};
+		const started = [];
+		let completeFirstRefresh;
+		let firstRefreshStarted;
+		const firstRefresh = new Promise((resolve) => {
+			completeFirstRefresh = resolve;
+		});
+		const refreshStarted = new Promise((resolve) => {
+			firstRefreshStarted = resolve;
+		});
+		let refreshCount = 0;
+		class FakeCrunchy {
+			constructor() {
+				this.cfg = { cli: {} };
+			}
+			async refreshToken() {
+				refreshCount++;
+				if (refreshCount === 1) {
+					firstRefreshStarted();
+					return firstRefresh;
+				}
+				return true;
+			}
+			async downloadFromSeriesID(id) {
+				started.push(id);
+				return { isOk: true, value: [] };
+			}
+		}
+		const { default: Base } = compile(path.join(root, 'gui/server/services/base.ts'), (id) => {
+			if (id === 'open') return { default: () => {}, __esModule: true };
+			if (id === '..') return { cfg: { dir: {} } };
+			if (id === 'path') return require(id);
+			if (id === '../../../modules/log') return { console: fakeConsole };
+			if (id === '../../../modules/module.cfg-loader') return { getState: () => state, setState: (next) => Object.assign(state, next) };
+			if (id === '../../../package.json') return { version: 'test' };
+			throw new Error(`Unexpected Base import ${id}`);
+		});
+		const { default: Handler } = compile(path.join(root, 'gui/server/services/crunchyroll.ts'), (id) => {
+			if (id === '../../../crunchy') return { default: FakeCrunchy, __esModule: true };
+			if (id === './base') return { default: Base, __esModule: true };
+			if (id === '../../../modules/module.cfg-loader')
+				return { getState: () => state, setState: (next) => Object.assign(state, next), isCRDeviceSignInPending: () => pending };
+			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US' }) };
+			if (id === '../../../modules/module.args') return { getDefault: () => undefined };
+			if (id === '../../../modules/module.langsData') return { languages: [], subtitleLanguagesFilter: [] };
+			if (id === '../../../modules/log') return { console: fakeConsole };
+			throw new Error(`Unexpected GUI import ${id}`);
+		});
+		const handler = new Handler({ sendMessage: () => {} });
+		handler.name = 'crunchy';
+		handler.initState();
+		handler.setDownloadQueue(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(
+			(await handler.getQueue()).map(({ id }) => id),
+			['first', 'second'],
+			'pending sign-in leaves the complete queue available'
+		);
+		assert.deepEqual(started, []);
+
+		pending = false;
+		handler.setDownloadQueue(true);
+		await refreshStarted;
+		assert.deepEqual(started, []);
+		assert.deepEqual(
+			(await handler.getQueue()).map(({ id }) => id),
+			['second']
+		);
+		pending = true;
+		completeFirstRefresh(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(started, ['first'], 'work admitted before sign-in continues');
+		assert.deepEqual(
+			(await handler.getQueue()).map(({ id }) => id),
+			['second']
+		);
+		assert.equal(await handler.getDownloadQueue(), false);
+
+		pending = false;
+		handler.setDownloadQueue(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(started, ['first', 'second']);
+		assert.deepEqual(await handler.getQueue(), []);
 	});
 
 	await test('device initiation times out without automatically requesting another code', async () => {
@@ -1513,15 +1705,15 @@ try {
 		const fileApi = {
 			...fs,
 			openSync: (name, ...args) => {
-				if (collide) {
+				if (collide && name.startsWith(`${target}.`) && name.endsWith('.tmp') && args[0] === 'wx') {
 					collisionPath = name;
 					fs.writeFileSync(name, 'other owner');
 				}
 				return fs.openSync(name, ...args);
 			},
-			renameSync: (...args) => {
-				if (failRename) throw new Error('injected rename failure');
-				return fs.renameSync(...args);
+			renameSync: (source, destination) => {
+				if (failRename && destination === target) throw new Error('injected rename failure');
+				return fs.renameSync(source, destination);
 			}
 		};
 		const integratedStore = compile(path.join(root, 'modules/module.crunchy-session-store.ts'), (id) => (id === 'node:fs' ? fileApi : require(id)));
@@ -2357,6 +2549,204 @@ try {
 			cfg.saveRefreshedCRToken = save;
 		}
 	});
+	await test('Crunchy CLI serializes each sign-in type and skips lock acquisition for dry-run', async () => {
+		const oldArgv = parsedArgv;
+		const oldLock = exclusiveDeviceSignIn;
+		const oldCalls = exclusiveDeviceSignInCalls;
+		const oldExitCode = process.exitCode;
+		try {
+			for (const device of ['android', 'androidtv', 'web']) {
+				parsedArgv = { service: 'crunchy', device };
+				let loginCalls = 0;
+				const { service } = makeService({});
+				service.loginWithAndroidPhone = async () => (loginCalls++, true);
+				service.loginWithDevice = async () => (loginCalls++, true);
+				service.loginWithWebWindow = async () => (loginCalls++, true);
+				exclusiveDeviceSignInCalls = 0;
+				exclusiveDeviceSignIn = async (run) => run();
+				assert.equal(await service.cli(), undefined, device);
+				assert.equal(loginCalls, 1, device);
+				assert.equal(exclusiveDeviceSignInCalls, 1, device);
+
+				parsedArgv = { service: 'crunchy', device, dryRun: true };
+				loginCalls = 0;
+				exclusiveDeviceSignInCalls = 0;
+				assert.equal(await service.cli(), undefined, `${device} dry-run`);
+				assert.equal(loginCalls, 1, `${device} dry-run`);
+				assert.equal(exclusiveDeviceSignInCalls, 0, `${device} dry-run`);
+			}
+
+			parsedArgv = { service: 'crunchy', device: 'android' };
+			let loginCalls = 0;
+			const { service } = makeService({});
+			service.loginWithAndroidPhone = async () => (loginCalls++, true);
+			exclusiveDeviceSignInCalls = 0;
+			exclusiveDeviceSignIn = async () => undefined;
+			process.exitCode = undefined;
+			assert.equal(await service.cli(), false, 'contended sign-in');
+			assert.equal(loginCalls, 0, 'contended sign-in does not start login');
+			assert.equal(exclusiveDeviceSignInCalls, 1, 'contended sign-in checks the lock');
+			assert.equal(process.exitCode, 1, 'contended sign-in returns failure');
+		} finally {
+			parsedArgv = oldArgv;
+			exclusiveDeviceSignIn = oldLock;
+			exclusiveDeviceSignInCalls = oldCalls;
+			process.exitCode = oldExitCode;
+		}
+	});
+	await test('saved rotation replaces stale access and CMS state for the next GUI refresh', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLoad = cfg.loadCRSessions;
+		const originalSave = cfg.saveRefreshedCRToken;
+		const session = {
+			auth_type: 'web',
+			account_id: 'fixture-account',
+			device_id: 'web-device',
+			access_token: 'old-access',
+			refresh_token: 'old-refresh',
+			expires: new Date(Date.now() + 60_000)
+		};
+		const calls = [];
+		let stored = session;
+		const { service } = makeService({});
+		service.token = { ...session };
+		service.cmsToken = { cms: { expires: new Date(Date.now() + 60_000).toISOString() } };
+		service.req.getData = async (url, options) => {
+			calls.push({ url, authorization: options.headers?.Authorization });
+			if (url === 'auth') {
+				const res = Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', account_id: session.account_id, expires_in: 3600 });
+				options.onResponse?.(res);
+				return { ok: true, res };
+			}
+			if (url === 'profile') return { ok: false, res: new Response(null, { status: 503 }) };
+			if (url === 'cms') return successfulResponses.cms;
+			assert.fail(`unexpected request ${url}`);
+		};
+		try {
+			cfg.loadCRSessions = () => ({ sessions: { web: stored } });
+			cfg.saveRefreshedCRToken = async (token) => ((stored = { ...token }), true);
+			assert.equal(await service.refreshToken(), false);
+			assert.equal(stored.access_token, 'new-access');
+			assert.equal(service.token.access_token, 'new-access');
+			assert.equal(service.cmsToken.cms, undefined);
+			assert.equal(await service.refreshToken(true), true);
+			assert.deepEqual(
+				calls.map(({ url }) => url),
+				['auth', 'profile', 'cms']
+			);
+			assert.equal(calls.at(-1).authorization, 'Bearer new-access');
+		} finally {
+			cfg.loadCRSessions = originalLoad;
+			cfg.saveRefreshedCRToken = originalSave;
+		}
+	});
+	await test('legacy GUI password login confirms an omitted owner before saving', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const { loadCRSessions, saveCRToken } = cfg;
+		const owner = { auth_type: 'legacy', account_id: 'fixture-owner', device_id: 'old-device', access_token: 'old-access', refresh_token: 'old-refresh' };
+		const activeWeb = { auth_type: 'web', account_id: 'other-owner', device_id: 'web-device', access_token: 'web-access', refresh_token: 'web-refresh' };
+		const existing = { sessions: { legacy: owner, web: activeWeb }, active: 'web' };
+		const originalSessions = JSON.parse(JSON.stringify(existing));
+		try {
+			cfg.loadCRSessions = () => existing;
+			for (const { label, tokenAccount, profile, expected } of [
+				{ label: 'same owner from profile', profile: 'fixture-owner', expected: true },
+				{ label: 'different profile owner', profile: 'another-owner', expected: false },
+				{ label: 'unavailable profile owner', profile: undefined, expected: false },
+				{ label: 'explicit foreign token owner', tokenAccount: 'another-owner', profile: 'fixture-owner', expected: false }
+			]) {
+				const writes = [];
+				cfg.saveCRToken = (token) => {
+					if (!tokenAccount)
+						assert(
+							calls.some(({ url }) => url === 'profile'),
+							label
+						);
+					if (owner.account_id && owner.account_id !== token.account_id) return false;
+					writes.push({ ...token });
+					return true;
+				};
+				const { service, calls } = makeService({
+					auth: {
+						ok: true,
+						res: Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600, ...(tokenAccount ? { account_id: tokenAccount } : {}) })
+					},
+					profile: profile === undefined ? { ok: false, res: new Response(null, { status: 503 }) } : jsonResponse({ username: 'fixture-user', account_id: profile })
+				});
+				service.token = owner;
+				const result = await service.doAuth({ username: 'fixture-user', password: 'fixture-password' });
+				assert.equal(result.isOk, expected, label);
+				assert.equal(writes.length, Number(expected), label);
+				assert.deepEqual(existing, originalSessions, label);
+				if (expected) {
+					assert.equal(writes[0].account_id, owner.account_id);
+				} else {
+					assert.equal(service.token, owner, label);
+				}
+			}
+			const writes = [];
+			cfg.loadCRSessions = () => ({ sessions: {} });
+			cfg.saveCRToken = (token) => (writes.push({ ...token }), true);
+			const fresh = makeService({
+				auth: { ok: true, res: Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 }) },
+				profile: jsonResponse({ username: 'fixture-user', account_id: 'first-owner' })
+			});
+			fresh.service.token = {};
+			cfg.saveCRToken = (token) => {
+				assert(fresh.calls.some(({ url }) => url === 'profile'));
+				writes.push({ ...token });
+				return true;
+			};
+			assert.equal((await fresh.service.doAuth({ username: 'fixture-user', password: 'fixture-password' })).isOk, true);
+			assert.equal(writes.length, 1, 'first login without a previous owner remains supported');
+			assert.equal(writes[0].account_id, 'first-owner');
+		} finally {
+			cfg.loadCRSessions = loadCRSessions;
+			cfg.saveCRToken = saveCRToken;
+		}
+	});
+	await test('Ctrl-C during TV refresh prevents a new fallback request', async () => {
+		const session = { auth_type: 'device', account_id: 'fixture-account', device_id: 'tv-device', refresh_token: 'old-tv', expires: 0 };
+		const cliProcess = Object.assign(new EventEmitter(), {
+			env: { isGUI: 'false' },
+			exit(code) {
+				assert.equal(code, 130);
+				throw new Error('fixture interrupted');
+			}
+		});
+		const { default: CliCrunchy } = compile(path.join(root, 'crunchy.ts'), requireCrunchy, { process: cliProcess });
+		const service = Object.create(CliCrunchy.prototype);
+		const calls = [];
+		let finishPrimary;
+		let started;
+		const requestStarted = new Promise((resolve) => {
+			started = resolve;
+		});
+		const primaryResponse = new Promise((resolve) => {
+			finishPrimary = resolve;
+		});
+		service.req = {
+			getData: async (url, options) => {
+				calls.push({ hostname: new URL(url).hostname, method: options.method });
+				if (calls.length === 1) {
+					started();
+					return primaryResponse;
+				}
+				return { ok: false, res: new Response(null, { status: 503 }) };
+			}
+		};
+		try {
+			const pending = service.refreshStoredSession(session, false);
+			await requestStarted;
+			assert.equal(cliProcess.emit('SIGINT'), true);
+			const res = new Response(null, { status: 503 });
+			finishPrimary({ ok: false, res });
+			await assert.rejects(pending, /fixture interrupted/);
+			assert.deepEqual(calls, [{ hostname: 'www.crunchyroll.com', method: 'POST' }]);
+		} finally {
+			for (const listener of cliProcess.listeners('SIGINT')) cliProcess.removeListener('SIGINT', listener);
+		}
+	});
 	await test('Ctrl-C lets the confirmed rotation save and releases the lock before exiting', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];
 		const { loadCRSessions, saveRefreshedCRToken, withCRTokenRefreshLock } = cfg;
@@ -2732,6 +3122,7 @@ try {
 			if (id === './base') return { default: Base, __esModule: true };
 			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US' }) };
 			if (id === '../../../modules/module.args' || id === '../../../modules/module.langsData') return {};
+			if (id === '../../../modules/module.cfg-loader') return { isCRDeviceSignInPending: () => false };
 			if (id === '../../../modules/log') return { console: fakeConsole };
 			throw new Error(`Unexpected GUI import ${id}`);
 		});
@@ -2752,6 +3143,7 @@ try {
 			if (id === './base') return { default: class {}, __esModule: true };
 			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US', dryRun: true }) };
 			if (id === '../../../modules/module.args' || id === '../../../modules/module.langsData') return {};
+			if (id === '../../../modules/module.cfg-loader') return { isCRDeviceSignInPending: () => false };
 			if (id === '../../../modules/log') return { console: fakeConsole };
 			throw new Error(`Unexpected GUI import ${id}`);
 		});
@@ -2811,6 +3203,7 @@ try {
 			if (id === '../../../modules/module.app-args') return { appArgv: () => ({ locale: 'en-US', dryRun: true }) };
 			if (id === '../../../modules/module.args') return { getDefault: () => undefined };
 			if (id === '../../../modules/module.langsData') return {};
+			if (id === '../../../modules/module.cfg-loader') return { isCRDeviceSignInPending: () => false };
 			if (id === '../../../modules/log') return { console: fakeConsole };
 			throw new Error(`Unexpected GUI import ${id}`);
 		});
@@ -2886,6 +3279,33 @@ try {
 				updates: 0,
 				readOnly: true
 			},
+			{
+				deviceSignInPending: true,
+				authStatus: 'valid',
+				rawArgs: ['--service', 'crunchy', '--check-auth'],
+				argv: { service: 'crunchy', checkAuth: true },
+				result: false,
+				expectedCalls: 0,
+				exit: 1,
+				updates: 0
+			},
+			{ deviceSignInPending: true, argv: { service: 'crunchy' }, result: false, expectedCalls: 0, exit: 1, updates: 0 },
+			{
+				deviceSignInPending: true,
+				argv: { service: 'crunchy', addArchive: true, s: 'TEST_SEASON' },
+				result: false,
+				expectedCalls: 0,
+				exit: 1,
+				updates: 0
+			},
+			{
+				deviceSignInPending: true,
+				argv: { service: 'crunchy', downloadArchive: true },
+				result: false,
+				expectedCalls: 0,
+				exit: 1,
+				updates: 0
+			},
 			{ authStatus: 'invalid', argv: { service: 'hidive' }, result: false, expectedCalls: 0, exit: 1, updates: 0, cfgReads: 0 },
 			{ argv: { service: 'crunchy' }, result: false, expectedCalls: 1, exit: 1, updates: 1 },
 			{ argv: { service: 'crunchy', skipUpdate: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },
@@ -2951,8 +3371,10 @@ try {
 			let calls = 0,
 				updates = 0,
 				archives = 0,
+				makeCommands = 0,
 				cfgReads = 0,
 				cfgReadOnly;
+			deviceSignInPending = !!scenario.deviceSignInPending;
 			const fakeProcess = {
 				argv: ['node', 'index', ...(scenario.rawArgs ?? ['--service', scenario.argv.service])],
 				exitCode: undefined,
@@ -2987,13 +3409,18 @@ try {
 					if (id === './modules/module.cfg-loader')
 						return {
 							loadCliCfg: () => ({}),
+							isCRDeviceSignInPending: () => deviceSignInPending,
 							loadCfg: (readOnly) => {
 								cfgReads++;
 								cfgReadOnly = readOnly;
 								return { cli: {} };
 							}
 						};
-					if (id === './modules/module.downloadArchive') return { makeCommand: () => ['first', 'second'], addToArchive: () => archives++ };
+					if (id === './modules/module.downloadArchive')
+						return {
+							makeCommand: () => (makeCommands++, ['first', 'second']),
+							addToArchive: () => archives++
+						};
 					if (['./crunchy', './hidive', './adn'].includes(id)) return { default: Provider, __esModule: true };
 					if (id === './modules/module.updater')
 						return {
@@ -3024,6 +3451,7 @@ try {
 			assert.equal(fakeProcess.exitCode, scenario.exit);
 			assert.equal(updates, scenario.updates);
 			assert.equal(archives, scenario.archives ?? 0);
+			if (scenario.deviceSignInPending) assert.equal(makeCommands, 0);
 			if (scenario.warning)
 				assert.deepEqual(
 					logs.filter(([kind]) => kind === 'warn'),

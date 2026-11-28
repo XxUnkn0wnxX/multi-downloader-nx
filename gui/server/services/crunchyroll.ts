@@ -1,5 +1,16 @@
-import { AuthData, CheckTokenResponse, DownloadData, EpisodeListResponse, MessageHandler, ResolveItemsData, SearchData, SearchResponse } from '../../../@types/messageHandler';
+import {
+	AuthData,
+	AuthResponse,
+	CheckTokenResponse,
+	DownloadData,
+	EpisodeListResponse,
+	MessageHandler,
+	ResolveItemsData,
+	SearchData,
+	SearchResponse
+} from '../../../@types/messageHandler';
 import Crunchy from '../../../crunchy';
+import { isCRDeviceSignInPending } from '../../../modules/module.cfg-loader';
 import { getDefault } from '../../../modules/module.args';
 import { languages, subtitleLanguagesFilter } from '../../../modules/module.langsData';
 import WebSocketHandler from '../websocket';
@@ -7,15 +18,28 @@ import Base from './base';
 import { console } from '../../../modules/log';
 import * as yargs from '../../../modules/module.app-args';
 
+const pendingSignIn = 'Finish the pending Crunchyroll device sign-in first.';
+
 class CrunchyHandler extends Base implements MessageHandler {
 	private crunchy: Crunchy;
 	public name = 'crunchy';
 	constructor(ws: WebSocketHandler) {
 		super(ws);
 		this.crunchy = new Crunchy();
-		void this.crunchy.refreshToken();
+		if (!isCRDeviceSignInPending()) void this.crunchy.refreshToken();
 		this.initState();
 		this.getDefaults();
+	}
+
+	protected canStartQueuedDownload(): boolean {
+		if (!isCRDeviceSignInPending()) return true;
+		this.alertError(new Error(pendingSignIn));
+		return false;
+	}
+
+	private async authenticationError(fromQueue = false): Promise<Error | undefined> {
+		if (!fromQueue && isCRDeviceSignInPending()) return new Error(pendingSignIn);
+		if (!(await this.crunchy.refreshToken(true))) return new Error('Authentication failed');
 	}
 
 	public getDefaults() {
@@ -25,7 +49,8 @@ class CrunchyHandler extends Base implements MessageHandler {
 
 	public async listEpisodes(id: string): Promise<EpisodeListResponse> {
 		this.getDefaults();
-		if (!(await this.crunchy.refreshToken(true))) return { isOk: false, reason: new Error('Authentication failed') };
+		const error = await this.authenticationError();
+		if (error) return { isOk: false, reason: error };
 		return { isOk: true, value: (await this.crunchy.listSeriesID(id)).list };
 	}
 
@@ -47,7 +72,7 @@ class CrunchyHandler extends Base implements MessageHandler {
 
 	public async resolveItems(data: ResolveItemsData): Promise<boolean> {
 		this.getDefaults();
-		if (!(await this.crunchy.refreshToken(true))) return false;
+		if (await this.authenticationError()) return false;
 		console.debug(`Got resolve options: ${JSON.stringify(data)}`);
 		const res = await this.crunchy.downloadFromSeriesID(data.id, data);
 		if (!res.isOk) return res.isOk;
@@ -73,7 +98,8 @@ class CrunchyHandler extends Base implements MessageHandler {
 
 	public async search(data: SearchData): Promise<SearchResponse> {
 		this.getDefaults();
-		if (!(await this.crunchy.refreshToken(true))) return { isOk: false, reason: new Error('Authentication failed') };
+		const error = await this.authenticationError();
+		if (error) return { isOk: false, reason: error };
 		if (!data['search-type']) data['search-type'] = 'series';
 		console.debug(`Got search options: ${JSON.stringify(data)}`);
 		const crunchySearch = await this.crunchy.doSearch(data);
@@ -84,24 +110,28 @@ class CrunchyHandler extends Base implements MessageHandler {
 	}
 
 	public async checkToken(): Promise<CheckTokenResponse> {
-		if ((await this.crunchy.refreshToken(true)) && (await this.crunchy.getProfile())) {
+		const error = await this.authenticationError();
+		if (error) return { isOk: false, reason: error };
+		if (await this.crunchy.getProfile()) {
 			return { isOk: true, value: undefined };
 		} else {
 			return { isOk: false, reason: new Error('') };
 		}
 	}
 
-	public auth(data: AuthData) {
+	public async auth(data: AuthData): Promise<AuthResponse> {
+		if (isCRDeviceSignInPending()) return { isOk: false, reason: new Error(pendingSignIn) };
 		return this.crunchy.doAuth(data);
 	}
 
-	public async downloadItem(data: DownloadData) {
+	public async downloadItem(data: DownloadData, fromQueue = false) {
 		this.getDefaults();
 		this.setDownloading(true);
 		try {
-			if (!(await this.crunchy.refreshToken(true))) {
+			const error = await this.authenticationError(fromQueue);
+			if (error) {
 				this.setDownloadQueue(false);
-				this.alertError(new Error('Authentication failed'));
+				this.alertError(error);
 				return;
 			}
 			console.debug(`Got download options: ${JSON.stringify(data)}`);
