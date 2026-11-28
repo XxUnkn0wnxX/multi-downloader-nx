@@ -75,6 +75,22 @@ function sameFile(before, after) {
 	return before.size === after.size && before.mtimeMs === after.mtimeMs && before.birthtimeMs === after.birthtimeMs && before.ino === after.ino;
 }
 
+function checkPowerShellLauncher(root, cwd) {
+	const result = path.join(cwd, 'launcher-location.txt');
+	const shell = spawnSync(process.env.ComSpec, ['/d', '/c', 'call "%ANIDL_TEST_LAUNCHER%"'], {
+		cwd,
+		env: { ...process.env, ANIDL_TEST_LAUNCHER: path.join(root, 'cmd-here.bat'), ANIDL_TEST_RESULT: result },
+		input: '[IO.File]::WriteAllText($env:ANIDL_TEST_RESULT, (Get-Location).Path)\r\nexit\r\n',
+		encoding: 'utf8',
+		windowsHide: true,
+		windowsVerbatimArguments: true,
+		timeout: 20_000
+	});
+	assert(shell.status === 0 && fs.existsSync(result), 'Packaged launcher did not accept a PowerShell command.');
+	assert(fs.readFileSync(result, 'utf8').toLowerCase() === root.toLowerCase(), 'PowerShell opened outside the AniDL folder.');
+	console.log('PASS: cmd-here.bat opened PowerShell in the extracted package folder.');
+}
+
 function main() {
 	assert(process.platform === 'win32' && process.arch === 'x64', 'Run this test on a native Windows x64 runner.');
 	const archive = path.resolve(process.argv[2] || '');
@@ -108,6 +124,7 @@ function main() {
 	patchDisposableHelper(helper, phoneSentinel, webSentinel);
 	const cwd = path.join(temp, 'different working directory');
 	fs.mkdirSync(cwd);
+	checkPowerShellLauncher(root, cwd);
 	fs.writeFileSync(trace, '');
 	const phoneChild = runCli(exe, cwd, 'android', trace);
 	const phoneEvents = readEvents(trace);
