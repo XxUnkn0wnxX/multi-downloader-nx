@@ -8,6 +8,7 @@ Changes specific to this fork are grouped below with their implementation commit
 
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
 - **(Crunchyroll only)** `--check-auth` refreshes saved sign-ins and reports the result for each one. Downloads check the sessions needed for the selected streams. [Check saved sign-ins](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
+- While a Crunchyroll device sign-in is open, finish it or press Ctrl-C before starting another Crunchyroll command. If AniDL crashes, the next Crunchyroll command can recover the sign-in lock automatically.
 - Crunchyroll and HIDIVE can use aria2c for eligible media downloads. `--threads` sets the connection limit per segment and defaults to four. [Install aria2c](GET-STARTED.md#download-tools) · [Connection settings](ARGUMENTS.md#--threads)
 
 ## 2026-11-28

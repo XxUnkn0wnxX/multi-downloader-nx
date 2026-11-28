@@ -51,7 +51,7 @@ If the activation page opens but approval never completes, compare the two code 
 
 ## Browser cookie inputs
 
-Both `--device web` and `--token` **(Crunchyroll only)** save to the same web session used by Chrome and Firefox streams. For a window sign-in failure, check whether the helper completed, then whether the web session passed exchange, profile and CMS checks. For an import failure, start with the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
+Both `--device web` and `--token` **(Crunchyroll only)** use `web_basic_auth_token` and save to the same web session used by Chrome and Firefox streams. The phone client ID and secret apply only to Android phone sign-in and refresh. For a window sign-in failure, check whether the window supplied the cookies, then whether exchange, profile and CMS checks passed. For an import failure, check the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
 
 | Input passed to `--token` **(Crunchyroll only)** | Accepted format |
 | --- | --- |
@@ -63,6 +63,10 @@ A file can have any name or extension. Quote paths with spaces. For a filename s
 
 After parsing, AniDL exchanges the cookie with Crunchyroll and requires both profile and CMS authorization before saving the web session. For a well-formed cookie that fails to sign in, identify which of those three requests failed. [Cookie input parser](../modules/module.crunchy-token.ts) · [Web sign-in and save](../crunchy.ts)
 
+## A sign-in or save stays busy
+
+Device sign-in, refresh and session-file writes record the owning process ID. A later operation clears a lock when its owner has exited. A lock can also stay busy if the config folder is unwritable or an older AniDL version left a plain `.lock` file without an owner ID. In that case, close every AniDL process using that config, check folder permissions, and remove only the confirmed leftover lock. Keep `cr_token.yml`, which holds the saved sessions.
+
 ## Checking a provider change
 
 Compare the first failing stage with the corresponding implementation above. For a changed redirect, record the scheme, host, path and query **names** from a fresh official phone sign-in. Use placeholders for all values. For an activation change, record the field names, time units and response status. For a cookie-format change, reproduce it with a synthetic cookie or export.
@@ -71,6 +75,7 @@ Run these checks from the repository root after installing its dependencies.
 
 ```sh
 node tests/crunchy-token-input.mjs
+node tests/crunchy-signin-lock.mjs
 node tests/crunchy-oauth-errors.mjs
 node tests/crunchy-qall-args.mjs
 node tests/crunchy-status-import.mjs
