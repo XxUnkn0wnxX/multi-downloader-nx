@@ -3,6 +3,9 @@
 
 ## Build outputs
 /_builds/
+/electron-runtime/
+/.electron-runtime-*/
+/electron-v*.zip
 lib
 out/
 dist/

@@ -1,18 +1,18 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { access, copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
-import { homedir, release } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { release } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import releases from './crunchyroll-signin-runtimes.json';
+import { withFileLock } from './module.crunchy-session-store';
 
 const exec = promisify(execFile);
 const launchEnv = { ...process.env };
-const launchHome = homedir();
-const archiveDirectory = 'crunchyroll-signin-runtime';
+const runtimeMarker = '.anidl-runtime';
 const archiveLimit = 256 * 1024 * 1024;
 
 type RuntimeAsset = { version: string; name: string; digest: string };
@@ -71,18 +71,9 @@ async function isAlpineLinux(): Promise<boolean> {
 	);
 }
 
-function runtimeCache(): string {
-	const mac = process.platform === 'darwin';
-	const windows = process.platform === 'win32';
-	const overrideCache = windows ? launchEnv.LOCALAPPDATA : launchEnv.XDG_CACHE_HOME;
-	const base = mac
-		? join(launchHome, 'Library', 'Caches')
-		: overrideCache && isAbsolute(overrideCache)
-			? overrideCache
-			: windows
-				? join(launchHome, 'AppData', 'Local')
-				: join(launchHome, '.cache');
-	return join(base, 'AniDL', 'phone-signin');
+function runtimeRoot(): string {
+	const directory = dirname(phoneWindowPath());
+	return !('pkg' in process) && __filename.endsWith('.ts') ? join(directory, 'lib') : directory;
 }
 
 async function writeVerifiedArchive(source: Readable, file: string, expected: string): Promise<void> {
@@ -121,9 +112,7 @@ async function validCachedArchive(file: string, expected: string): Promise<boole
 	}
 }
 
-async function cachedArchive(asset: RuntimeAsset): Promise<string> {
-	const configured = launchEnv.ANIDL_CRUNCHY_ARCHIVE_CACHE;
-	const directory = configured && isAbsolute(configured) ? configured : join(runtimeCache(), 'archives');
+async function cachedArchive(asset: RuntimeAsset, directory: string): Promise<string> {
 	const file = join(directory, `${asset.name}.zip`);
 	if (await validCachedArchive(file, asset.digest)) return file;
 
@@ -159,13 +148,18 @@ async function buildAsset(build?: string): Promise<RuntimeAsset | undefined> {
 export async function stagePhoneRuntimeArchive(buildDirectory: string, build?: string): Promise<void> {
 	const asset = await buildAsset(build);
 	if (!asset) return;
-	const directory = join(buildDirectory, archiveDirectory);
-	await mkdir(directory, { recursive: true, mode: 0o700 });
-	await copyFile(await cachedArchive(asset), join(directory, `${asset.name}.zip`));
+	const configured = launchEnv.ANIDL_CRUNCHY_ARCHIVE_CACHE;
+	const buildCache = configured && isAbsolute(configured) ? configured : join(runtimeRoot(), '..', '.tmp', 'electron-archives');
+	const source = await cachedArchive(asset, buildCache);
+	const destination = join(buildDirectory, `${asset.name}.zip`);
+	if (resolve(source) !== resolve(destination)) {
+		await mkdir(buildDirectory, { recursive: true, mode: 0o700 });
+		await copyFile(source, destination);
+	}
 }
 
 async function copyBundledArchive(asset: RuntimeAsset, destination: string): Promise<boolean> {
-	const file = join(dirname(phoneWindowPath()), archiveDirectory, `${asset.name}.zip`);
+	const file = join(runtimeRoot(), `${asset.name}.zip`);
 	if (
 		!(await stat(file).then(
 			(entry) => entry.isFile(),
@@ -181,6 +175,22 @@ async function copyBundledArchive(asset: RuntimeAsset, destination: string): Pro
 		process.stdout.write('The bundled Crunchyroll sign-in archive failed verification.\n');
 		return false;
 	}
+}
+
+async function installationState(directory: string, executable: string, digest: string): Promise<'missing' | 'ready' | 'replace'> {
+	const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== 'ENOENT') throw error;
+	});
+	if (!info) return 'missing';
+	const marker = info.isDirectory()
+		? await readFile(join(directory, runtimeMarker), 'utf8').catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== 'ENOENT') throw error;
+			})
+		: undefined;
+	if (!marker || !/^[a-f0-9]{64}$/.test(marker)) {
+		throw runtimeError(`Move the existing electron-runtime folder aside, then try again. AniDL could not identify its contents.\n${directory}`);
+	}
+	return marker === digest && (await executableExists(executable)) ? 'ready' : 'replace';
 }
 
 export async function resolvePhoneRuntime(): Promise<string> {
@@ -201,38 +211,28 @@ export async function resolvePhoneRuntime(): Promise<string> {
 	}
 	const mac = process.platform === 'darwin';
 	const windows = process.platform === 'win32';
-	const cache = runtimeCache();
-	const installed = join(cache, asset.name);
+	const root = runtimeRoot();
+	const installed = join(root, 'electron-runtime');
 	const executableName = mac ? 'Electron.app/Contents/MacOS/Electron' : windows ? 'electron.exe' : 'electron';
 	const executable = join(installed, executableName);
-	if (await executableExists(executable)) return executable;
-	if (
-		await stat(installed).then(
-			() => true,
-			() => false
-		)
-	) {
-		// Another process could have finished publishing between the two checks.
-		if (await executableExists(executable)) return executable;
-		throw runtimeError(`Move the incomplete Crunchyroll sign-in runtime out of this folder, then try again.\n${installed}`);
-	}
-
 	const systemRoot = launchEnv.SystemRoot;
 	const extractor = mac ? '/usr/bin/ditto' : windows ? join(systemRoot && isAbsolute(systemRoot) ? systemRoot : 'C:\\Windows', 'System32', 'tar.exe') : 'unzip';
-	if (!mac && !windows) {
-		try {
-			await exec(extractor, ['-v'], { timeout: 3000, env: launchEnv });
-		} catch {
-			throw runtimeError('Install unzip to prepare the Crunchyroll sign-in window on Linux.');
-		}
-	}
 	let staging: string | undefined;
 	try {
-		await mkdir(cache, { recursive: true, mode: 0o700 });
-		staging = await mkdtemp(join(cache, 'prepare-'));
+		if ((await installationState(installed, executable, asset.digest)) === 'ready') return executable;
+		if (linux) {
+			try {
+				await exec(extractor, ['-v'], { timeout: 3000, env: launchEnv });
+			} catch {
+				throw runtimeError('Install unzip to prepare the Crunchyroll sign-in window on Linux.');
+			}
+		}
+		await mkdir(root, { recursive: true, mode: 0o700 });
+		staging = await mkdtemp(join(root, '.electron-runtime-'));
 		const archive = join(staging, 'runtime.zip');
 		const unpacked = join(staging, 'runtime');
-		if (!(await copyBundledArchive(asset, archive))) {
+		const bundled = await copyBundledArchive(asset, archive);
+		if (!bundled) {
 			process.stdout.write('Downloading Electron for the Crunchyroll sign-in window.\n');
 			await downloadArchive(asset, archive);
 		}
@@ -240,13 +240,49 @@ export async function resolvePhoneRuntime(): Promise<string> {
 		const args = mac ? ['-x', '-k', archive, unpacked] : windows ? ['-xf', archive, '-C', unpacked] : ['-q', archive, '-d', unpacked];
 		await exec(extractor, args, { timeout: 120_000, windowsHide: true, env: launchEnv });
 		if (!(await executableExists(join(unpacked, executableName)))) throw new Error('Runtime executable missing');
-		try {
-			await rename(unpacked, installed);
-		} catch (error) {
-			if (!(await executableExists(executable))) throw error;
+		await writeFile(join(unpacked, runtimeMarker), asset.digest, { flag: 'wx', mode: 0o600 });
+		const previous = join(staging, 'previous');
+		const lock = join(root, '.electron-runtime-install');
+		const published = await withFileLock(lock, `${lock}.lock`, async () => {
+			if (!bundled) {
+				// A locked ZIP can still be used by another process. The staged extraction is already verified.
+				await rename(archive, join(root, `${asset.name}.zip`)).catch(() => {
+					process.stdout.write('The sign-in runtime is ready, but AniDL could not save the replacement Electron ZIP.\n');
+				});
+			}
+			const observed = await lstat(installed).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== 'ENOENT') throw error;
+			});
+			const state = await installationState(installed, executable, asset.digest);
+			if (state === 'ready') return executable;
+			if (state === 'replace') await rename(installed, previous);
+			try {
+				if (state === 'replace') {
+					const moved = await lstat(previous);
+					if (!observed || moved.dev !== observed.dev || moved.ino !== observed.ino) throw runtimeError('The electron-runtime folder changed during setup. Try again.');
+					await installationState(previous, join(previous, executableName), asset.digest);
+				}
+				await rename(unpacked, installed);
+			} catch (error) {
+				if (state === 'replace') {
+					try {
+						await rename(previous, installed);
+					} catch {
+						staging = undefined; // Keep the backup available for recovery.
+						throw runtimeError(`Could not restore the previous sign-in runtime. Close AniDL, then move this folder back to electron-runtime.\n${previous}`);
+					}
+				}
+				throw error;
+			}
+			return executable;
+		});
+		if (!published) throw runtimeError('Another AniDL process is preparing the sign-in runtime. Try again in a moment.');
+		return published;
+	} catch (error) {
+		if (error instanceof Error && error.name === PHONE_RUNTIME_ERROR) throw error;
+		if (['EACCES', 'EPERM', 'EROFS', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+			throw runtimeError('Close any sign-in window and make sure the AniDL folder is writable, then try again.');
 		}
-		return executable;
-	} catch {
 		throw runtimeError('Could not prepare the Crunchyroll sign-in window. Check your connection and desktop requirements, then try again.');
 	} finally {
 		if (staging) await removeStaging(staging);

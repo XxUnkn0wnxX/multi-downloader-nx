@@ -2208,6 +2208,7 @@ try {
 		const runtime = compile(
 			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 			(id) => {
+				if (id === './module.crunchy-session-store') return sessionStore;
 				if (id === 'node:os') return { homedir: () => home, release: () => '20.6.0' };
 				if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest } };
 				if (id === 'node:child_process')
@@ -2225,6 +2226,7 @@ try {
 			},
 			{
 				__dirname: path.join(home, 'source', 'modules'),
+				__filename: path.join(home, 'source', 'modules', 'module.crunchy-phone-runtime.ts'),
 				process: processFixture,
 				fetch: async (url) => {
 					downloads++;
@@ -2242,8 +2244,9 @@ try {
 		await assert.rejects(() => runtime.resolvePhoneRuntime(), { name: runtime.PHONE_RUNTIME_ERROR });
 		assert.equal(downloads, 1);
 		assert.equal(extractions, 0);
-		assert.deepEqual(fs.readdirSync(path.join(home, 'Library', 'Caches', 'AniDL', 'phone-signin')), []);
-		const bundled = path.join(path.dirname(helper), 'crunchyroll-signin-runtime', `electron-v${key}.zip`);
+		assert(!fs.existsSync(path.join(home, 'Library', 'Caches', 'AniDL', 'phone-signin')));
+		assert.deepEqual(fs.readdirSync(path.dirname(helper)), ['crunchyroll-phone-signin.cjs']);
+		const bundled = path.join(path.dirname(helper), `electron-v${key}.zip`);
 		fs.mkdirSync(path.dirname(bundled), { recursive: true });
 		fs.writeFileSync(bundled, 'corrupt bundled fixture');
 		downloadBody = verified;
@@ -2251,7 +2254,194 @@ try {
 		assert.equal(await runtime.resolvePhoneRuntime(), resolved);
 		assert.equal(downloads, 2);
 		assert.equal(extractions, 1);
-		assert.equal(fs.readFileSync(bundled, 'utf8'), 'corrupt bundled fixture');
+		assert.equal(fs.readFileSync(bundled, 'utf8'), verified, 'the verified fallback archive is restored at the package root');
+		const installed = path.join(path.dirname(helper), 'electron-runtime');
+		const executable = path.join(installed, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+		assert.equal(resolved, executable);
+		assert.equal(fs.readFileSync(path.join(installed, '.anidl-runtime'), 'utf8'), digest);
+		fs.unlinkSync(bundled);
+		assert.equal(await runtime.resolvePhoneRuntime(), resolved, 'an installed runtime is reused after its archive is removed');
+		assert.equal(downloads, 2);
+		assert.equal(extractions, 1);
+	});
+	await test('bundled runtime installs beside the package or in lib and reuses its marked executable', async () => {
+		const releases = require('../modules/crunchyroll-signin-runtimes.json');
+		for (const fixture of [
+			{ platform: 'win32', arch: 'x64', executable: 'electron.exe', build: 'package' },
+			{ platform: 'darwin', arch: 'arm64', executable: 'Electron.app/Contents/MacOS/Electron', build: 'package' },
+			{ platform: 'linux', arch: 'x64', executable: 'electron', build: 'package' },
+			{ platform: 'linux', arch: 'x64', executable: 'electron', build: 'source-ts' },
+			{ platform: 'linux', arch: 'x64', executable: 'electron', build: 'compiled-js' }
+		]) {
+			const home = fs.mkdtempSync(path.join(work, 'runtime-layout-'));
+			const rootDir = path.join(home, 'checkout');
+			const packageDir = fixture.build === 'package' ? path.join(rootDir, 'portable') : undefined;
+			const moduleDir = fixture.build === 'compiled-js' ? path.join(rootDir, 'lib', 'modules') : path.join(rootDir, 'modules');
+			const helperDir = packageDir ?? (fixture.build === 'compiled-js' ? path.join(rootDir, 'lib') : rootDir);
+			const runtimeRoot = packageDir ?? path.join(rootDir, 'lib');
+			fs.mkdirSync(helperDir, { recursive: true });
+			fs.writeFileSync(path.join(helperDir, 'crunchyroll-phone-signin.cjs'), 'fixture helper', { mode: 0o700 });
+			const version = fixture.platform === 'darwin' ? releases.macOS.version : releases.defaultVersion;
+			const key = `${version}-${fixture.platform}-${fixture.arch}`;
+			const archiveBytes = `fixture archive ${fixture.build} ${fixture.platform}`;
+			const digest = createHash('sha256').update(archiveBytes).digest('hex');
+			const archive = path.join(runtimeRoot, `electron-v${key}.zip`);
+			fs.mkdirSync(path.dirname(archive), { recursive: true });
+			fs.writeFileSync(archive, archiveBytes);
+			let oldHomeRuntime;
+			if (fixture.platform === 'win32') {
+				oldHomeRuntime = path.join(home, 'old-user-home', 'AppData', 'Local', 'AniDL', 'phone-signin', `electron-v${key}`, 'electron.exe');
+				fs.mkdirSync(path.dirname(oldHomeRuntime), { recursive: true });
+				fs.writeFileSync(oldHomeRuntime, 'old home executable', { mode: 0o700 });
+			}
+			let extractions = 0;
+			let downloads = 0;
+			const processFixture = {
+				env: { DISPLAY: ':fixture', SystemRoot: 'C:\\Windows' },
+				platform: fixture.platform,
+				arch: fixture.arch,
+				execPath: path.join(helperDir, fixture.platform === 'win32' ? 'aniDL.exe' : 'aniDL'),
+				stdout: { write() {} },
+				...(fixture.build === 'package' ? { pkg: {} } : {})
+			};
+			const runtime = compile(
+				path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
+				(id) => {
+					if (id === './module.crunchy-session-store') return sessionStore;
+					if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest } };
+					if (id === 'node:os') return { homedir: () => path.join(home, 'old-user-home'), release: () => '20.6.0' };
+					if (id === 'node:child_process')
+						return {
+							execFile: (_command, args, _options, callback) => {
+								if (args[0] === '-v') return callback(null, '', '');
+								extractions++;
+								const destination = args.at(-1);
+								const executablePath = path.join(destination, fixture.executable);
+								fs.mkdirSync(path.dirname(executablePath), { recursive: true });
+								fs.writeFileSync(executablePath, `installed ${fixture.platform}`, { mode: 0o700 });
+								callback(null, '', '');
+							}
+						};
+					return require(id);
+				},
+				{
+					__dirname: moduleDir,
+					__filename: path.join(moduleDir, `module.crunchy-phone-runtime.${fixture.build === 'compiled-js' ? 'js' : 'ts'}`),
+					process: processFixture,
+					fetch: async () => {
+						downloads++;
+						return new Response('unexpected download');
+					}
+				}
+			);
+			const installed = path.join(runtimeRoot, 'electron-runtime');
+			const expected = path.join(installed, fixture.executable);
+			const resolved = await runtime.resolvePhoneRuntime();
+			assert.equal(resolved, expected, `${fixture.build} ${fixture.platform} uses its flat runtime root`);
+			assert.equal(fs.readFileSync(path.join(installed, '.anidl-runtime'), 'utf8'), digest);
+			assert.equal(fs.readFileSync(expected, 'utf8'), `installed ${fixture.platform}`);
+			assert.equal(downloads, 0, 'the root ZIP is preferred');
+			assert.equal(extractions, 1);
+			if (oldHomeRuntime) assert.equal(fs.readFileSync(oldHomeRuntime, 'utf8'), 'old home executable', 'the former per-user runtime location is ignored');
+			fs.unlinkSync(archive);
+			assert.equal(await runtime.resolvePhoneRuntime(), resolved, 'the managed runtime is reused without its ZIP');
+			assert.equal(downloads, 0);
+			assert.equal(extractions, 1);
+		}
+	});
+	await test('runtime preserves foreign folders, replaces marked runtimes, and explains read-only failures', async () => {
+		const releases = require('../modules/crunchyroll-signin-runtimes.json');
+		const key = `${releases.defaultVersion}-win32-x64`;
+		const digest = createHash('sha256').update('verified current windows archive').digest('hex');
+		const previousKey = '44.3.0-win32-x64';
+		const previousDigest = createHash('sha256').update('previous verified windows archive').digest('hex');
+		const makeRuntime = async ({ name, existing, readOnly = false }) => {
+			const home = fs.mkdtempSync(path.join(work, `runtime-${name}-`));
+			const rootDir = path.join(home, 'portable');
+			fs.mkdirSync(rootDir, { recursive: true });
+			fs.writeFileSync(path.join(rootDir, 'crunchyroll-phone-signin.cjs'), 'fixture helper', { mode: 0o700 });
+			const archive = path.join(rootDir, `electron-v${key}.zip`);
+			fs.writeFileSync(archive, 'verified current windows archive');
+			const installed = path.join(rootDir, 'electron-runtime');
+			if (existing === 'foreign') {
+				fs.mkdirSync(installed);
+				fs.writeFileSync(path.join(installed, 'foreign-file.txt'), 'leave intact');
+			} else if (existing === 'managed') {
+				fs.mkdirSync(installed);
+				fs.writeFileSync(path.join(installed, '.anidl-runtime'), previousDigest);
+				fs.writeFileSync(path.join(installed, 'electron.exe'), 'old managed executable', { mode: 0o700 });
+			}
+			const fsPromises = require('node:fs/promises');
+			const filePromises = readOnly
+				? {
+						...fsPromises,
+						mkdir: async (directory, ...args) => {
+							if (path.resolve(directory) === path.resolve(rootDir)) {
+								const error = new Error('read-only test root');
+								error.code = 'EROFS';
+								throw error;
+							}
+							return fsPromises.mkdir(directory, ...args);
+						}
+					}
+				: fsPromises;
+			let extractions = 0;
+			let downloads = 0;
+			const runtime = compile(
+				path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
+				(id) => {
+					if (id === './module.crunchy-session-store') return sessionStore;
+					if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest, [previousKey]: previousDigest } };
+					if (id === 'node:os') return { homedir: () => home, release: () => '20.6.0' };
+					if (id === 'node:fs/promises') return filePromises;
+					if (id === 'node:child_process')
+						return {
+							execFile: (_command, args, _options, callback) => {
+								extractions++;
+								const destination = args.at(-1);
+								fs.writeFileSync(path.join(destination, 'electron.exe'), 'new windows executable', { mode: 0o700 });
+								callback(null, '', '');
+							}
+						};
+					return require(id);
+				},
+				{
+					__dirname: path.join(home, 'source', 'modules'),
+					__filename: path.join(home, 'source', 'modules', 'module.crunchy-phone-runtime.ts'),
+					process: { env: {}, platform: 'win32', arch: 'x64', pkg: {}, execPath: path.join(rootDir, 'aniDL.exe'), stdout: { write() {} } },
+					fetch: async () => {
+						downloads++;
+						return new Response('unexpected download');
+					}
+				}
+			);
+			return { archive, digest, downloads: () => downloads, extractions: () => extractions, installed, runtime };
+		};
+
+		const foreign = await makeRuntime({ name: 'foreign', existing: 'foreign' });
+		await assert.rejects(() => foreign.runtime.resolvePhoneRuntime(), /Move the existing electron-runtime folder aside/);
+		assert.equal(fs.readFileSync(path.join(foreign.installed, 'foreign-file.txt'), 'utf8'), 'leave intact');
+		assert.equal(foreign.downloads(), 0);
+		assert.equal(foreign.extractions(), 0);
+
+		const managed = await makeRuntime({ name: 'managed', existing: 'managed' });
+		assert.equal(await managed.runtime.resolvePhoneRuntime(), path.join(managed.installed, 'electron.exe'));
+		assert.equal(fs.readFileSync(path.join(managed.installed, '.anidl-runtime'), 'utf8'), managed.digest);
+		assert.equal(fs.readFileSync(path.join(managed.installed, 'electron.exe'), 'utf8'), 'new windows executable');
+		assert.equal(managed.downloads(), 0);
+		assert.equal(managed.extractions(), 1);
+
+		const readOnly = await makeRuntime({ name: 'readonly', readOnly: true });
+		await assert.rejects(
+			() => readOnly.runtime.resolvePhoneRuntime(),
+			(error) => {
+				assert.equal(error.name, readOnly.runtime.PHONE_RUNTIME_ERROR);
+				assert.match(error.message, /make sure the AniDL folder is writable/);
+				return true;
+			}
+		);
+		assert.equal(fs.readFileSync(readOnly.archive, 'utf8'), 'verified current windows archive');
+		assert(!fs.existsSync(readOnly.installed));
 	});
 	await test('CLI packaging stages target Electron ZIPs and revalidates a restored cache', async () => {
 		const releases = require('../modules/crunchyroll-signin-runtimes.json');
@@ -2263,6 +2453,7 @@ try {
 		const runtime = compile(
 			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 			(id) => {
+				if (id === './module.crunchy-session-store') return sessionStore;
 				if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256 };
 				if (id === 'node:os') return { homedir: () => home, release: () => darwin };
 				return require(id);
@@ -2283,13 +2474,12 @@ try {
 		const verify = async (name, keys, target) => {
 			const directory = path.join(home, name);
 			await runtime.stagePhoneRuntimeArchive(directory, target);
-			const staged = path.join(directory, 'crunchyroll-signin-runtime');
 			if (keys.length === 0) {
-				assert(!fs.existsSync(staged));
+				assert(!fs.existsSync(directory));
 				return;
 			}
-			assert.deepEqual(fs.readdirSync(staged).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
-			for (const key of keys) assert.equal(fs.readFileSync(path.join(staged, `electron-v${key}.zip`), 'utf8'), key);
+			assert.deepEqual(fs.readdirSync(directory).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
+			for (const key of keys) assert.equal(fs.readFileSync(path.join(directory, `electron-v${key}.zip`), 'utf8'), key);
 		};
 		await verify('mac-intel-package', [macIntel], 'macos-x64');
 		await verify('mac-apple-silicon-package', [macAppleSilicon], 'macos-arm64');
@@ -2314,6 +2504,34 @@ try {
 		fs.writeFileSync(path.join(cache, `electron-v${macIntel}.zip`), 'corrupt restored ZIP');
 		await verify('mac-intel-package', [macIntel], 'macos-x64');
 		assert.deepEqual(requested, [macIntel]);
+
+		const checkout = path.join(home, 'checkout');
+		const lib = path.join(checkout, 'lib');
+		const output = [];
+		const defaultRuntime = compile(
+			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
+			(id) => {
+				if (id === './module.crunchy-session-store') return sessionStore;
+				if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256 };
+				if (id === 'node:os') return { homedir: () => path.join(home, 'unused-user-home'), release: () => '20.6.0' };
+				return require(id);
+			},
+			{
+				__dirname: path.join(checkout, 'modules'),
+				__filename: path.join(checkout, 'modules', 'module.crunchy-phone-runtime.ts'),
+				process: { env: {}, platform: 'darwin', arch: 'x64', stdout: { write() {} } },
+				fetch: async (url) => {
+					const key = new URL(url).pathname.split('/').at(-1).slice('electron-v'.length, -'.zip'.length);
+					output.push(key);
+					return new Response(key);
+				}
+			}
+		);
+		await defaultRuntime.stagePhoneRuntimeArchive(lib, 'macos-x64');
+		assert.deepEqual(output, [macIntel]);
+		assert.equal(fs.readFileSync(path.join(lib, `electron-v${macIntel}.zip`), 'utf8'), macIntel);
+		assert.equal(fs.readFileSync(path.join(checkout, '.tmp', 'electron-archives', `electron-v${macIntel}.zip`), 'utf8'), macIntel);
+		assert(!fs.existsSync(path.join(home, 'unused-user-home', 'Library', 'Caches', 'AniDL')));
 	});
 	await test('Android phone reports the signed-in profile and country and saves only after validation', async () => {
 		const login = crunchyPhoneAuth.loginWithPhone;

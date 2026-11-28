@@ -244,6 +244,23 @@ function acquireOwnerLock(file: string, lock: string): { owner: string } | 'busy
 	}
 }
 
+/** Serialize a short filesystem operation across processes, reclaiming a dead owner's lock. */
+export async function withFileLock<T>(file: string, lock: string, run: () => Promise<T>): Promise<T | undefined> {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const acquired = acquireOwnerLock(file, lock);
+		if (!acquired) throw Object.assign(new Error('Could not create the lock'), { code: 'EACCES' });
+		if (acquired === 'busy') {
+			await wait(100);
+			continue;
+		}
+		try {
+			return await run();
+		} finally {
+			releaseOwnerLock(lock, acquired.owner);
+		}
+	}
+}
+
 export async function withCrunchyDeviceSignIn<T>(file: string, signIn: () => Promise<T>): Promise<T | undefined> {
 	const lock = `${file}.signin.lock`;
 	const acquired = acquireOwnerLock(file, lock);
