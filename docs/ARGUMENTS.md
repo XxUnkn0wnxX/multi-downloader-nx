@@ -131,7 +131,7 @@ Skip downloading videos
 | --- | --- | --- | --- | --- | --- |
 | All services | `--nosubs` | `boolean` | `No` | `—` | `—` |
 
-Skip downloading subtitles
+Skip subtitle downloads, including languages selected with --dlsubs
 #### `--dubLang`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
@@ -226,7 +226,7 @@ Retain mux input tracks, subtitles, chapters and encrypted download inputs where
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--skipSubMux` | `boolean` | `No` | `—` | `false` | `skipSubMux: ` |
 
-Skip muxing the subtitles
+Keep downloaded subtitles as separate files when muxing video and audio
 #### `--forceMuxer`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |

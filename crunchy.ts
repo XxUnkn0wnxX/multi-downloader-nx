@@ -3002,13 +3002,7 @@ export default class Crunchy implements ServiceClass {
 							const videoData = { ...data, data: [{ ...data.data[0], lang }] };
 							let videoResult: Awaited<ReturnType<Crunchy['downloadMediaList']>>;
 							try {
-								videoResult = await this.downloadMediaList(
-									videoData,
-									{ ...options, noaudio: true, skipsubs: true, nosubs: true, chapters: false },
-									pass,
-									undefined,
-									routing
-								);
+								videoResult = await this.downloadMediaList(videoData, { ...options, noaudio: true, skipsubs: true, chapters: false }, pass, undefined, routing);
 							} catch (error) {
 								console.error(`Video pass failed: ${String(error)}`);
 							}
@@ -4760,7 +4754,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			if (options.nosubs) {
-				console.info('Subtitles downloading disabled from nosubs flag.');
+				if (!options.dlsubsExplicit) console.info('Subtitles downloading disabled from nosubs flag.');
 				options.skipsubs = true;
 			}
 
@@ -5107,6 +5101,10 @@ export default class Crunchy implements ServiceClass {
 					console.warn("Can't find urls for subtitles!");
 					options.subdlfailed = true;
 				}
+			} else if (options.dlsubsExplicit && globalPass?.kind === 'video') {
+				console.info('Skipping subtitles during the video-only pass.');
+			} else if (options.dlsubsExplicit && options.nosubs) {
+				console.info('Subtitles will not be downloaded or muxed (--nosubs).');
 			} else {
 				console.info('Subtitles downloading skipped!');
 			}
@@ -5152,6 +5150,9 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 		const subtitles = data.filter((item) => item.type === 'Subtitle');
+		if (options.dlsubsExplicit && options.skipSubMux && subtitles.length) {
+			console.info('Downloaded subtitles will not be muxed (--skipSubMux). They will stay as separate files.');
+		}
 		if (!options.dryRun && !options.skipmux && !options.skipSubMux && !options.mp4) {
 			const requiredFonts = subtitles.flatMap((item) => item.fonts);
 			if (requiredFonts.length) await this.getFonts(false, requiredFonts);

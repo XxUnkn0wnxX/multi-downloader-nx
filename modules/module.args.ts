@@ -591,7 +591,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'nosubs',
 		group: 'dl',
-		describe: 'Skip downloading subtitles',
+		describe: 'Skip subtitle downloads, including languages selected with --dlsubs',
 		docDescribe: true,
 		service: ['all'],
 		type: 'boolean',
@@ -913,7 +913,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'skipSubMux',
-		describe: 'Skip muxing the subtitles',
+		describe: 'Keep downloaded subtitles as separate files when muxing video and audio',
 		docDescribe: true,
 		group: 'mux',
 		service: ['all'],

@@ -1858,6 +1858,13 @@ function resetGlobal(overrides = {}) {
 		for (const flags of [{ dryRun: true }, { skipSubMux: true }, { skipmux: true }, { mp4: true }]) {
 			assert.equal(await fontService.muxStreams(items, { ...options, ...flags }), true);
 		}
+		const sidecarNotice = 'Downloaded subtitles will not be muxed (--skipSubMux). They will stay as separate files.';
+		assert(!mediaLogs.some(([message]) => message === sidecarNotice), 'implicit subtitle selection keeps the default mux output');
+		const sidecarOptions = { ...options, skipSubMux: true, dlsubsExplicit: true };
+		assert.equal(await fontService.muxStreams(items.slice(0, 1), sidecarOptions), true);
+		assert(!mediaLogs.some(([message]) => message === sidecarNotice), 'no sidecar message without downloaded subtitles');
+		assert.equal(await fontService.muxStreams(items, sidecarOptions), true);
+		assert(mediaLogs.some(([message]) => message === sidecarNotice));
 		assert.deepEqual(fontRequests, []);
 		assert.equal(await fontService.muxStreams(items, options), true);
 		assert.deepEqual(fontRequests, ['needed.ttf', 'throw.ttf', 'html.ttf']);
@@ -1997,6 +2004,20 @@ function resetGlobal(overrides = {}) {
 	};
 	try {
 		service.muxStreams = Crunchy.prototype.muxStreams.bind(service);
+		resetGlobal({ subtitleFixture: fixture });
+		assert.equal(
+			await service.downloadEpisode(mediaData, {
+				...subtitleOptions,
+				novids: false,
+				noaudio: false,
+				dryRun: true,
+				dlsubsExplicit: true,
+				skipSubMux: true
+			}),
+			true
+		);
+		assert(!mediaLogs.some(([message]) => /will not be muxed|will not be downloaded or muxed|Skipping subtitles during the video-only pass/.test(message)));
+		assert(!mediaRequests.some((request) => request.target.startsWith('https://subtitle.example.test/')));
 		for (const mode of [{}, { CC: false }, { noASSConv: true }, { nocleanup: true }, { skipmux: true }, { failSubtitle: true }]) {
 			resetGlobal({ subtitleFixture: fixture, failSubtitle: !!mode.failSubtitle });
 			fileWrites.set('/synthetic/unrelated.txt', 'keep');
@@ -2033,9 +2054,19 @@ function resetGlobal(overrides = {}) {
 		resetGlobal({ subtitleFixture: fixture, audioLocale: 'xx-YY' });
 		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, chapters: false }), true);
 		assert(![...fileWrites.keys()].some((name) => name.includes('.Signs.')), 'unknown audio locales cannot produce signs');
+		for (const dlsubsExplicit of [false, true]) {
+			resetGlobal({ subtitleFixture: fixture });
+			assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, nosubs: true, dlsubsExplicit }), true);
+			const messages = mediaLogs.map(([message]) => message);
+			assert.equal(messages.includes('Subtitles will not be downloaded or muxed (--nosubs).'), dlsubsExplicit);
+			assert.equal(messages.includes('Subtitles downloading skipped!'), !dlsubsExplicit);
+			assert(!mediaRequests.some((request) => request.target.startsWith('https://subtitle.example.test/')));
+		}
 		resetGlobal({ subtitleFixture: fixture });
 		service.muxStreams = originalMux;
-		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, chapters: false }), true);
+		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, chapters: false, dlsubsExplicit: true }), true);
+		assert(mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
+		assert(!mediaLogs.some(([message]) => /nosubs flag|will not be (downloaded|muxed)/.test(message)));
 		assert.equal(
 			mediaRequests.filter((request) => request.target.startsWith('https://subtitle.example.test/')).length,
 			3,

@@ -35,6 +35,7 @@ export let argvC: {
 	requestedActionOrSelector?: boolean;
 	crunchyAuthExplicit?: boolean;
 	tsdExplicit?: boolean;
+	dlsubsExplicit?: boolean;
 	skipSubMux: boolean;
 	downloadArchive: boolean;
 	addArchive: boolean;
@@ -229,7 +230,7 @@ const actionSelectors = new Set([
 	'downloadArchive',
 	'addArchive'
 ]);
-const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean) => {
+const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean, cfg: Record<string, unknown>) => {
 	const explicit = (name: string) => program.getOptionValueSource(name) === 'cli';
 	parsed.crunchyAuthExplicit = explicit('device') || explicit('token');
 	if (!isGUI && parsed.service === 'crunchy' && (parsed.crunchyAuthExplicit || explicit('auth') || explicit('silentAuth'))) {
@@ -239,6 +240,7 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean)
 		}
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
+	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || cfg.dlsubs !== undefined);
 	parsed.requestedActionOrSelector =
 		program.args.length > 0 ||
 		args.some((item) => {
@@ -356,7 +358,7 @@ const appArgv = (
 		normalizeCC(parsed, isGUI);
 	}
 	normalizeParsed(argv, parsed);
-	markActionSelection(argv, parsed, isGUI);
+	markActionSelection(argv, parsed, isGUI, defaults);
 
 	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
 		argv.outputHelp();
@@ -397,7 +399,7 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	normalizeDubLang(parsed, !isGUI);
 	normalizeCC(parsed, isGUI);
 	normalizeParsed(data, parsed);
-	markActionSelection(data, parsed, isGUI);
+	markActionSelection(data, parsed, isGUI, cfg);
 
 	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
 		argv.outputHelp();
