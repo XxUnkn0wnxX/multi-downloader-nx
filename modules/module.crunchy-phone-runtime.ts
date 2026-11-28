@@ -77,6 +77,7 @@ function runtimeRoot(): string {
 }
 
 async function writeVerifiedArchive(source: Readable, file: string, expected: string): Promise<void> {
+	process.stdout.write('Verifying the Crunchyroll sign-in runtime ZIP.\n');
 	const digest = createHash('sha256');
 	let received = 0;
 	await pipeline(
@@ -188,7 +189,7 @@ async function installationState(directory: string, executable: string, digest: 
 			})
 		: undefined;
 	if (!marker || !/^[a-f0-9]{64}$/.test(marker)) {
-		throw runtimeError(`Move the existing electron-runtime folder aside, then try again. AniDL could not identify its contents.\n${directory}`);
+		throw runtimeError(`AniDL found an existing electron-runtime folder it did not create. Move it outside the AniDL folder, then retry sign-in. It was left unchanged:\n${directory}`);
 	}
 	return marker === digest && (await executableExists(executable)) ? 'ready' : 'replace';
 }
@@ -238,6 +239,7 @@ export async function resolvePhoneRuntime(): Promise<string> {
 		}
 		await mkdir(unpacked, { mode: 0o700 });
 		const args = mac ? ['-x', '-k', archive, unpacked] : windows ? ['-xf', archive, '-C', unpacked] : ['-q', archive, '-d', unpacked];
+		process.stdout.write('Extracting the Crunchyroll sign-in runtime.\n');
 		await exec(extractor, args, { timeout: 120_000, windowsHide: true, env: launchEnv });
 		if (!(await executableExists(join(unpacked, executableName)))) throw new Error('Runtime executable missing');
 		await writeFile(join(unpacked, runtimeMarker), asset.digest, { flag: 'wx', mode: 0o600 });

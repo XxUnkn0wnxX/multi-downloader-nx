@@ -2419,7 +2419,7 @@ try {
 		};
 
 		const foreign = await makeRuntime({ name: 'foreign', existing: 'foreign' });
-		await assert.rejects(() => foreign.runtime.resolvePhoneRuntime(), /Move the existing electron-runtime folder aside/);
+		await assert.rejects(() => foreign.runtime.resolvePhoneRuntime(), /Move it outside the AniDL folder, then retry sign-in/);
 		assert.equal(fs.readFileSync(path.join(foreign.installed, 'foreign-file.txt'), 'utf8'), 'leave intact');
 		assert.equal(foreign.downloads(), 0);
 		assert.equal(foreign.extractions(), 0);
