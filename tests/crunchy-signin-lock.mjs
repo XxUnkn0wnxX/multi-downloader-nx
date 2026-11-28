@@ -235,9 +235,7 @@ try {
 	const originalSystemRoot = process.env.SystemRoot;
 	// Intercept publication at the platform primitive, retaining real directories and retries.
 	function interceptPublication(hook) {
-		fs.renameSync = (source, destination) => destination === collisionLock
-			? hook(source, destination, () => rename(source, destination))
-			: rename(source, destination);
+		fs.renameSync = (source, destination) => (destination === collisionLock ? hook(source, destination, () => rename(source, destination)) : rename(source, destination));
 		childProcess.spawnSync = (command, args, options) => {
 			assert.equal(command, path.join(process.env.SystemRoot, 'System32', 'cmd.exe'));
 			assert.deepEqual(args, ['/d', '/v:on', '/s', '/c', 'ren "!ANIDL_LOCK_FROM!" "!ANIDL_LOCK_TO!"']);
@@ -253,8 +251,12 @@ try {
 					rename(source, destination);
 				}
 			};
-			try { hook(source, destination, publish); return { status: 0 }; }
-			catch (error) { return error.code === 'ENOENT' ? { error, status: null } : { status: 1 }; }
+			try {
+				hook(source, destination, publish);
+				return { status: 0 };
+			} catch (error) {
+				return error.code === 'ENOENT' ? { error, status: null } : { status: 1 };
+			}
 		};
 	}
 	let renameAttempts = 0;
