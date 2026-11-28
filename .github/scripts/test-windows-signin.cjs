@@ -79,7 +79,9 @@ function main() {
 	assert(process.platform === 'win32' && process.arch === 'x64', 'Run this test on a native Windows x64 runner.');
 	const archive = path.resolve(process.argv[2] || '');
 	assert(process.argv[2] && fs.existsSync(archive) && path.extname(archive).toLowerCase() === '.7z', 'Usage: node test-windows-signin.cjs <windows-x64-cli.7z>');
-	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'AniDL Windows sign-in '));
+	const externalRoot = process.argv[3] ? path.resolve(process.argv[3]) : os.tmpdir();
+	assert(!process.argv[3] || externalRoot.toLowerCase() === path.parse(externalRoot).root.toLowerCase(), 'The optional volume path must be a filesystem root.');
+	const temp = fs.mkdtempSync(path.join(externalRoot, "AniDL sign-in's smoke with spaces-"));
 	process.once('exit', () => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
 	const extracted = path.join(temp, 'package with spaces');
 	fs.mkdirSync(extracted);

@@ -199,4 +199,5 @@ jobs:
                   path: ${{ runner.temp }}/anidl-artifact
             - name: Verify first-use extraction and sign-in window startup
               shell: pwsh
-              run: node .github/scripts/test-windows-signin.cjs "$env:RUNNER_TEMP/anidl-artifact/multi-downloader-nx-windows-x64-cli.7z"
+              run: |
+                  & .github/scripts/test-windows-exfat.ps1 "$env:RUNNER_TEMP/anidl-artifact/multi-downloader-nx-windows-x64-cli.7z"
