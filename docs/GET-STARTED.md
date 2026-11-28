@@ -44,7 +44,7 @@ These examples use the standalone CLI. If you built from source, use `node lib/i
 
 ## Download tools
 
-You can sign in and preview an episode before installing these tools. To save your first video, download the tools for your operating system and processor. For encrypted streams, you’ll also need your own [CDM device files](../widevine/README.md).
+To preview first, go straight to [Choose your sign-in](#choose-your-sign-in). Before downloading your first video, install the tools for your operating system and processor. For encrypted streams, you’ll also need your own [CDM device files](../widevine/README.md).
 
 | Tool | What to download |
 | --- | --- |
@@ -439,11 +439,10 @@ If combining the tracks into the final file fails, AniDL keeps its input files a
 <details>
 <summary>Cleanup, retries and existing files</summary>
 
-Set `nocleanup: true` in the config to keep the input video/audio tracks, subtitles and chapters by default. Encrypted download inputs are also retained where applicable. Decryption and muxing still run; temporary duplicates and completed-download resume markers can still be removed during processing.
-
-Crunchyroll, HIDIVE and ADN clean mux inputs only after the muxer succeeds and produces a new or updated nonempty output. MKVToolNix's warning exit is accepted when it produces that output. Failed or interrupted muxes retain their inputs and are not recorded as completed downloads. Existing download retry/resume handling remains available; `--skipmux`, subtitle-only output and other intentional mux skips keep their existing behavior.
-
-MKVToolNix replaces an existing final MKV at the same output path. FFmpeg normally prompts unless its options include `-y` (overwrite) or `-n` (refuse). Separately, existing downloaded source files use the downloader's rewrite/stop/continue prompt; `--force y`, `--force n` or `--force c` preselects that answer.
+- **After a download failure**, if AniDL says the track is complete but it couldn’t remove its `.resume` file, check that the file can be deleted and retry the same command. AniDL reuses the completed track while its matching checkpoint is less than 24 hours old.
+- **When a source file already exists**, `--force y` chooses overwrite and `--force n` chooses stop. `--force c` chooses continue when AniDL offers it. A checkpoint from a different track or an older format requires an explicit overwrite to start again.
+- **When combining tracks**, MKVToolNix replaces an existing final MKV. FFmpeg normally prompts unless its options include `-y` (overwrite) or `-n` (refuse). The muxer must succeed and produce a new or updated, nonempty output. A warning from MKVToolNix is accepted if it produces that output.
+- **To keep separate tracks**, use `--skipmux` to skip combining them, or set `nocleanup: true` to keep the inputs after muxing. This includes subtitles, chapters and any encrypted inputs. AniDL can still remove temporary duplicates and completed checkpoints.
 
 </details>
 

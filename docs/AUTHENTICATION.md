@@ -6,7 +6,7 @@ Open a terminal in your extracted AniDL folder. Under your service, choose **Win
 
 ## Crunchyroll
 
-🔄 **Previously used `--auth` for Crunchyroll?** From Rev7 onward, use `--service crunchy --device androidtv` or `--service crunchy --device android` **(Crunchyroll only)** to select Android TV or phone sign-in. Rev8 bundled the phone settings. Rev9 added the phone sign-in window, browser-window sign-in with `--device web`, and `--check-auth`. HIDIVE and ADN still use `--auth`.
+🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** From Rev7 onward, use `--service crunchy --device android` **(Crunchyroll only)**. HIDIVE and ADN still use `--auth`.
 
 With the default settings, complete [Android TV sign-in](#android-tv) for video and [Android phone sign-in](#android-phone-or-tablet) for audio. Use the **same Crunchyroll account** both times. Both commands run on your computer.
 
@@ -164,7 +164,7 @@ aniDL.exe --service crunchy --check-auth
 
 </details>
 
-Crunchyroll downloads and quality discovery check the selected sign-in. AniDL refreshes expired or rejected access before continuing with video, audio or subtitles, including multi-dub downloads. A normal download allows three refresh attempts per check, with a one-second pause between attempts.
+Previews and downloads check the sign-ins needed for the selected streams, including subtitles and multi-dub downloads.
 
 Exit status 0 means all three sessions passed. Status 1 means at least one is missing, rejected or unverified. If you only use Android TV, for example, its row can say **Valid** while the overall command exits with status 1.
 
