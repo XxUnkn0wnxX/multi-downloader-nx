@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import output from 'node:console';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { setImmediate, setTimeout } from 'node:timers';
+import { fileURLToPath, URL } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { Response } = globalThis;
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-aria2-test-'));
+const logs = [];
+const jobs = [];
+const nativeRequests = [];
+let failOn;
+let proxyAll = false;
+
+function compile(name, dependencies) {
+	const file = path.join(root, 'modules', name);
+	const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
+	});
+	const module = { exports: {} };
+	vm.runInNewContext(outputText, { module, exports: module.exports, require: (id) => dependencies[id] ?? require(id), Buffer, URL, process, setTimeout }, { filename: file });
+	return module.exports;
+}
+
+const body = (uri) => Buffer.from(`${new URL(uri).pathname.slice(1)}|`);
+const childProcess = {
+	execFile(executable, _args, _options, reply) {
+		const help = ' -i, --input-file=FILE\n -x, --max-connection-per-server=NUM\n --stop-with-process=PID\n --check-certificate[=true|false]\n --follow-metalink=true|false\n';
+		reply(null, executable === 'unsupported-fixture' ? '' : help);
+	},
+	spawn(_executable, args, options) {
+		assert.deepEqual(Array.from(options.stdio), ['pipe', 'ignore', 'ignore']);
+		assert(!args.some((arg) => arg.includes('private-fixture-query')));
+		const dir = args.find((arg) => arg.startsWith('--dir=')).slice('--dir='.length);
+		const child = new EventEmitter();
+		child.stdin = {
+			on() {},
+			end(input) {
+				const lines = input.trimEnd().split('\n');
+				const items = [];
+				for (let index = 0; index < lines.length; index += 2) items.push({ uri: lines[index], name: lines[index + 1].trim().slice(4) });
+				jobs.push({ args, dir, urls: items.map(({ uri }) => uri) });
+				let code = 0;
+				for (const item of items.reverse()) {
+					fs.writeFileSync(path.join(dir, item.name), body(item.uri));
+					if (new URL(item.uri).pathname === failOn) {
+						code = 7;
+						break;
+					}
+				}
+				setImmediate(() => child.emit('close', code));
+			}
+		};
+		return child;
+	}
+};
+
+const aria2 = compile('module.aria2.ts', { 'node:child_process': childProcess, 'node:os': { tmpdir: () => work } });
+const { default: Download } = compile('hls-download.ts', {
+	'./module.aria2': aria2,
+	'./module.fetch': {
+		Req: class {
+			get argv() {
+				return { proxyAll };
+			}
+			async getData(uri, options) {
+				nativeRequests.push({ uri, headers: options.headers });
+				return { ok: true, res: new Response(body(uri)) };
+			}
+		}
+	},
+	'./log': { console: Object.fromEntries(['info', 'error', 'warn'].map((level) => [level, (...lines) => logs.push(lines.join(' '))])) },
+	'./module.helper': { formatTime: () => '' }
+});
+
+const uri = (segment) => `https://media.example.invalid/${segment}?signed=private-fixture-query`;
+const playlist = { segments: Array.from({ length: 5 }, (_, index) => ({ uri: uri(index), ...(index === 0 ? { map: { uri: uri('init') } } : {}) })) };
+const download = (output, options) => new Download({ output, threads: 2, aria2c: 'aria2-fixture', m3u8json: playlist, ...options }).download();
+const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8'));
+
+try {
+	assert.equal(aria2.isAria2Url(uri(0)), true);
+	for (const invalid of ['file:///test', 'https://user:pass@media.example.invalid/a', `${uri(0)}\n  out=unsafe`, `${uri(0)}\t${uri(1)}`]) {
+		assert.equal(aria2.isAria2Url(invalid), false);
+	}
+	const track = path.join(work, 'track.m4s');
+	failOn = '/4';
+	assert.equal((await download(track)).ok, false);
+	assert.equal(fs.readFileSync(track, 'utf8'), 'init|0|1|2|3|');
+	assert.deepEqual(receipt(track), { completed: 4, total: 5, bytes: 13 });
+	assert.deepEqual(
+		jobs.map(({ urls }) => urls.length),
+		[1, 4, 1]
+	);
+	assert(jobs[1].args.includes('--max-concurrent-downloads=2'));
+	assert(jobs[1].args.includes('--split=3'));
+	assert(jobs[1].args.includes('--max-connection-per-server=3'));
+	assert(jobs[1].args.includes('--follow-metalink=false'));
+	assert(!jobs[1].args.some((arg) => arg.startsWith('--follow-torrent')));
+	assert.equal(nativeRequests.length, 0);
+	assert(!logs.some((line) => line.includes('private-fixture-query')));
+	assert(jobs.every(({ dir }) => !fs.existsSync(dir)));
+	fs.appendFileSync(track, 'uncommitted tail');
+	failOn = undefined;
+	assert.equal((await download(track, { aria2Threads: 16 })).ok, true);
+	assert.deepEqual(jobs.at(-1).urls, [uri(4)]);
+	assert(jobs.at(-1).args.includes('--split=16'));
+	assert.equal(fs.readFileSync(track, 'utf8'), 'init|0|1|2|3|4|');
+	assert(!fs.existsSync(`${track}.resume`));
+
+	const legacy = path.join(work, 'legacy.m4s');
+	fs.writeFileSync(legacy, 'init|');
+	fs.writeFileSync(`${legacy}.resume`, JSON.stringify({ completed: 0, total: 5 }));
+	assert.equal((await download(legacy)).ok, true);
+	assert.equal(fs.readFileSync(legacy, 'utf8'), 'init|0|1|2|3|4|');
+
+	const started = jobs.length;
+	for (const [name, options] of [
+		['range', { m3u8json: { segments: [{ uri: uri(0), byterange: { offset: 5, length: 7 } }] } }],
+		['missing-binary', { aria2c: undefined }],
+		['incompatible-binary', { aria2c: 'unsupported-fixture' }],
+		['proxy-all', {}]
+	]) {
+		proxyAll = name === 'proxy-all';
+		assert.equal((await download(path.join(work, name), options)).ok, true);
+		assert.equal(jobs.length, started);
+	}
+	assert.equal(nativeRequests[0].headers.Range, 'bytes=5-11');
+
+	const shortened = path.join(work, 'shortened');
+	fs.writeFileSync(shortened, 'short');
+	fs.writeFileSync(`${shortened}.resume`, JSON.stringify({ completed: 2, total: 5, bytes: 30 }));
+	assert.equal((await download(shortened)).ok, false);
+	assert.equal(fs.readFileSync(shortened, 'utf8'), 'short');
+	assert.equal(jobs.length, started);
+	output.log('aria2c selection, ordering, concurrency, resume and native fallback passed');
+} finally {
+	fs.rmSync(work, { recursive: true, force: true });
+}

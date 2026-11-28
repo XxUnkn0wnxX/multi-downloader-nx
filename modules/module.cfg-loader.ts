@@ -88,6 +88,7 @@ export type ConfigObject = {
 		ffmpeg?: string;
 		mkvmerge?: string;
 		mp4decrypt?: string;
+		aria2c?: string;
 		shaka?: string;
 	};
 	cli: {
@@ -152,6 +153,7 @@ const loadBinCfg = async () => {
 		ffmpeg: 'ffmpeg',
 		mkvmerge: 'mkvmerge',
 		mp4decrypt: 'mp4decrypt',
+		aria2c: process.platform === 'win32' ? 'aria2c.exe' : 'aria2c',
 		shaka: 'shaka-packager'
 	};
 	const keys = Object.keys(defaultBin) as (keyof typeof defaultBin)[];

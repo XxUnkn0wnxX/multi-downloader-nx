@@ -182,8 +182,7 @@ Check saved collections for the selected service and skip episodes already marke
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--partsize ${amount}` | `number` | `No` | `—` | `10` | `partsize: ` |
 
-Set the amount of parts to download at once
-If you have a good connection try incresing this number to get a higher overall speed
+Set the number of segments per batch in the built-in downloader or the maximum number of concurrent segment downloads with aria2c.
 #### `--fsRetryTime`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -619,6 +618,13 @@ Set the wait between downloads in milliseconds
 | Crunchyroll, HIDIVE | `--service crunchy --addArchive` | `boolean` | `No` | `—` | `—` |
 
 Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts -s for a season.
+#### `--threads`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `3` | `threads: ` |
+
+Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--keepAllVideos`
@@ -749,6 +755,13 @@ If selected, will prevent a line from shifting downwards
 | Crunchyroll, HIDIVE | `--service hidive --addArchive` | `boolean` | `No` | `—` | `—` |
 
 Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts -s for a season.
+#### `--threads`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `3` | `threads: ` |
+
+Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--defaultAudio`

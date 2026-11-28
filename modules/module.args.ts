@@ -925,14 +925,32 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'partsize',
-		describe: 'Set the amount of parts to download at once',
-		docDescribe: 'Set the amount of parts to download at once\nIf you have a good connection try incresing this number to get a higher overall speed',
+		describe: 'Set the number of media segments to download at once',
+		docDescribe: 'Set the number of segments per batch in the built-in downloader or the maximum number of concurrent segment downloads with aria2c.',
 		group: 'dl',
 		service: ['all'],
 		type: 'number',
 		usage: '${amount}',
 		default: {
 			default: 10
+		}
+	},
+	{
+		name: 'threads',
+		describe: 'Set the aria2c connection limit per media segment (1–16)',
+		docDescribe:
+			'Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in `bin-path.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).',
+		group: 'dl',
+		service: ['crunchy', 'hidive'],
+		type: 'number',
+		usage: '${amount}',
+		default: { default: 3 },
+		transformer: (value) => {
+			if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !/^\d+$/.test(value)))
+				throw new Error('--threads requires an integer from 1 to 16');
+			const count = Number(value);
+			if (!Number.isInteger(count) || count < 1 || count > 16) throw new Error('--threads requires an integer from 1 to 16');
+			return count;
 		}
 	},
 	{

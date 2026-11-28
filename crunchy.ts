@@ -4036,6 +4036,8 @@ export default class Crunchy implements ServiceClass {
 								m3u8json: videoJson,
 								// baseurl: chunkPlaylist.baseUrl,
 								threads: options.partsize,
+								aria2c: this.cfg.bin.aria2c,
+								aria2Threads: options.threads,
 								fsRetryTime: options.fsRetryTime * 1000,
 								override: options.force,
 								callback: options.callbackMaker
@@ -4053,9 +4055,10 @@ export default class Crunchy implements ServiceClass {
 							if (!videoDownload.ok) {
 								console.error(`DL Stats: ${JSON.stringify(videoDownload.parts)}\n`);
 								dlFailed = true;
+							} else {
+								dlVideoOnce = true;
+								videoDownloaded = true;
 							}
-							dlVideoOnce = true;
-							videoDownloaded = true;
 						}
 
 						if (chosenAudioSegments && !options.noaudio) {
@@ -4078,6 +4081,8 @@ export default class Crunchy implements ServiceClass {
 								m3u8json: audioJson,
 								// baseurl: chunkPlaylist.baseUrl,
 								threads: options.partsize,
+								aria2c: this.cfg.bin.aria2c,
+								aria2Threads: options.threads,
 								fsRetryTime: options.fsRetryTime * 1000,
 								override: options.force,
 								callback: options.callbackMaker
@@ -4095,8 +4100,9 @@ export default class Crunchy implements ServiceClass {
 							if (!audioDownload.ok) {
 								console.error(`DL Stats: ${JSON.stringify(audioDownload.parts)}\n`);
 								dlFailed = true;
+							} else {
+								audioDownloaded = true;
 							}
-							audioDownloaded = true;
 						} else if (options.noaudio) {
 							console.info('Skipping audio download...');
 						}
@@ -4393,6 +4399,8 @@ export default class Crunchy implements ServiceClass {
 									m3u8json: chunkPlaylist,
 									// baseurl: chunkPlaylist.baseUrl,
 									threads: options.partsize,
+									aria2c: this.cfg.bin.aria2c,
+									aria2Threads: options.threads,
 									fsRetryTime: options.fsRetryTime * 1000,
 									override: options.force,
 									callback: options.callbackMaker
@@ -4410,16 +4418,17 @@ export default class Crunchy implements ServiceClass {
 								if (!dlStreamByPl.ok) {
 									console.error(`DL Stats: ${JSON.stringify(dlStreamByPl.parts)}\n`);
 									dlFailed = true;
+								} else {
+									files.push({
+										type: 'Video',
+										layout: 'combined',
+										muxLang: langsData.languages.find((item) => item.cr_locale === currentVersion?.audio_locale) ?? mMeta.lang,
+										path: `${tsFile}.ts`,
+										lang: lang,
+										isPrimary: isPrimary
+									});
+									dlVideoOnce = true;
 								}
-								files.push({
-									type: 'Video',
-									layout: 'combined',
-									muxLang: langsData.languages.find((item) => item.cr_locale === currentVersion?.audio_locale) ?? mMeta.lang,
-									path: `${tsFile}.ts`,
-									lang: lang,
-									isPrimary: isPrimary
-								});
-								dlVideoOnce = true;
 							}
 						} else {
 							console.error('Quality not selected!\n');

@@ -987,6 +987,8 @@ export default class Hidive implements ServiceClass {
 				m3u8json: videoJson,
 				// baseurl: chunkPlaylist.baseUrl,
 				threads: options.partsize,
+				aria2c: this.cfg.bin.aria2c,
+				aria2Threads: options.threads,
 				fsRetryTime: options.fsRetryTime * 1000,
 				override: options.force,
 				callback: options.callbackMaker
@@ -1082,6 +1084,8 @@ export default class Hidive implements ServiceClass {
 					m3u8json: audioJson,
 					// baseurl: chunkPlaylist.baseUrl,
 					threads: options.partsize,
+					aria2c: this.cfg.bin.aria2c,
+					aria2Threads: options.threads,
 					fsRetryTime: options.fsRetryTime * 1000,
 					override: options.force,
 					callback: options.callbackMaker
@@ -1099,6 +1103,7 @@ export default class Hidive implements ServiceClass {
 				if (!audioDownload.ok) {
 					console.error(`DL Stats: ${JSON.stringify(audioDownload.parts)}\n`);
 					dlFailed = true;
+					continue;
 				}
 				if (chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd) {
 					console.info('Decryption Needed, attempting to decrypt');

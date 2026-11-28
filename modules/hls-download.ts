@@ -8,6 +8,7 @@ import { console } from './log';
 import { ProgressData } from '../@types/messageHandler';
 import Helper from './module.helper';
 import * as reqModule from './module.fetch';
+import { aria2SafeOptions, downloadAria2Parts, isAria2Url } from './module.aria2';
 import { Manifest } from 'm3u8-parser';
 
 let req: reqModule.Req | undefined;
@@ -22,7 +23,8 @@ export type M3U8Json = {
 
 type Segment = {
 	uri: string;
-	key: Key;
+	key?: Key;
+	map?: Segment;
 	byterange?: {
 		offset: number;
 		length: number;
@@ -38,6 +40,8 @@ export type HLSOptions = {
 	m3u8json: M3U8Json | Partial<Manifest>;
 	output?: string;
 	threads?: number;
+	aria2c?: string;
+	aria2Threads?: number;
 	retries?: number;
 	offset?: number;
 	baseurl?: string;
@@ -57,6 +61,8 @@ type Data = {
 	m3u8json: M3U8Json | Partial<Manifest>;
 	outputFile: string;
 	threads: number;
+	aria2c?: string;
+	aria2Threads: number;
 	retries: number;
 	offset: number;
 	baseurl?: string;
@@ -82,6 +88,8 @@ class hlsDownload {
 		if (!options || !options.m3u8json || !options.m3u8json.segments || options.m3u8json.segments.length === 0) {
 			throw new Error('Playlist is empty!');
 		}
+		const threads = options.threads || 5;
+		if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('The media segment batch size must be a positive integer.');
 		// init options
 		this.data = {
 			parts: {
@@ -91,7 +99,9 @@ class hlsDownload {
 			},
 			m3u8json: options.m3u8json,
 			outputFile: options.output || 'stream.ts',
-			threads: options.threads || 5,
+			threads,
+			aria2c: options.aria2c,
+			aria2Threads: options.aria2Threads ?? 3,
 			retries: options.retries || 10,
 			offset: options.offset || 0,
 			baseurl: options.baseurl,
@@ -110,6 +120,7 @@ class hlsDownload {
 	async download() {
 		// set output
 		const fn = this.data.outputFile;
+		let resumeBytes: number | undefined;
 		// try load resume file
 		if (fsp.existsSync(fn) && fsp.existsSync(`${fn}.resume`) && this.data.offset < 1) {
 			try {
@@ -120,9 +131,25 @@ class hlsDownload {
 				if (age < 24 * 60 * 60 * 1000) {
 					console.info('Resume data found! Trying to resume...');
 					const resumeData = JSON.parse(await fs.readFile(`${fn}.resume`, 'utf-8'));
-					if (resumeData.total == this.data.m3u8json.segments?.length && resumeData.completed != resumeData.total && !isNaN(resumeData.completed)) {
+					const completed = Number(resumeData.completed);
+					const complete = completed === this.data.parts.total && resumeData.bytes !== undefined;
+					if (resumeData.total == this.data.parts.total && Number.isSafeInteger(completed) && completed >= 0 && (completed < this.data.parts.total || complete)) {
+						const actualBytes = (await fs.stat(fn)).size;
+						if (resumeData.bytes !== undefined) {
+							if (!Number.isSafeInteger(resumeData.bytes) || resumeData.bytes < 0 || resumeData.bytes > actualBytes) {
+								console.error('The download is shorter than its saved checkpoint or the checkpoint is invalid.');
+								return { ok: false, parts: this.data.parts };
+							}
+							if (actualBytes > resumeData.bytes) await fs.truncate(fn, resumeData.bytes);
+						}
+						if (complete) {
+							await fs.unlink(`${fn}.resume`);
+							this.data.parts.completed = completed;
+							return { ok: true, parts: this.data.parts };
+						}
+						resumeBytes = resumeData.bytes ?? actualBytes;
 						console.info('Resume data is ok!');
-						this.data.offset = resumeData.completed;
+						this.data.offset = completed;
 						this.data.isResume = true;
 					} else {
 						console.warn(' Resume data is wrong!');
@@ -166,139 +193,68 @@ class hlsDownload {
 		}
 		// start time
 		this.data.dateStart = Date.now();
-		let segments = this.data.m3u8json.segments;
-		// download init part
-		if (segments?.[0].map && this.data.offset === 0 && !this.data.skipInit) {
-			console.info('Download and save init part...');
-			const initSeg = segments[0].map as Segment;
-			if (segments[0].key) {
-				initSeg.key = segments[0].key as Key;
-			}
+		let segments = this.data.m3u8json.segments as Segment[];
+		const initSeg = segments[0].map;
+		const needsInit = !!initSeg && this.data.offset === 0 && (!this.data.isResume || resumeBytes === 0);
+		const aria2 = await this.aria2Options(segments, needsInit && !this.data.skipInit ? initSeg : undefined);
+		let committedBytes = 0;
+		if (aria2) {
 			try {
-				const initDl = await this.downloadPart(initSeg, 0, 0);
-				await fs.writeFile(fn, initDl.dec, { flag: 'a' });
-				await fs.writeFile(
-					`${fn}.resume`,
-					JSON.stringify({
-						completed: 0,
-						total: this.data.m3u8json.segments?.length
-					})
-				);
+				committedBytes = resumeBytes ?? (fsp.existsSync(fn) ? (await fs.stat(fn)).size : 0);
+				await this.saveAria2Checkpoint(this.data.offset, committedBytes);
+			} catch {
+				console.error('Could not prepare the aria2c resume checkpoint.');
+				return { ok: false, parts: this.data.parts };
+			}
+			console.info('Downloader: aria2c');
+		}
+		// download init part
+		if (initSeg && needsInit && !this.data.skipInit) {
+			console.info('Download and save init part...');
+			try {
+				if (aria2) {
+					const parts = await downloadAria2Parts([extFn.getURI(initSeg.uri, this.data.baseurl)], aria2);
+					committedBytes = await this.commitAria2Parts(parts, 0, committedBytes);
+				} else {
+					const initDl = await this.downloadPart(segments[0].key ? { ...initSeg, key: segments[0].key } : initSeg, 0, 0);
+					await fs.writeFile(fn, initDl.dec, { flag: 'a' });
+					await fs.writeFile(`${fn}.resume`, JSON.stringify({ completed: 0, total: this.data.parts.total }));
+				}
 				console.info('Init part downloaded.');
 			} catch (e: any) {
 				console.error(`Part init download error:\n\t${e.message}`);
 				return { ok: false, parts: this.data.parts };
 			}
-		} else if (segments?.[0].map && this.data.offset === 0 && this.data.skipInit) {
+		} else if (needsInit && this.data.skipInit) {
 			console.warn('Skipping init part can lead to broken video!');
 		}
 		// resuming ...
 		if (this.data.offset > 0) {
-			segments = segments?.slice(this.data.offset);
+			segments = segments.slice(this.data.offset);
 			console.info(`Resuming download from part ${this.data.offset + 1}...`);
 			this.data.parts.completed = this.data.offset;
 		}
-		// dl process
-		for (let p = 0; p < (segments?.length ?? 0) / this.data.threads; p++) {
-			// set offsets
-			const offset = p * this.data.threads;
-			const dlOffset = offset + this.data.threads;
-			// map download threads
-			const krq = new Map(),
-				prq = new Map();
-			const res: any[] = [];
-			let errcnt = 0;
-			for (let px = offset; px < dlOffset && px < (segments?.length ?? 0); px++) {
-				const curp = segments?.[px];
-				const key = curp?.key as Key;
-				if (key && !krq.has(key.uri) && !this.data.keys[key.uri as string]) {
-					krq.set(key.uri, this.downloadKey(key, px, this.data.offset));
-				}
-			}
-			try {
-				await Promise.all(krq.values());
-			} catch (er: any) {
-				console.error(`Key ${er.p + 1} download error:\n\t${er.message}`);
-				return { ok: false, parts: this.data.parts };
-			}
-			for (let px = offset; px < dlOffset && px < (segments?.length ?? 0); px++) {
-				const curp = segments?.[px] as Segment;
-				prq.set(px, () => this.downloadPart(curp, px, this.data.offset));
-			}
-			// Parallelized part download with retry logic and optional concurrency limit
-			const maxConcurrency = this.data.threads;
-			const partEntries = [...prq.entries()];
-			let index = 0;
-
-			async function worker(this: hlsDownload) {
-				while (index < partEntries.length) {
-					const i = index++;
-					const [px, downloadFn] = partEntries[i];
-
-					let retriesLeft = this.data.retries;
-					let success = false;
-					while (retriesLeft > 0 && !success) {
-						try {
-							const r = await downloadFn();
-							res[px - offset] = r.dec;
-							success = true;
-						} catch (error: any) {
-							retriesLeft--;
-							console.warn(`Retrying part ${error.p + 1 + this.data.offset} (${this.data.retries - retriesLeft}/${this.data.retries})`);
-							if (retriesLeft > 0) {
-								await new Promise((resolve) => setTimeout(resolve, 1000));
-							} else {
-								console.error(`Part ${error.p + 1 + this.data.offset} download failed after ${this.data.retries} retries:\n\t${error.message}`);
-								errcnt++;
-							}
-						}
-					}
-				}
-			}
-
-			const workers = [];
-			for (let i = 0; i < maxConcurrency; i++) {
-				workers.push(worker.call(this));
-			}
-			await Promise.all(workers);
-
-			// catch error
-			if (errcnt > 0) {
-				console.error(`${errcnt} parts not downloaded`);
-				return { ok: false, parts: this.data.parts };
-			}
-			// write downloaded
-			for (const r of res) {
-				let error = 0;
-				while (error < 3) {
-					try {
-						await fs.writeFile(fn, r, { flag: 'a' });
-						break;
-					} catch (err) {
-						console.error(err);
-						console.error(`Unable to write to file '${fn}' (Attempt ${error + 1}/3)`);
-						console.info(`Waiting ${Math.round(this.data.waitTime / 1000)}s before retrying`);
-						await new Promise<void>((resolve) => setTimeout(() => resolve(), this.data.waitTime));
-					}
-					error++;
-				}
-				if (error === 3) {
-					console.error(`Unable to write content to '${fn}'.`);
+		// Give aria2c another wave of work so it can refill slots as segments finish.
+		const batchSize = this.data.threads * (aria2 ? 2 : 1);
+		for (let offset = 0; offset < segments.length; offset += batchSize) {
+			const end = Math.min(offset + batchSize, segments.length);
+			const downloadedSeg = end + this.data.offset;
+			const totalSeg = this.data.parts.total;
+			if (aria2) {
+				try {
+					const urls = segments.slice(offset, end).map((segment) => extFn.getURI(segment.uri, this.data.baseurl));
+					const parts = await downloadAria2Parts(urls, aria2);
+					committedBytes = await this.commitAria2Parts(parts, downloadedSeg, committedBytes);
+				} catch (error) {
+					console.error(error instanceof Error ? error.message : 'aria2c transfer failed.');
 					return { ok: false, parts: this.data.parts };
 				}
+			} else if (!(await this.downloadNativeBatch(segments, offset, end))) {
+				return { ok: false, parts: this.data.parts };
 			}
-			// log downloaded
-			const totalSeg = (segments?.length ?? 0) + this.data.offset; // Add the sliced lenght back so the resume data will be correct even if an resumed download fails
-			const downloadedSeg = dlOffset < totalSeg ? dlOffset : totalSeg;
-			this.data.parts.completed = downloadedSeg + this.data.offset;
+			this.data.parts.completed = downloadedSeg;
 			const data = extFn.getDownloadInfo(this.data.dateStart, downloadedSeg, totalSeg, this.data.bytesDownloaded);
-			await fs.writeFile(
-				`${fn}.resume`,
-				JSON.stringify({
-					completed: this.data.parts.completed,
-					total: totalSeg
-				})
-			);
+			if (!aria2) await fs.writeFile(`${fn}.resume`, JSON.stringify({ completed: downloadedSeg, total: totalSeg }));
 			function formatDLSpeedB(s: number) {
 				if (s < 1000000) return `${(s / 1000).toFixed(2)} KB/s`;
 				if (s < 1000000000) return `${(s / 1000000).toFixed(2)} MB/s`;
@@ -326,6 +282,108 @@ class hlsDownload {
 		await fs.unlink(`${fn}.resume`);
 		return { ok: true, parts: this.data.parts };
 	}
+	private async aria2Options(segments: Segment[], init?: Segment) {
+		const { aria2c, aria2Threads, threads, baseurl, retries, timeout } = this.data;
+		if (!aria2c || !Number.isSafeInteger(threads) || threads < 1 || !Number.isInteger(aria2Threads) || aria2Threads < 1 || aria2Threads > 16) return;
+		try {
+			const eligible = (segment: Segment) => !segment.byterange && !segment.key && isAria2Url(extFn.getURI(segment.uri, baseurl));
+			if ((init && !eligible(init)) || !segments.every(eligible)) return;
+		} catch {
+			return;
+		}
+		if (getReq().argv.proxyAll) return;
+		const safeOptions = await aria2SafeOptions(aria2c);
+		if (safeOptions) return { executable: aria2c, safeOptions, concurrency: threads, threads: aria2Threads, retries, timeout };
+	}
+
+	private async saveAria2Checkpoint(completed: number, bytes: number): Promise<void> {
+		const resume = `${this.data.outputFile}.resume`;
+		const temporary = `${resume}.${crypto.randomUUID()}.tmp`;
+		try {
+			await fs.writeFile(temporary, JSON.stringify({ completed, total: this.data.parts.total, bytes }), { flag: 'wx', mode: 0o600 });
+			await fs.rename(temporary, resume);
+		} finally {
+			await fs.rm(temporary, { force: true }).catch(() => {});
+		}
+	}
+
+	private async commitAria2Parts(parts: Buffer[], completed: number, committedBytes: number): Promise<number> {
+		const file = await fs.open(this.data.outputFile, 'a');
+		let bytes = committedBytes;
+		try {
+			if ((await file.stat()).size !== committedBytes) throw new Error('The media file changed during the aria2c transfer.');
+			try {
+				for (const part of parts) {
+					await file.writeFile(part);
+					bytes += part.byteLength;
+				}
+				await file.sync();
+				await this.saveAria2Checkpoint(completed, bytes);
+			} catch (error) {
+				await file.truncate(committedBytes).catch(() => {});
+				throw error;
+			}
+		} finally {
+			await file.close();
+		}
+		this.data.bytesDownloaded += bytes - committedBytes;
+		return bytes;
+	}
+
+	private async downloadNativeBatch(segments: Segment[], start: number, end: number): Promise<boolean> {
+		const keyRequests = new Map<string, ReturnType<hlsDownload['downloadKey']>>();
+		for (let index = start; index < end; index++) {
+			const key = segments[index]?.key;
+			if (key && !keyRequests.has(key.uri) && !this.data.keys[key.uri]) keyRequests.set(key.uri, this.downloadKey(key, index, this.data.offset));
+		}
+		try {
+			await Promise.all(keyRequests.values());
+		} catch (error: any) {
+			console.error(`Key ${error.p + 1} download error:\n\t${error.message}`);
+			return false;
+		}
+		const requests = [];
+		for (let index = start; index < end; index++) requests.push(this.downloadNativePart(segments[index], index));
+		const parts = await Promise.all(requests);
+		const errors = parts.filter((part) => part === undefined).length;
+		if (errors) {
+			console.error(`${errors} parts not downloaded`);
+			return false;
+		}
+		const output = this.data.outputFile;
+		for (const part of parts) {
+			for (let attempt = 1; attempt <= 3; attempt++) {
+				try {
+					await fs.writeFile(output, part!, { flag: 'a' });
+					break;
+				} catch (error) {
+					console.error(error);
+					console.error(`Unable to write to file '${output}' (Attempt ${attempt}/3)`);
+					console.info(`Waiting ${Math.round(this.data.waitTime / 1000)}s before retrying`);
+					await new Promise<void>((resolve) => setTimeout(resolve, this.data.waitTime));
+					if (attempt === 3) {
+						console.error(`Unable to write content to '${output}'.`);
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	private async downloadNativePart(segment: Segment, index: number): Promise<Buffer | undefined> {
+		for (let attempt = 1; attempt <= this.data.retries; attempt++) {
+			try {
+				return (await this.downloadPart(segment, index, this.data.offset)).dec;
+			} catch (error: any) {
+				const part = error.p + 1 + this.data.offset;
+				console.warn(`Retrying part ${part} (${attempt}/${this.data.retries})`);
+				if (attempt < this.data.retries) await new Promise((resolve) => setTimeout(resolve, 1000));
+				else console.error(`Part ${part} download failed after ${this.data.retries} retries:\n\t${error.message}`);
+			}
+		}
+	}
+
 	async downloadPart(seg: Segment, segIndex: number, segOffset: number) {
 		const sURI = extFn.getURI(seg.uri, this.data.baseurl);
 		let decipher, part, dec;

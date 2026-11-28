@@ -51,6 +51,7 @@ You can sign in and preview an episode before installing these tools. To save yo
 | [FFmpeg](https://ffmpeg.org/download.html) | Under **Get packages & executable files**, choose your platform. AniDL uses the `ffmpeg` program to combine tracks and write MP4 files. |
 | [MKVToolNix](https://mkvtoolnix.download/downloads.html) | Choose Windows, macOS or your Linux distribution. The included `mkvmerge` program combines tracks into an MKV file. If you already have FFmpeg, AniDL can use that for MKV too. |
 | [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | For encrypted streams, open **Assets** and choose the `packager-` file for your platform (`win`, `linux` or `osx`) and processor (`x64` or `arm64`). Rename it to `shaka-packager.exe` on Windows or `shaka-packager` on Linux and macOS. |
+| aria2c (optional) | For Crunchyroll and HIDIVE. Windows has [ZIP downloads](https://github.com/aria2/aria2/releases/latest#assets). On Linux, install `aria2` from your distribution’s package manager, such as the [Debian binary packages](https://packages.debian.org/stable/aria2). On macOS, use [Homebrew](https://formulae.brew.sh/formula/aria2) or [MacPorts](https://ports.macports.org/port/aria2/). |
 
 **Where do the files go?** Extract the downloads and put the executables beside AniDL. If the FFmpeg archive has a `bin` folder, the `ffmpeg` executable is inside. Your Windows folder should look like this.
 
@@ -67,6 +68,8 @@ AniDL/
 On Linux and macOS, the layout is the same with the filenames `aniDL`, `ffmpeg`, `mkvmerge` and `shaka-packager`. A downloaded binary needs permission to run. For example, run `chmod +x ./shaka-packager` in the AniDL folder after renaming it. If a tool comes with DLLs or other libraries, keep its package together. You can point AniDL to the executable in that folder using the examples below.
 
 **Do I need to set paths?** With the filenames above, the packaged CLI checks its own folder first. It then looks for each missing tool on your system’s `PATH`. If `ffmpeg -version` or `mkvmerge --version` works from another folder in a new terminal, you can leave that tool where it is.
+
+For aria2c, use `aria2c.exe` on Windows or `aria2c` on Linux and macOS. AniDL looks beside the CLI and on `PATH`, or you can set the `aria2c` executable in `config/bin-path.yml`. [Connection options](ARGUMENTS.md#--threads)
 
 <details>
 <summary>My tools are in another folder or have different names</summary>

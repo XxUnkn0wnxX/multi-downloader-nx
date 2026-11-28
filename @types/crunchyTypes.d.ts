@@ -24,6 +24,7 @@ export type CrunchyDownloadOptions = {
 	fileName: string;
 	numbers: number;
 	partsize: number;
+	threads?: number;
 	callbackMaker?: (data: DownloadInfo) => HLSCallback;
 	timeout: number;
 	waittime: number;

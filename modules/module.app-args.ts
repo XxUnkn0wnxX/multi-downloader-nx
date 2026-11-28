@@ -63,6 +63,7 @@ export let argvC: {
 	astream: keyof typeof CrunchyAudioPlayStreams;
 	tsd: boolean | undefined;
 	partsize: number;
+	threads?: number;
 	hslang: string;
 	dlsubs: string[];
 	skipMuxOnSubFail: boolean;
