@@ -119,7 +119,7 @@ const { default: Download } = compile(
 					return { proxyAll };
 				}
 				async getData(uri, options) {
-					nativeRequests.push({ uri, headers: options.headers });
+					nativeRequests.push({ uri, headers: options.headers, mediaHttp1: options.mediaHttp1 });
 					const name = new URL(uri).pathname;
 					return name === failOn ? { ok: false, res: new Response(null, { status: 503 }) } : { ok: true, res: new Response(encrypted.get(name) ?? body(uri)) };
 				}
@@ -138,7 +138,7 @@ const { default: Download } = compile(
 
 const uri = (segment) => `https://media.example.invalid/${segment}?signed=private-fixture-query`;
 const playlist = { segments: Array.from({ length: 5 }, (_, index) => ({ uri: uri(index), ...(index === 0 ? { map: { uri: uri('init') } } : {}) })) };
-const download = (output, options) => new Download({ output, threads: 2, aria2c: 'aria2-fixture', m3u8json: playlist, ...options }).download();
+const download = (output, options) => new Download({ output, threads: 2, aria2c: 'aria2-fixture', m3u8json: playlist, mediaHttp1: true, ...options }).download();
 const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8'));
 
 try {
@@ -307,6 +307,8 @@ try {
 	assert.equal((await download(uninterrupted, encryptedOptions)).ok, true);
 	assert.equal(fs.readFileSync(interrupted, 'utf8'), 'aes0 authenticated test bytesaes1 authenticated test bytes');
 	assert.deepEqual(fs.readFileSync(interrupted), fs.readFileSync(uninterrupted));
+	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/key' && !mediaHttp1));
+	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/aes0' && mediaHttp1));
 
 	const started = jobs.length;
 	for (const [name, options] of [
@@ -323,6 +325,12 @@ try {
 		nativeRequests.filter(({ headers }) => headers.Range).map(({ headers }) => headers.Range),
 		['bytes=5-11']
 	);
+
+	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/init' && mediaHttp1));
+	assert(nativeRequests.some(({ headers, mediaHttp1 }) => headers.Range === 'bytes=5-11' && mediaHttp1));
+	const defaultStart = nativeRequests.length;
+	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false })).ok, true);
+	assert(nativeRequests.slice(defaultStart).every(({ mediaHttp1 }) => !mediaHttp1));
 
 	const shortened = path.join(work, 'shortened');
 	fs.writeFileSync(shortened, 'short');

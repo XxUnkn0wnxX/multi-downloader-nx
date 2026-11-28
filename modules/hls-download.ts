@@ -48,6 +48,7 @@ export type HLSOptions = {
 	offset?: number;
 	baseurl?: string;
 	skipInit?: boolean;
+	mediaHttp1?: boolean;
 	timeout?: number;
 	fsRetryTime?: number;
 	override?: 'Y' | 'y' | 'N' | 'n' | 'C' | 'c';
@@ -69,6 +70,7 @@ type Data = {
 	offset: number;
 	baseurl?: string;
 	skipInit?: boolean;
+	mediaHttp1?: boolean;
 	keys: {
 		[uri: string]: Buffer | string;
 	};
@@ -109,6 +111,7 @@ class hlsDownload {
 			offset: options.offset || 0,
 			baseurl: options.baseurl,
 			skipInit: options.skipInit,
+			mediaHttp1: options.mediaHttp1,
 			keys: {},
 			timeout: options.timeout ? options.timeout : 60 * 1000,
 			checkPartLength: false,
@@ -464,7 +467,8 @@ class hlsDownload {
 						: {})
 				},
 				segOffset,
-				false
+				false,
+				this.data.mediaHttp1
 			);
 			if (!part) throw Error();
 			// if (this.data.checkPartLength) {
@@ -534,7 +538,7 @@ const extFn = {
 		const downloadSpeed = downloadedBytes / (dateElapsed / 1000); //Bytes per second
 		return { percent, time: revParts, downloadSpeed };
 	},
-	getData: async (partIndex: number, uri: string, headers: Record<string, string>, segOffset: number, isKey: boolean) => {
+	getData: async (partIndex: number, uri: string, headers: Record<string, string>, segOffset: number, isKey: boolean, mediaHttp1 = false) => {
 		// get file if uri is local
 		if (uri.startsWith('file://')) {
 			const buffer = await fs.readFile(url.fileURLToPath(uri));
@@ -543,6 +547,7 @@ const extFn = {
 
 		const partReq = await getReq().getData(uri, {
 			method: 'GET',
+			mediaHttp1,
 			headers: headers
 		});
 

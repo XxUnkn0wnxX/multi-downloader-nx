@@ -4306,6 +4306,7 @@ export default class Crunchy implements ServiceClass {
 								segments: chosenVideoSegments.segments
 							};
 							const videoDownload = await new streamdl({
+								mediaHttp1: true,
 								output: chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd ? `${tempTsFile}.video.enc.m4s` : `${tsFile}.video.m4s`,
 								timeout: options.timeout,
 								m3u8json: videoJson,
@@ -4352,6 +4353,7 @@ export default class Crunchy implements ServiceClass {
 								segments: chosenAudioSegments.segments
 							};
 							const audioDownload = await new streamdl({
+								mediaHttp1: true,
 								output: chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd ? `${tempTsFile}.audio.enc.m4s` : `${tsFile}.audio.m4s`,
 								timeout: options.timeout,
 								m3u8json: audioJson,

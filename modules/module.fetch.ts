@@ -35,6 +35,7 @@ const authPool: NonNullable<Agent.Options['factory']> = (origin, options) => {
 };
 
 let authAgent: Agent | undefined;
+let mediaHttp1Agent: Agent | undefined;
 
 export type FetchParams = Partial<RequestInit & CustomParams>;
 
@@ -49,6 +50,7 @@ export type Params = {
 type CustomParams = {
 	useProxy: boolean;
 	requireHttp2?: boolean;
+	mediaHttp1?: boolean;
 	quietErrors?: boolean;
 	onResponse?: (response: Response) => void;
 	skipErrorBody?: boolean;
@@ -105,18 +107,21 @@ export class Req {
 		}
 
 		// Proxy Handler
-		let dispatcher: Agent | ProxyAgent = params.requireHttp2 ? (authAgent ??= new Agent({ connections: 16, allowH2: true, factory: authPool })) : directAgent;
+		const mediaHttp1 = params.mediaHttp1 === true && options.method === 'GET' && !params.requireHttp2;
+		let dispatcher: Agent | ProxyAgent = directAgent;
 		const validProxy = this.argv.proxy ? this.isValidProxyUrl(this.argv.proxy) : false;
 		if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && validProxy) {
 			dispatcher = new ProxyAgent({
 				uri: this.argv.proxy,
 				connections: 16,
-				allowH2: true,
+				allowH2: !mediaHttp1,
 				...(params.requireHttp2 ? { factory: authPool } : {}),
-				requestTls: { allowH2: true, preferH2: true }
+				requestTls: { allowH2: !mediaHttp1, preferH2: !mediaHttp1 }
 			});
-		} else if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && !validProxy) {
-			console.warn('[Fetch] Provided invalid Proxy URL, not proxying traffic.');
+		} else {
+			if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && !validProxy) console.warn('[Fetch] Provided invalid Proxy URL, not proxying traffic.');
+			if (params.requireHttp2) dispatcher = authAgent ??= new Agent({ connections: 16, allowH2: true, factory: authPool });
+			else if (mediaHttp1) dispatcher = mediaHttp1Agent ??= new Agent({ connections: 16, allowH2: false, connect: { allowH2: false } });
 		}
 
 		// Debug

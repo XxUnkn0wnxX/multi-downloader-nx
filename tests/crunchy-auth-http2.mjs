@@ -150,6 +150,11 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 	};
 	const h1 = makeH1(true);
 	const noAlpn = makeH1(false);
+	const dual = watch(http2.createSecureServer({ key, cert, allowHTTP1: true }, (request, response) => response.end(request.httpVersion)));
+	dual.on('session', (session) => {
+		sessions.add(session);
+		session.on('close', () => sessions.delete(session));
+	});
 	const connects = [];
 	const proxy = watch(http.createServer());
 	proxy.on('connect', (req, client, head) => {
@@ -172,8 +177,9 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		const h2Port = await listen(h2);
 		const h1Port = await listen(h1);
 		const noAlpnPort = await listen(noAlpn);
+		const dualPort = await listen(dual);
 		const proxyPort = await listen(proxy);
-		for (const port of [h2Port, h1Port, noAlpnPort]) allowedPorts.add(port);
+		for (const port of [h2Port, h1Port, noAlpnPort, dualPort]) allowedPorts.add(port);
 		const url = (port, hostname = 'localhost') => `https://${hostname}:${port}/synthetic`;
 		const auth = {
 			requireHttp2: true,
@@ -226,11 +232,25 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		assert.equal(await result.res.text(), 'h1-ok');
 		assert.equal(h1Requests.length, 2, 'only ordinary H1 requests reached responder');
 		assert(h1Requests.every((request) => request.authorization === undefined));
+		for (const useProxy of [false, true]) {
+			for (const [options, expected] of [
+				[{ mediaHttp1: true }, '1.1'],
+				[{}, '2.0'],
+				[{ mediaHttp1: true, requireHttp2: true }, '2.0'],
+				[{ mediaHttp1: true, method: 'POST' }, '2.0']
+			]) {
+				const result = await req.getData(url(dualPort), { ...options, useProxy, signal: AbortSignal.timeout(4000) });
+				assert.equal(result.ok, true);
+				assert.equal(await result.res.text(), expected);
+			}
+			const untrusted = await req.getData(url(dualPort, '127.0.0.1'), { mediaHttp1: true, useProxy, quietErrors: true, signal: AbortSignal.timeout(4000) });
+			assert.equal(untrusted.ok, false, 'media verifies the TLS hostname');
+		}
 		assert(
 			connects.includes(`localhost:${h2Port}`) && connects.includes(`localhost:${h1Port}`) && connects.includes(`localhost:${noAlpnPort}`),
 			'proxy exercised all three target protocols'
 		);
-		output.log('ok - strict HTTP/2 auth transport, direct and CONNECT');
+		output.log('ok - strict HTTP/2 auth and HTTP/1.1 media transport, direct and CONNECT');
 	} finally {
 		for (const session of sessions) session.destroy();
 		for (const socket of sockets) socket.destroy();

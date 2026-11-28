@@ -106,11 +106,13 @@ A real `--device` sign-in **(Crunchyroll only)** excludes new Crunchyroll operat
 
 ### Prefer HTTP/2 for provider requests
 
-AniDL requires HTTP/2 for Crunchyroll account requests, including device sign-in, token exchange and renewal, `--check-auth`, and profile and CMS validation. If the destination cannot negotiate HTTP/2, the request stops before sending credentials. This also applies through a configured HTTP or HTTPS proxy. Electron handles the interactive sign-in page in its own network stack. Other built-in provider requests, including playback, manifests and media segments, continue to prefer HTTP/2 and can negotiate HTTP/1.1. [Shared request client](../modules/module.fetch.ts)
+AniDL requires HTTP/2 for Crunchyroll account requests, including device sign-in, token exchange and renewal, `--check-auth`, and profile and CMS validation. If the destination cannot negotiate HTTP/2, the request stops before sending credentials. This also applies through a configured HTTP or HTTPS proxy. Electron handles the interactive sign-in page in its own network stack.
+
+The built-in downloader uses HTTP/1.1 for Crunchyroll DASH video and audio initialization and media segments, including byte-range requests. Playback, manifests and other provider requests retain their HTTP/2 preference. A transfer retry uses the same protocol. [Shared request client](../modules/module.fetch.ts)
 
 ### Optional aria2c media transfers
 
-Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. After a partial write, both backends restore the last committed byte count before retrying. A later run resumes the same rendition from that checkpoint. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
+Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. aria2c uses its own HTTP/1.1 client. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. After a partial write, both backends restore the last committed byte count before retrying. A later run resumes the same rendition from that checkpoint. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
 
 ### Crunchyroll subtitle roles and subtitle-only output
 
