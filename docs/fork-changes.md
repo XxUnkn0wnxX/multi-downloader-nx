@@ -110,7 +110,7 @@ The [shared request client](../modules/module.fetch.ts) prefers HTTP/2 for built
 
 ### Optional aria2c media transfers
 
-Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. Both backends resume from the last committed batch for the same rendition. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
+Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. After a partial write, both backends restore the last committed byte count before retrying. A later run resumes the same rendition from that checkpoint. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
 
 ### Crunchyroll subtitle roles and subtitle-only output
 
