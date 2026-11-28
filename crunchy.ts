@@ -128,6 +128,7 @@ type PlaybackSessionCheck = { session: CrunchySession } | { failure: PlaybackAut
 type SavedAuthStatus = {
 	message: string;
 	session?: CrunchySession;
+	accountId?: string;
 	refresh?: true;
 	failure?: 'invalid' | 'account';
 	rateLimited?: true;
@@ -135,11 +136,15 @@ type SavedAuthStatus = {
 };
 type RefreshOptions = {
 	onRejected?: () => void;
+	onRequest?: () => void;
 	onResponse?: FetchParams['onResponse'];
+	onProfile?: (status: SavedAuthStatus) => void;
+	showProfile?: boolean;
 	deviceAttempt?: { beta: boolean; onRetryableFailure: () => void };
 	requireSaved?: boolean;
 	signal?: AbortSignal;
 };
+const sessionAccountId = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
 const playbackSignIns = {
 	androidtv: { session: 'Android TV', command: '--device androidtv' },
 	android: { session: 'Android phone', command: '--device android' },
@@ -1034,10 +1039,11 @@ export default class Crunchy implements ServiceClass {
 			api.crunchyAuthHeader['User-Agent'] = authReq.headers['User-Agent'];
 		}
 
-		this.token = await authReq.res.json();
-		this.token.device_id = uuid;
-		this.token.expires = new Date(Date.now() + this.token.expires_in * 1000);
-		yamlCfg.saveCRToken(this.token);
+		const token = await authReq.res.json();
+		token.device_id = uuid;
+		token.expires = new Date(Date.now() + token.expires_in * 1000);
+		if (!yamlCfg.saveCRToken(token)) return { isOk: false, reason: new Error('Could not save the Crunchyroll sign-in') };
+		this.token = token;
 		await this.getProfile();
 		console.info('Your Country: %s', this.token.country);
 		return { isOk: true, value: undefined };
@@ -1089,10 +1095,11 @@ export default class Crunchy implements ServiceClass {
 			api.crunchyAuthHeader['User-Agent'] = authReq.headers['User-Agent'];
 		}
 
-		this.token = await authReq.res.json();
-		this.token.device_id = uuid;
-		this.token.expires = new Date(Date.now() + this.token.expires_in * 1000);
-		yamlCfg.saveCRToken(this.token);
+		const token = await authReq.res.json();
+		token.device_id = uuid;
+		token.expires = new Date(Date.now() + token.expires_in * 1000);
+		if (!yamlCfg.saveCRToken(token)) return false;
+		this.token = token;
 		return true;
 	}
 
@@ -1106,7 +1113,7 @@ export default class Crunchy implements ServiceClass {
 		return token.auth_type === 'device' ? { ...api.crunchyDefHeader, 'User-Agent': this.deviceUserAgent(token) } : api.crunchyDefHeader;
 	}
 
-	private async savedAuthStatus(session: CrunchySession, parentSignal?: AbortSignal): Promise<SavedAuthStatus> {
+	private async savedAuthStatus(session: CrunchySession, parentSignal?: AbortSignal, showProfile = false): Promise<SavedAuthStatus> {
 		if (!this.sessionIsCurrent(session)) return { message: 'Missing or expired access token', refresh: true };
 		const timeout = AbortSignal.timeout(8000);
 		const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
@@ -1124,11 +1131,12 @@ export default class Crunchy implements ServiceClass {
 			if (res.status === 401) return { message: 'Rejected access token (HTTP 401)', refresh: true };
 			if (!ok) return { message: `Unverified (HTTP ${res.status})` };
 			const profile = await res.json();
+			const accountId = sessionAccountId(profile?.account_id);
+			if (session.account_id && accountId && session.account_id !== accountId) return { message: 'Invalid (profile account does not match)', failure: 'account' };
 			const hasIdentity = [profile?.username, profile?.email].some((value) => typeof value === 'string' && value.trim());
-			if (!hasIdentity || signal.aborted) return { message: 'Unverified (unexpected profile response)' };
-			if (session.account_id && profile.account_id && session.account_id !== profile.account_id)
-				return { message: 'Invalid (profile account does not match)', failure: 'account' };
-			return { message: 'Valid', session };
+			if ((!accountId && !hasIdentity) || signal.aborted) return { message: 'Unverified (unexpected profile response)' };
+			if (showProfile) console.info('USER: %s (%s)', profile.username, profile.email);
+			return { message: 'Valid', session, accountId };
 		} catch {
 			return { message: 'Unverified (profile request unavailable)' };
 		}
@@ -1137,32 +1145,44 @@ export default class Crunchy implements ServiceClass {
 	private async verifySavedAuth(
 		slot: PlaybackSlot,
 		session: CrunchySession | undefined,
-		{ online = true, refresh = false, maxAttempts = 3, signal }: { online?: boolean; refresh?: boolean; maxAttempts?: number; signal?: AbortSignal } = {}
+		{ online = true, refresh: forceRefresh = false, maxAttempts = 3, signal }: { online?: boolean; refresh?: boolean; maxAttempts?: number; signal?: AbortSignal } = {}
 	): Promise<SavedAuthStatus> {
 		if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
 		if (!session) return { message: 'Not present', failure: 'invalid' };
 		if (typeof session.refresh_token !== 'string' || !session.refresh_token.trim()) return { message: 'Invalid saved sign-in (missing refresh token)', failure: 'invalid' };
 		if (!online) return { message: 'Unverified (Crunchyroll rate limit)' };
 
-		if (!refresh) {
+		if (!forceRefresh) {
 			const access = await this.savedAuthStatus(session, signal);
 			if (!access.refresh) return access;
 		}
 
-		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		let requests = 0;
+		let localMisses = 0;
+		let eligiblePrimaryFailures = 0;
+		while (requests < maxAttempts) {
 			if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
-			const retry = attempt > 1 ? ` (attempt ${attempt} of ${maxAttempts})` : '';
-			console.info(`Refreshing Crunchyroll ${playbackSignIns[slot].session} session${retry}...`);
+			let dispatched = false;
 			let rejected = false;
 			let retryableDeviceFailure = false;
 			let status: number | undefined;
 			let updated: CrunchySession | undefined;
+			const refresh: { profile?: SavedAuthStatus } = {};
 			try {
 				updated = await this.refreshStoredSession(session, false, {
-					requireSaved: refresh,
+					requireSaved: forceRefresh,
 					signal,
+					onRequest: () => {
+						dispatched = true;
+						requests++;
+						const retry = requests > 1 ? ` (attempt ${requests} of ${maxAttempts})` : '';
+						console.info(`Refreshing Crunchyroll ${playbackSignIns[slot].session} session${retry}...`);
+					},
 					onRejected: () => {
 						rejected = true;
+					},
+					onProfile: (profile) => {
+						refresh.profile = profile;
 					},
 					onResponse: (response) => {
 						status = response.status;
@@ -1170,9 +1190,10 @@ export default class Crunchy implements ServiceClass {
 					deviceAttempt:
 						slot === 'androidtv'
 							? {
-									beta: attempt === 3,
+									beta: eligiblePrimaryFailures === 2,
 									onRetryableFailure: () => {
 										retryableDeviceFailure = true;
+										eligiblePrimaryFailures++;
 									}
 								}
 							: undefined
@@ -1183,9 +1204,9 @@ export default class Crunchy implements ServiceClass {
 			}
 			if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
 			if (updated) {
-				const checked = await this.savedAuthStatus(updated, signal);
+				const checked = refresh.profile ?? (await this.savedAuthStatus(updated, signal));
 				if (checked.session) {
-					if (!refresh && crunchySessionSlot(this.token) === slot && this.token.device_id === session.device_id && this.token.account_id === session.account_id) {
+					if (!forceRefresh && crunchySessionSlot(this.token) === slot && this.token.device_id === session.device_id && this.token.account_id === session.account_id) {
 						this.token = checked.session;
 					}
 					return { ...checked, message: 'Valid (refreshed)' };
@@ -1193,10 +1214,13 @@ export default class Crunchy implements ServiceClass {
 				if (checked.refresh) return { message: 'Unverified (access still rejected after refresh)' };
 				return checked;
 			}
+			if (refresh.profile) return refresh.profile;
 			if (rejected) return { message: 'Invalid saved sign-in (refresh rejected)', failure: 'invalid' };
 			if (status === 429) return { message: 'Unverified (HTTP 429 rate limit during refresh)', rateLimited: true };
 			// Do not replay a refresh that received a success response but could not be saved.
-			if (attempt === maxAttempts || (!retryableDeviceFailure && status !== undefined && status !== 408 && status < 500)) break;
+			if (dispatched) localMisses = 0;
+			else if (++localMisses === 3) break;
+			if (requests === maxAttempts || (!retryableDeviceFailure && status !== undefined && status !== 408 && status < 500)) break;
 			await this.sleep(1000);
 		}
 		return { message: 'Unverified (refresh failed; retry later)' };
@@ -1424,7 +1448,19 @@ export default class Crunchy implements ServiceClass {
 		refreshToken: string,
 		deviceId: string,
 		errorMessage: string,
-		{ onRejected, onResponse, signal, profile }: { onRejected?: () => void; onResponse?: FetchParams['onResponse']; signal?: AbortSignal; profile?: WebAuthProfile } = {}
+		{
+			onRejected,
+			onRequest,
+			onResponse,
+			signal,
+			profile
+		}: {
+			onRejected?: () => void;
+			onRequest?: () => void;
+			onResponse?: FetchParams['onResponse'];
+			signal?: AbortSignal;
+			profile?: WebAuthProfile;
+		} = {}
 	): Promise<Record<string, any> | undefined> {
 		if (!validBasicClient(api.web_basic_auth_token, true)) throw new Error(CR_WEB_BASIC_REQUIRED);
 		const authData = new URLSearchParams({
@@ -1445,6 +1481,7 @@ export default class Crunchy implements ServiceClass {
 			onResponse,
 			...(signal ? { signal, redirect: 'manual' as const } : {})
 		};
+		onRequest?.();
 		const authReq = await this.req.getData(api.auth, authReqOpts);
 		if (!authReq.ok || !authReq.res) {
 			const providerError = await classifyOAuthError(authReq.res);
@@ -1696,21 +1733,25 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async requestRefreshedSession(previous: CrunchySession, { onRejected, onResponse, deviceAttempt }: RefreshOptions): Promise<CrunchySession | undefined> {
-		if (previous.auth_type === 'android') return refreshPhoneToken(this.req.getData.bind(this.req), previous, onRejected, onResponse);
+	private async requestRefreshedSession(previous: CrunchySession, { onRejected, onRequest, onResponse, deviceAttempt }: RefreshOptions): Promise<CrunchySession | undefined> {
+		const request: reqModule.Req['getData'] = (url, options) => {
+			onRequest?.();
+			return this.req.getData(url, options);
+		};
+		if (previous.auth_type === 'android') return refreshPhoneToken(request, previous, onRejected, onResponse);
 		if (previous.auth_type === 'web') {
 			const saved = previous.web_auth_profile;
 			const profile = typeof saved?.userAgent === 'string' && typeof saved?.deviceType === 'string' ? saved : undefined;
 			const token = await this.requestWebToken(previous.refresh_token, previous.device_id || randomUUID(), 'Token Refresh Failed!', {
 				onRejected,
+				onRequest,
 				profile,
 				onResponse,
 				signal: AbortSignal.timeout(15_000)
 			});
 			if (!token) return;
 			if (!Object.prototype.hasOwnProperty.call(token, 'refresh_token')) token.refresh_token = previous.refresh_token;
-			if (!Object.prototype.hasOwnProperty.call(token, 'account_id')) token.account_id = previous.account_id;
-			if (!validDeviceToken(token) || (previous.account_id && token.account_id !== previous.account_id)) return;
+			if (!validDeviceToken(token)) return;
 			return token;
 		}
 		if (!validBasicClient(api.basic_auth_token)) throw new Error(CR_BASIC_REQUIRED);
@@ -1745,7 +1786,7 @@ export default class Crunchy implements ServiceClass {
 			const doAttempt = async (selected: 'www' | 'api') => {
 				const url = `${selected === 'www' ? domain.cr_www : domain.cr_api}/auth/v1/token`;
 				if (this.debug) console.debug(`[DEBUG] Refresh request: ${url} (HTTP/2 preferred)`);
-				return deviceAuthAttempt(this.req.getData.bind(this.req), url, requestOptions);
+				return deviceAuthAttempt(request, url, requestOptions);
 			};
 			if (origin === 'api') console.warn(DEVICE_BETA_WARNING);
 			let attempt = await doAttempt(origin);
@@ -1760,7 +1801,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			result = attempt.timedOut ? { ...attempt.result, ok: false } : attempt.result;
 		} else {
-			result = await this.req.getData(api.auth, requestOptions);
+			result = await request(api.auth, { ...requestOptions, signal: AbortSignal.timeout(15_000) });
 		}
 
 		if (this.debug) console.debug(`[DEBUG] Refresh response: ${result.res?.status ?? 'network error'}`);
@@ -1794,7 +1835,6 @@ export default class Crunchy implements ServiceClass {
 		}
 		const token = await result.res.json();
 		if (token && !Object.prototype.hasOwnProperty.call(token, 'refresh_token')) token.refresh_token = previous.refresh_token;
-		if (token && !Object.prototype.hasOwnProperty.call(token, 'account_id')) token.account_id = previous.account_id;
 		if (!validDeviceToken(token)) {
 			if (!onRejected) console.error('Invalid refresh response; retry later. Saved login was retained.');
 			return;
@@ -1817,21 +1857,58 @@ export default class Crunchy implements ServiceClass {
 	private async refreshStoredSession(previous: CrunchySession, ifNeeded: boolean, options: RefreshOptions = {}): Promise<CrunchySession | undefined> {
 		if (ifNeeded && this.sessionIsCurrent(previous)) return previous;
 		const slot = crunchySessionSlot(previous);
-		const refreshed = await yamlCfg.withCRTokenRefreshLock(slot, async () => {
-			if (options.signal?.aborted) return;
-			const saved = yamlCfg.loadCRSessions(true).sessions[slot];
-			if (!saved && options.requireSaved) return;
-			if (saved && ((previous.account_id && saved.account_id !== previous.account_id) || saved.device_id !== previous.device_id)) return;
-			const current = saved ?? previous;
-			if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current)) return current;
-			// Once dispatched, a bounded exchange may rotate the credential even if discovery stops.
-			const updated = await this.requestRefreshedSession(current, options);
-			if (!updated || (current.account_id && current.account_id !== updated.account_id)) return;
-			if (!yamlCfg.saveCRTokenAtomic(updated, { activate: false, expectedSession: saved ?? null })) return;
-			return updated;
-		});
-		if (!refreshed && !options.onRejected) console.error('Unable to refresh the saved Crunchyroll session. Saved login was retained.');
-		return refreshed;
+		const interrupt = !options.signal && process.env.isGUI !== 'true' && process.listenerCount('SIGINT') === 0 ? new AbortController() : undefined;
+		const onInterrupt = () => interrupt?.abort();
+		if (interrupt) process.on('SIGINT', onInterrupt);
+		const signal = options.signal ?? interrupt?.signal;
+		try {
+			const refreshed = await yamlCfg.withCRTokenRefreshLock(slot, async () => {
+				if (signal?.aborted) return;
+				const saved = yamlCfg.loadCRSessions(true).sessions[slot];
+				if (!saved && options.requireSaved) return;
+				if (saved && ((previous.account_id && saved.account_id !== previous.account_id) || saved.device_id !== previous.device_id)) return;
+				const current = saved ?? previous;
+				if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
+					return current;
+				// A bounded exchange may rotate the credential even if the current command stops.
+				const updated = await this.requestRefreshedSession(current, options);
+				if (!updated) return;
+				const expected = sessionAccountId(current.account_id);
+				const issued = sessionAccountId(updated.account_id);
+				if (expected && issued && expected !== issued) {
+					options.onProfile?.({ message: 'Invalid (refreshed account does not match)', failure: 'account' });
+					return;
+				}
+				updated.account_id = expected ?? issued;
+				const checked = !signal?.aborted && (options.onProfile || !issued) ? await this.savedAuthStatus(updated, signal, options.showProfile) : undefined;
+				if (checked?.failure === 'account') {
+					options.onProfile?.(checked);
+					return;
+				}
+				const confirmed = issued ?? checked?.accountId;
+				if (!confirmed) {
+					options.onProfile?.({
+						message: checked?.rateLimited ? checked.message : 'Unverified (could not confirm the refreshed account)',
+						rateLimited: checked?.rateLimited
+					});
+					return;
+				}
+				updated.account_id = confirmed;
+				if (!(await yamlCfg.saveRefreshedCRToken(updated, saved ?? null))) {
+					options.onProfile?.({ message: 'Unverified (could not save the refreshed session)' });
+					return;
+				}
+				if (checked) options.onProfile?.(checked);
+				return updated;
+			});
+			if (!refreshed && !options.onRejected) console.error('Unable to refresh the saved Crunchyroll session. Saved login was retained.');
+			return refreshed;
+		} finally {
+			if (interrupt) {
+				process.removeListener('SIGINT', onInterrupt);
+				if (signal?.aborted) process.exit(130);
+			}
+		}
 	}
 
 	private async refreshTokenOnce(ifNeeded: boolean, silent: boolean): Promise<boolean> {
@@ -1845,16 +1922,30 @@ export default class Crunchy implements ServiceClass {
 				return false;
 			}
 			if (!this.token.refresh_token) {
+				if (this.token.account_id) {
+					console.error('The saved login is missing its refresh token. Sign in again.');
+					return false;
+				}
 				if (!(await this.doAnonymousAuth())) return false;
+				if (this.token.refresh_token) {
+					if (!(await this.getProfile(silent))) return false;
+				} else console.info('USER: Anonymous');
 			} else {
 				if (ifNeeded && this.sessionIsCurrent(this.token)) return await this.getCMStoken(true);
-				const token = await this.refreshStoredSession(this.token, ifNeeded);
+				const report: { profile?: SavedAuthStatus } = {};
+				const token = await this.refreshStoredSession(this.token, ifNeeded, {
+					onProfile: (profile) => {
+						report.profile = profile;
+					},
+					showProfile: !silent
+				});
 				if (!token) return false;
+				if (!(report.profile ?? (await this.savedAuthStatus(token, undefined, !silent))).session) {
+					console.error('Get profile failed!');
+					return false;
+				}
 				this.token = token;
 			}
-			if (this.token.refresh_token) {
-				if (!(await this.getProfile(silent))) return false;
-			} else console.info('USER: Anonymous');
 			return await this.getCMStoken();
 		} catch (error) {
 			console.error(clientSettingsNotice(error) ?? 'Authentication failed; retry later. Saved login was retained.');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import process from 'node:process';
 import { fileURLToPath, URLSearchParams, URL } from 'node:url';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import ts from 'typescript';
 
 const { AbortController, AbortSignal, Response, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, atob } = globalThis;
@@ -177,6 +178,7 @@ try {
 				saved.push(token);
 				return true;
 			},
+			saveRefreshedCRToken: async (token, expectedSession) => stubs['./modules/module.cfg-loader'].saveCRTokenAtomic(token, { activate: false, expectedSession }),
 			loadCRSessions: () => ({ sessions: {} }),
 			withCRTokenRefreshLock: (_slot, fn) => fn(),
 			loadCfg: () => ({ cli: {} }),
@@ -266,7 +268,7 @@ try {
 	const jsonResponse = (value) => ({ ok: true, res: { json: async () => value } });
 	const successfulResponses = {
 		auth: jsonResponse({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 }),
-		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid' }),
+		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid', account_id: 'fixture-account' }),
 		cms: jsonResponse({ cms: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } })
 	};
 
@@ -1023,7 +1025,8 @@ try {
 		api.crunchyAuthHeader = {};
 		let calls = 0,
 			savedToken;
-		service.req.getData = async () => {
+		service.req.getData = async (url) => {
+			if (url === 'profile') return successfulResponses.profile;
 			calls++;
 			await Promise.resolve();
 			return { ok: true, res: { headers: { get: () => null }, json: async () => ({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 }) } };
@@ -1032,7 +1035,6 @@ try {
 			savedToken = { ...token };
 			return true;
 		};
-		service.getProfile = async () => true;
 		service.getCMStoken = async () => false;
 		const results = await Promise.all([service.refreshToken(), service.refreshToken(true)]);
 		same(results, [false, false]);
@@ -1456,8 +1458,7 @@ try {
 			service.token = old;
 			const body = { access_token: 'new', expires_in: 3600 };
 			if (refresh !== undefined) body.refresh_token = refresh;
-			service.req.getData = async () => ({ ok: true, res: { headers: { get: () => null }, json: async () => body } });
-			service.getProfile = async () => true;
+			service.req.getData = async (url) => (url === 'profile' ? successfulResponses.profile : { ok: true, res: { headers: { get: () => null }, json: async () => body } });
 			service.getCMStoken = async () => true;
 			let saved;
 			stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = (token) => {
@@ -1592,6 +1593,48 @@ try {
 			assert.equal(sessionStore.saveCrunchySession(target, { auth_type: 'device', refresh_token: 'refused' }), false);
 			assert.equal(fs.readFileSync(target, 'utf8'), invalid);
 		}
+	});
+	await test('a dead refresh-lock owner can be recovered and a live one is respected', async () => {
+		const target = path.join(work, 'refresh-lock.yml');
+		const lock = target + '.androidtv.lock';
+		const child = spawn(
+			process.execPath,
+			[
+				'-e',
+				"const fs = require('node:fs'); const { randomUUID } = require('node:crypto'); const lock = process.argv[1]; fs.mkdirSync(lock); fs.writeFileSync(lock + '/' + process.pid + '-' + randomUUID(), ''); process.send('locked'); setInterval(() => {}, 1000);",
+				lock
+			],
+			{ stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }
+		);
+		const exited = once(child, 'exit');
+		try {
+			const [message] = await once(child, 'message', { signal: AbortSignal.timeout(4000) });
+			assert.equal(message, 'locked');
+			assert.equal(await sessionStore.withCrunchyRefreshLock(target, 'androidtv', () => assert.fail('active lock was taken')), undefined);
+			assert.equal(await sessionStore.withCrunchyRefreshLock(target, 'web', async () => 'web available'), 'web available');
+		} finally {
+			child.kill('SIGKILL');
+			await exited;
+		}
+		assert.equal(await sessionStore.withCrunchyRefreshLock(target, 'androidtv', async () => 'recovered'), 'recovered');
+		assert.equal(fs.existsSync(lock), false);
+	});
+	await test('a rotated credential waits for the shared write lock and preserves other slots', async () => {
+		const target = path.join(work, 'contended-session.yml');
+		const options = { auth_type: 'web', refresh_token: 'old-web', account_id: 'fixture-web' };
+		const rotated = { ...options, refresh_token: 'rotated-web' };
+		const phone = { auth_type: 'android', refresh_token: 'updated-phone', account_id: 'fixture-phone' };
+		assert.equal(sessionStore.saveCrunchySession(target, options), true);
+		fs.writeFileSync(target + '.lock', '');
+		const pending = sessionStore.saveRefreshedCrunchySession(target, rotated, options);
+		fs.unlinkSync(target + '.lock');
+		assert.equal(sessionStore.saveCrunchySession(target, phone), true);
+		assert.equal(await pending, true);
+		const saved = sessionStore.loadCrunchySessions(target);
+		assert.equal(saved.active, 'android');
+		same(saved.sessions, { web: rotated, android: phone });
+		assert.equal(await sessionStore.saveRefreshedCrunchySession(target, { ...rotated, account_id: 'another-account' }, rotated), false);
+		assert.equal(sessionStore.saveCrunchySession(target, { ...rotated, account_id: 'another-account' }), true);
 	});
 	await test('flat tagged web and phone records migrate by auth_type while unknown or absent markers stay legacy', () => {
 		const cases = [
@@ -2247,6 +2290,114 @@ try {
 				hosts
 			);
 			assert.deepEqual(pauses, [1000]);
+		}
+	});
+	await test('TV counts actual requests and only eligible primary failures unlock beta', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const lock = cfg.withCRTokenRefreshLock;
+		const primary = 'https://www.crunchyroll.com/auth/v1/token';
+		const session = { auth_type: 'device', account_id: 'fixture-account', device_id: 'tv', refresh_token: 'old-tv', expires: 0 };
+		const { service, calls } = makeService({
+			[primary]: [408, 408, 408].map((status) => ({ ok: false, res: new Response(null, { status }) }))
+		});
+		const delays = [];
+		service.sleep = async (ms) => {
+			delays.push(ms);
+		};
+		let busy = 2;
+		cfg.withCRTokenRefreshLock = (_slot, fn) => (busy-- > 0 ? undefined : fn());
+		try {
+			assert.match((await service.verifySavedAuth('androidtv', session)).message, /Unverified/);
+			assert.deepEqual(
+				calls.map(({ url }) => url),
+				[primary, primary, primary]
+			);
+			assert.deepEqual(delays, [1000, 1000, 1000, 1000]);
+		} finally {
+			cfg.withCRTokenRefreshLock = lock;
+		}
+	});
+	await test('refresh checks the saved owner before replacing any credential', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const save = cfg.saveRefreshedCRToken;
+		const session = { auth_type: 'web', account_id: 'original-account', device_id: 'web', refresh_token: 'old-web', access_token: 'old', expires: 0 };
+		try {
+			for (const [type, issued, profile, expected] of [
+				['web', undefined, 'original-account', true],
+				['web', undefined, 'another-account', false],
+				['web', undefined, undefined, false],
+				['web', 'original-account', 'another-account', false],
+				['web', 'original-account', undefined, true],
+				['web', 'another-account', 'original-account', false],
+				['android', undefined, 'original-account', true],
+				['android', undefined, 'another-account', false],
+				['device', 'another-account', 'original-account', false]
+			]) {
+				const auth = { ok: true, res: Response.json({ access_token: 'updated', refresh_token: 'rotated', expires_in: 300, account_id: issued }) };
+				const { service, calls } = makeService({
+					auth,
+					'https://www.crunchyroll.com/auth/v1/token': auth,
+					profile: jsonResponse({ username: 'fixture-user', account_id: profile }),
+					cms: successfulResponses.cms
+				});
+				const writes = [];
+				cfg.saveRefreshedCRToken = async (token) => {
+					assert(calls.some(({ url }) => url === 'profile'));
+					writes.push(token);
+					return true;
+				};
+				const original = { ...session, auth_type: type, device_name: 'fixture-device', device_type: type };
+				service.token = original;
+				assert.equal(await service.refreshToken(), expected);
+				assert.equal(writes.length, Number(expected));
+				if (expected) assert.equal(writes[0].account_id, session.account_id);
+				else assert.equal(service.token, original);
+			}
+		} finally {
+			cfg.saveRefreshedCRToken = save;
+		}
+	});
+	await test('Ctrl-C lets the confirmed rotation save and releases the lock before exiting', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const { loadCRSessions, saveRefreshedCRToken, withCRTokenRefreshLock } = cfg;
+		const file = path.join(work, 'interrupted-refresh.yml');
+		const session = { auth_type: 'web', account_id: 'fixture-account', device_id: 'web', refresh_token: 'old-web', expires: 0 };
+		assert.equal(sessionStore.saveCrunchySession(file, session), true);
+		const cliProcess = Object.assign(new EventEmitter(), {
+			env: {},
+			exit(code) {
+				assert.equal(code, 130);
+				assert.equal(fs.existsSync(file + '.web.lock'), false);
+				assert.equal(sessionStore.loadCrunchySessions(file).sessions.web.refresh_token, 'rotated');
+				throw new Error('fixture interrupted');
+			}
+		});
+		let completeRequest, startedRequest;
+		const started = new Promise((resolve) => {
+			startedRequest = resolve;
+		});
+		const response = new Promise((resolve) => {
+			completeRequest = resolve;
+		});
+		const { default: CliCrunchy } = compile(path.join(root, 'crunchy.ts'), requireCrunchy, { process: cliProcess });
+		const { service } = makeService({});
+		Object.setPrototypeOf(service, CliCrunchy.prototype);
+		service.req.getData = async (url) => {
+			assert.equal(url, 'auth');
+			startedRequest();
+			return response;
+		};
+		try {
+			cfg.loadCRSessions = () => sessionStore.loadCrunchySessions(file);
+			cfg.saveRefreshedCRToken = (token, previous) => sessionStore.saveRefreshedCrunchySession(file, token, previous);
+			cfg.withCRTokenRefreshLock = (slot, callback) => sessionStore.withCrunchyRefreshLock(file, slot, callback);
+			const pending = service.refreshStoredSession(session, false, { onProfile: () => assert.fail('profile after interrupt') });
+			await started;
+			assert.equal(cliProcess.emit('SIGINT'), true);
+			completeRequest({ ok: true, res: Response.json({ access_token: 'new', refresh_token: 'rotated', expires_in: 300, account_id: session.account_id }) });
+			await assert.rejects(pending, /fixture interrupted/);
+		} finally {
+			Object.assign(cfg, { loadCRSessions, saveRefreshedCRToken, withCRTokenRefreshLock });
 		}
 	});
 	await test('cancelled discovery retains a rotated credential and skips further requests', async () => {
@@ -2982,7 +3133,7 @@ try {
 		service.req.getData = async (url, options) => {
 			calls.push({ url, options });
 			if (url.endsWith('/auth/v1/token')) return { ok: true, res: { json: async () => ({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 }) } };
-			if (url === 'profile') return jsonResponse({ username: 'test', email: 'test@example.invalid' });
+			if (url === 'profile') return successfulResponses.profile;
 			if (url === 'cms') return jsonResponse({ cms: { bucket: '/US', expires: new Date(Date.now() + 3600000).toISOString() } });
 			throw new Error('captured playback');
 		};
@@ -3024,9 +3175,9 @@ try {
 				service.token = { auth_type: mode, device_id: 'uuid', refresh_token: 'old', expires: 0 };
 				service.req.getData = async (url, options) => {
 					calls.push({ url, options });
+					if (url === 'profile') return successfulResponses.profile;
 					return { ok: true, res: { headers: { get: () => null }, json: async () => ({ access_token: 'a', refresh_token: 'b', expires_in: 3600 }) } };
 				};
-				service.getProfile = async () => true;
 				service.getCMStoken = async () => true;
 				assert.equal(await service.refreshToken(), true);
 				assert.equal(calls[0].url, api.auth);
@@ -3174,14 +3325,17 @@ try {
 		};
 		service.req.getData = async (url, options) => {
 			calls.push({ url, options });
+			if (url === 'profile') return successfulResponses.profile;
 			return calls.length === 1
 				? { ok: false, res: new Response('unavailable', { status: 503 }) }
 				: jsonResponse({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 });
 		};
-		service.getProfile = async () => true;
 		service.getCMStoken = async () => false;
 		assert.equal(await service.refreshToken(), false);
-		assert.equal(calls.length, 2);
+		assert.deepEqual(
+			calls.map(({ url }) => url),
+			['https://www.crunchyroll.com/auth/v1/token', 'https://beta-api.crunchyroll.com/auth/v1/token', 'profile']
+		);
 		assert.equal(calls[0].url, 'https://www.crunchyroll.com/auth/v1/token');
 		assert.equal(calls[1].url, 'https://beta-api.crunchyroll.com/auth/v1/token');
 		assert.equal(calls[0].options.body, calls[1].options.body);

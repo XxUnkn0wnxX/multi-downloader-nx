@@ -166,7 +166,7 @@ async function exchangePhoneToken(
 		}
 		const token = await result.res.json();
 		if (device.refresh_token && token?.refresh_token == null) token.refresh_token = device.refresh_token;
-		if (!validDeviceToken(token) || typeof token.account_id !== 'string' || !token.account_id || (device.account_id && token.account_id !== device.account_id)) return;
+		if (!validDeviceToken(token) || (fields.grant_type === 'authorization_code' && (typeof token.account_id !== 'string' || !token.account_id))) return;
 		return {
 			...token,
 			auth_type: 'android',
