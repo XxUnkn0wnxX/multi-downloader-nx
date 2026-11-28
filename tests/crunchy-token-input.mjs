@@ -77,7 +77,6 @@ try {
 				return { domain: { cr_www: 'https://www.crunchyroll.com' }, api: { phone_client_id: 'fixture-id', phone_client_secret: 'fixture-secret' } };
 			if (id === './module.crunchy-device-auth') return deviceHelper;
 			if (id === './module.crunchy-phone-runtime') return {};
-			if (id === './log') return { console: { info() {} } };
 			return require(id);
 		},
 		{ Buffer, AbortSignal }
@@ -1981,12 +1980,9 @@ try {
 		phoneSettings = { phone_client_id: 'fixture-id', phone_client_secret: 'fixture-secret' }
 	) {
 		let outputText = '';
-		let loggedText = '';
 		let launched;
 		let preparations = 0;
 		let result = 'valid';
-		let stderr = '';
-		let launchArgs;
 		const profiles = [];
 		const traceFile = path.join(work, 'phone-window-requests.ndjson');
 		const fixtureExecutable = path.join(work, 'electron');
@@ -1994,7 +1990,6 @@ try {
 		const fixtureProcess = Object.assign(new EventEmitter(), {
 			platform: 'darwin',
 			arch: 'x64',
-			cwd: () => root,
 			env: { ANIDL_CRUNCHY_PHONE_TRACE: traceFile, ELECTRON_RUN_AS_NODE: '1' },
 			stdout: {
 				write(line) {
@@ -2007,21 +2002,10 @@ try {
 			(id) => {
 				if (id === './module.api-urls') return { domain: { cr_www: 'https://www.crunchyroll.com' }, api: phoneSettings };
 				if (id === './module.crunchy-device-auth') return deviceHelper;
-				if (id === './log')
-					return {
-						console: {
-							info(line) {
-								loggedText += `${line}\n`;
-								outputText += `${line}\n`;
-							}
-						}
-					};
 				if (id === './module.crunchy-phone-runtime')
 					return {
-						resolvePhoneRuntime: async (log) => {
+						resolvePhoneRuntime: async () => {
 							preparations++;
-							log?.('runtime: fixture archive checked');
-							if (result === 'runtime-failed') throw new Error('fixture runtime preparation failed');
 							return fixtureExecutable;
 						},
 						phoneWindowEnvironment: () => ({ ...fixtureProcess.env }),
@@ -2038,28 +2022,21 @@ try {
 							assert(fs.statSync(args[1]).isDirectory());
 							profiles.push(args[1]);
 							assert.equal(options.timeout, 600_000);
-							const debug = !!options.env.ANIDL_WINDOW_STARTUP_LOG;
 							assert.equal(options.maxBuffer, 8230);
 							assert.equal(options.windowsHide, true);
 							assert.equal(options.env.ELECTRON_NO_ATTACH_CONSOLE, '1');
 							assert.equal(options.env.ELECTRON_RUN_AS_NODE, undefined);
-							launchArgs = [...args];
-							if (debug) fs.writeFileSync(options.env.ANIDL_WINDOW_STARTUP_LOG, 'helper entered\nBrowserWindow created\n');
-							const child = Object.assign(new EventEmitter(), {
-								pid: 4242,
+							return {
 								stdin: {
 									on() {},
 									end(line) {
-										child.emit('spawn');
-										const request = fixtureProcess.platform === 'win32' ? options.env.ANIDL_WINDOW_REQUEST : line;
-										assert.equal(line === undefined, fixtureProcess.platform === 'win32');
-										const [url, userAgent] = request.trim().split('\n');
+										const [url, userAgent] = line.trim().split('\n');
 										launched = new URL(url);
-										assert.equal(userAgent, phoneAuth.firefoxWebAuthProfile(fixtureProcess.platform, fixtureProcess.arch).userAgent);
+										assert.equal(userAgent, phoneAuth.firefoxWebAuthProfile('darwin', 'x64').userAgent);
 										if (web) {
-											const exit = { cancelled: 2, failed: 3, 'missing-device': 4 }[result];
+											const exit = { cancelled: 2, 'missing-device': 4 }[result];
 											const cookie = result === 'invalid-cookie' ? 'not-a-cookie' : fakeToken;
-											return complete(exit ? { code: exit } : null, `${cookie}\n${issuedBrowserId}\n`, stderr);
+											return complete(exit ? { code: exit } : null, `${cookie}\n${issuedBrowserId}\n`);
 										}
 										const callback = new URL(launched.searchParams.get('redirect_uri'));
 										callback.hostname = callbackHost;
@@ -2067,11 +2044,10 @@ try {
 										callback.searchParams.set('state', result === 'wrong-state' ? 'unmatched' : launched.searchParams.get('state'));
 										const exitStatus = { cancelled: 2, failed: 3, 'missing-device': 4 }[result];
 										const deviceId = result === 'invalid-device' ? 'fixture-invalid-device' : issuedBrowserId;
-										complete(exitStatus ? { code: exitStatus } : null, callback.href + '\n' + deviceId + '\n', stderr);
+										complete(exitStatus ? { code: exitStatus } : null, callback.href + '\n' + deviceId + '\n');
 									}
 								}
-							});
-							return child;
+							};
 						}
 					};
 				return require(id);
@@ -2086,120 +2062,17 @@ try {
 			set result(value) {
 				result = value;
 			},
-			set stderr(value) {
-				stderr = value;
-			},
 			get outputText() {
 				return outputText;
 			},
-			get loggedText() {
-				return loggedText;
-			},
 			get launched() {
 				return launched;
-			},
-			get launchArgs() {
-				return launchArgs;
 			},
 			get preparations() {
 				return preparations;
 			}
 		};
 	}
-	await test('runtime preparation diagnostics reach the logger before helper launch or failure', async () => {
-		for (const kind of ['phone', 'web']) {
-			for (const debug of [false, true]) {
-				const fixture = makePhoneFlow();
-				fixture.result = 'runtime-failed';
-				const run = () =>
-					kind === 'phone'
-						? fixture.flow.loginWithPhone(async () => assert.fail('runtime failure must not exchange a token'), false, debug)
-						: fixture.flow.readCrunchyWebCookies(undefined, debug);
-				await assert.rejects(run, { message: 'fixture runtime preparation failed' });
-				assert.equal(fixture.preparations, 1);
-				assert.equal(fixture.launchArgs, undefined);
-				assert.equal(fixture.profiles.length, 0);
-				if (debug) {
-					assert(fixture.loggedText.includes('[DEBUG] Crunchyroll window: runtime: fixture archive checked'));
-					assert(fixture.outputText.includes(fixture.loggedText));
-				} else {
-					assert.equal(fixture.loggedText, '');
-					assert(!fixture.outputText.includes('runtime: fixture archive checked'));
-				}
-				assert(!fixture.loggedText.includes('fixture-secret'));
-				assert(!fixture.loggedText.includes(fakeToken));
-			}
-		}
-	});
-	await test('window debug output identifies launch and failure without exposing sign-in data', async () => {
-		const nativeError = '[123:456:0101/120000.000:ERROR:ui/gl/init.cc:42] Failed to initialize graphics: EACCES';
-		const sensitiveStderr = [
-			'Authorization: Bearer fixture-stderr-bearer',
-			'{"refresh_token":"fixture-stderr-json-secret"}',
-			'code=fixture-stderr-code',
-			'https://example.invalid/callback?state=fixture-stderr-state'
-		].join('\n');
-		for (const [kind, failed, platform] of [
-			['phone', false, 'darwin'],
-			['phone', true, 'darwin'],
-			['web', false, 'darwin'],
-			['web', true, 'darwin'],
-			['phone', true, 'win32'],
-			['web', false, 'win32']
-		]) {
-			const fixture = makePhoneFlow('sso.crunchyroll.com', 'fixture-private-callback');
-			fixture.fixtureProcess.platform = platform;
-			fixture.stderr = `${nativeError}\n${sensitiveStderr}\n`;
-			if (failed) fixture.result = 'failed';
-			const run = () =>
-				kind === 'phone'
-					? fixture.flow.loginWithPhone(
-							async () => ({
-								ok: true,
-								res: Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', account_id: 'fixture-account', expires_in: 60 })
-							}),
-							false,
-							true
-						)
-					: fixture.flow.readCrunchyWebCookies(undefined, true);
-			if (failed) await assert.rejects(run, { message: kind === 'phone' ? phoneAuth.PHONE_WEBVIEW_FAILED : phoneAuth.WEB_WINDOW_FAILED });
-			else assert(await run());
-			const outputText = fixture.outputText;
-			assert(outputText.indexOf('runtime: fixture archive checked') < outputText.indexOf('execFile'));
-			assert(outputText.includes(`execFile ${JSON.stringify(path.join(work, 'electron'))} argv=${JSON.stringify(fixture.launchArgs)}`));
-			assert(outputText.includes('spawned PID 4242'));
-			assert(outputText.includes(`platform=${platform}/x64`));
-			assert(outputText.includes('helper: helper entered'));
-			assert(outputText.includes('helper: BrowserWindow created'));
-			const result = failed ? 3 : 0;
-			const status = platform === 'win32' ? ` (0x${result.toString(16).padStart(8, '0')})` : '';
-			assert(outputText.includes(`child result=${result}${status} signal=none killed=false stdout=`));
-			assert(outputText.includes('ERROR:ui/gl/init.cc:42'));
-			assert(outputText.includes('EACCES'));
-			assert(fixture.loggedText.includes(`execFile ${JSON.stringify(path.join(work, 'electron'))}`));
-			assert(fixture.loggedText.includes('helper: BrowserWindow created'));
-			assert(fixture.loggedText.includes('EACCES'));
-			assert(!outputText.includes(fixture.launched.href));
-			for (const secret of [
-				'fixture-private-callback',
-				'fixture-stderr-bearer',
-				'fixture-stderr-json-secret',
-				'fixture-stderr-code',
-				'fixture-stderr-state',
-				fakeToken,
-				issuedBrowserId
-			]) {
-				assert(!outputText.includes(secret), `debug output exposed ${secret}`);
-			}
-			assert(!fs.existsSync(fixture.profiles[0]));
-		}
-		const quiet = makePhoneFlow();
-		quiet.stderr = nativeError;
-		assert(await quiet.flow.readCrunchyWebCookies());
-		assert(!quiet.outputText.includes('execFile'));
-		assert(!quiet.outputText.includes('helper:'));
-		assert(!quiet.outputText.includes('EACCES'));
-	});
 	await test('web window passes only a private, validated cookie pair from the official login route', async () => {
 		const fixture = makePhoneFlow();
 		same(await fixture.flow.readCrunchyWebCookies(), { refreshToken: fakeToken, deviceId: issuedBrowserId });
@@ -2490,7 +2363,7 @@ try {
 		const digest = createHash('sha256').update('verified current windows archive').digest('hex');
 		const previousKey = '44.3.0-win32-x64';
 		const previousDigest = createHash('sha256').update('previous verified windows archive').digest('hex');
-		const makeRuntime = async ({ name, existing, readOnly = false, extractOutput = {} }) => {
+		const makeRuntime = async ({ name, existing, readOnly = false }) => {
 			const home = fs.mkdtempSync(path.join(work, `runtime-${name}-`));
 			const rootDir = path.join(home, 'portable');
 			fs.mkdirSync(rootDir, { recursive: true });
@@ -2522,20 +2395,6 @@ try {
 				: fsPromises;
 			let extractions = 0;
 			let downloads = 0;
-			const execFile = (_command, args, _options, callback) => {
-				extractions++;
-				if (extractOutput.failed) return callback(new Error('fixture extractor failed'), extractOutput.stdout ?? '', extractOutput.stderr ?? '');
-				const destination = path.join(_options.cwd, 'runtime');
-				fs.writeFileSync(path.join(destination, 'electron.exe'), 'new windows executable', { mode: 0o700 });
-				callback(null, extractOutput.stdout ?? '', extractOutput.stderr ?? '');
-			};
-			execFile[require('node:util').promisify.custom] = (...args) =>
-				new Promise((resolve, reject) => {
-					execFile(...args, (error, stdout, stderr) => {
-						if (error) return reject(Object.assign(error, { stdout, stderr }));
-						resolve({ stdout, stderr });
-					});
-				});
 			const runtime = compile(
 				path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 				(id) => {
@@ -2543,7 +2402,15 @@ try {
 					if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest, [previousKey]: previousDigest } };
 					if (id === 'node:os') return { homedir: () => home, release: () => '20.6.0' };
 					if (id === 'node:fs/promises') return filePromises;
-					if (id === 'node:child_process') return { execFile };
+					if (id === 'node:child_process')
+						return {
+							execFile: (_command, args, _options, callback) => {
+								extractions++;
+								const destination = path.join(_options.cwd, 'runtime');
+								fs.writeFileSync(path.join(destination, 'electron.exe'), 'new windows executable', { mode: 0o700 });
+								callback(null, '', '');
+							}
+						};
 					return require(id);
 				},
 				{
@@ -2571,28 +2438,6 @@ try {
 		assert.equal(fs.readFileSync(path.join(managed.installed, 'electron.exe'), 'utf8'), 'new windows executable');
 		assert.equal(managed.downloads(), 0);
 		assert.equal(managed.extractions(), 1);
-
-		const stdout = 'x electron.exe\r\nx resources/app.asar\r\n';
-		const stderr = 'C:\\Program Files\\AniDL\\runtime.zip: extractor notice\r\nline two with spaces\r\n';
-		const extracted = await makeRuntime({ name: 'extract-output', extractOutput: { stdout, stderr } });
-		const extractionLog = [];
-		await extracted.runtime.resolvePhoneRuntime((line) => extractionLog.push(line));
-		assert(extractionLog.includes(`extractor stdout:\n${stdout}`));
-		assert(extractionLog.includes(`extractor stderr:\n${stderr}`));
-		assert.equal(extracted.extractions(), 1);
-
-		const failed = await makeRuntime({ name: 'extract-output-failed', extractOutput: { failed: true, stdout, stderr } });
-		const failureLog = [];
-		await assert.rejects(() => failed.runtime.resolvePhoneRuntime((line) => failureLog.push(line)), { name: failed.runtime.PHONE_RUNTIME_ERROR });
-		assert(failureLog.includes(`extractor stdout:\n${stdout}`));
-		assert(failureLog.includes(`extractor stderr:\n${stderr}`));
-		assert.equal(failed.extractions(), 1);
-
-		const empty = await makeRuntime({ name: 'extract-output-empty' });
-		const emptyLog = [];
-		await empty.runtime.resolvePhoneRuntime((line) => emptyLog.push(line));
-		assert(emptyLog.includes('extractor stdout:\n[empty]'));
-		assert(emptyLog.includes('extractor stderr:\n[empty]'));
 
 		const readOnly = await makeRuntime({ name: 'readonly', readOnly: true });
 		await assert.rejects(

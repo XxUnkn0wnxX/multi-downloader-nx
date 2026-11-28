@@ -1544,7 +1544,7 @@ export default class Crunchy implements ServiceClass {
 				if (profile) console.info('Web token exchange: %s\nUser-Agent: %s', profile.deviceType, profile.userAgent);
 				return true;
 			}
-			const cookies = await readCrunchyWebCookies(profile, this.debug);
+			const cookies = await readCrunchyWebCookies(profile);
 			if (cookies) return this.loginWithWebCookie(cookies.refreshToken, cookies.deviceId, 'sign-in window', profile);
 			console.error('Crunchyroll web sign-in was cancelled.');
 		} catch (error) {
@@ -1602,7 +1602,7 @@ export default class Crunchy implements ServiceClass {
 		const previousCMS = this.cmsToken;
 		let committed = false;
 		try {
-			const token = await loginWithPhone(this.req.getData.bind(this.req), dryRun, this.debug);
+			const token = await loginWithPhone(this.req.getData.bind(this.req), dryRun);
 			if (token === 'dry-run') return true;
 			if (!token) {
 				console.error('Android phone sign-in failed or was cancelled.');

@@ -1,10 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { console } from './log';
 import { api, domain } from './module.api-urls';
 import { classifyOAuthError, validDeviceToken } from './module.crunchy-device-auth';
 import type { FetchParams, Req } from './module.fetch';
@@ -68,23 +67,13 @@ export function parsePhoneCallback(input: string, state: string): string | undef
 	return codes[0];
 }
 
-const logWindow = (line: string) => console.info(`[DEBUG] Crunchyroll window: ${line}`);
-
 async function readSignInWindow(
 	executable: string,
 	url: URL,
-	{ web = false, userAgent, debug = false }: { web?: boolean; userAgent?: string; debug?: boolean }
+	{ web = false, userAgent }: { web?: boolean; userAgent?: string }
 ): Promise<[credential: string, deviceId: string] | undefined> {
 	const env = phoneWindowEnvironment();
-	const overridden = new Set([
-		'ELECTRON_RUN_AS_NODE',
-		'ELECTRON_NO_ATTACH_CONSOLE',
-		'ELECTRON_ENABLE_LOGGING',
-		'ELECTRON_LOG_FILE',
-		'NODE_OPTIONS',
-		'ANIDL_WINDOW_STARTUP_LOG',
-		'ANIDL_WINDOW_REQUEST'
-	]);
+	const overridden = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'NODE_OPTIONS', 'ANIDL_WINDOW_REQUEST']);
 	for (const name of Object.keys(env)) {
 		if (overridden.has(name.toUpperCase())) delete env[name];
 	}
@@ -94,37 +83,15 @@ async function readSignInWindow(
 	// The Windows GUI executable can receive EOF on stdin even with a parent pipe.
 	if (windows) env.ANIDL_WINDOW_REQUEST = request;
 	const profile = await mkdtemp(join(tmpdir(), web ? 'anidl-web-signin-' : 'anidl-phone-signin-'));
-	const args = [phoneWindowPath(), profile, ...(web ? ['--web-sign-in'] : [])];
-	const startupLog = join(profile, 'window-startup.log');
-	const log = logWindow;
-	let reported = 0;
-	const showStartup = () => {
-		try {
-			const text = readFileSync(startupLog, 'utf8');
-			const complete = text.lastIndexOf('\n') + 1;
-			if (complete > reported) {
-				for (const stage of text.slice(reported, complete - 1).split('\n')) log(`helper: ${stage}`);
-				reported = complete;
-			}
-		} catch {
-			// Electron creates the trace on entry. A spawn failure may leave it absent.
-		}
-	};
-	if (debug) {
-		env.ANIDL_WINDOW_STARTUP_LOG = startupLog;
-		log(`execFile ${JSON.stringify(executable)} argv=${JSON.stringify(args)}`);
-		log(`platform=${process.platform}/${process.arch} cwd=${JSON.stringify(process.cwd())} windowsHide=true timeout=${inputTimeoutMs}ms ELECTRON_NO_ATTACH_CONSOLE=1`);
-	}
 	const windowError = web ? WEB_WINDOW_FAILED : PHONE_WEBVIEW_FAILED;
 	const sessionError = web ? WEB_COOKIES_MISSING : PHONE_BROWSER_DEVICE_MISSING;
-	const timer = debug ? setInterval(showStartup, 500) : undefined;
 	try {
 		return await new Promise((resolve, reject) => {
 			const controller = new AbortController();
 			const cancel = () => controller.abort();
 			const child = execFile(
 				executable,
-				args,
+				[phoneWindowPath(), profile, ...(web ? ['--web-sign-in'] : [])],
 				{
 					encoding: 'utf8',
 					timeout: inputTimeoutMs,
@@ -133,29 +100,9 @@ async function readSignInWindow(
 					windowsHide: true,
 					env
 				},
-				(error, stdout, stderr) => {
+				(error, stdout) => {
 					process.removeListener('SIGINT', cancel);
 					process.removeListener('SIGTERM', cancel);
-					if (debug) {
-						showStartup();
-						if (!reported) log('No helper startup events were recorded.');
-						const code = error ? (error.code ?? 'unavailable') : 0;
-						const status = process.platform === 'win32' && typeof code === 'number' ? ` (0x${(code >>> 0).toString(16).padStart(8, '0')})` : '';
-						log(`child result=${code}${status} signal=${error?.signal ?? 'none'} killed=${error?.killed ?? false} stdout=${Buffer.byteLength(stdout)} bytes`);
-						if (error) {
-							const native = error as NodeJS.ErrnoException;
-							log(`error=${error.name ?? 'Error'} errno=${native.errno ?? 'none'} syscall=${native.syscall ?? 'none'}`);
-						}
-						if (stderr) {
-							for (const line of stderr.trimEnd().split(/\r?\n/)) {
-								// Chromium messages may contain complete requests. Show source locations and diagnostic codes only.
-								const location = /^\[[\d:/.-]+:(?:ERROR|WARNING|FATAL|INFO):[\w./\\-]+\.\w{1,4}(?::\d+|\(\d+\))\]/.exec(line);
-								const codes =
-									line.match(/\b(?:EACCES|EPERM|ENOENT|EINVAL|EPIPE|ECONNRESET|ETIMEDOUT|ERR_[A-Z_]{2,60}|STATUS_[A-Z_]{2,60}|0x[\da-fA-F]{8})\b/g) ?? [];
-								log(`stderr: ${[location?.[0], ...codes].filter(Boolean).join(' ') || '[unstructured output omitted]'}`);
-							}
-						} else log('stderr: empty');
-					}
 					if (controller.signal.aborted || error?.code === 2 || error?.signal === 'SIGINT') return resolve(undefined);
 					if (error?.code === 4) return reject(new Error(sessionError));
 					if (error) return reject(new Error(windowError));
@@ -168,22 +115,18 @@ async function readSignInWindow(
 			);
 			process.once('SIGINT', cancel);
 			process.once('SIGTERM', cancel);
-			if (debug) child.once('spawn', () => log(`spawned PID ${child.pid}`));
-			child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
-				if (debug) log(`stdin write failed: ${error.code ?? error.name}`);
-			});
+			child.stdin?.on('error', () => {});
 			child.stdin?.end(windows ? undefined : request);
 		});
 	} finally {
-		if (timer) clearInterval(timer);
 		await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
 	}
 }
 
-export async function readCrunchyWebCookies(profile = firefoxWebAuthProfile(), debug = false): Promise<{ refreshToken: string; deviceId: string } | undefined> {
-	const executable = await resolvePhoneRuntime(debug ? logWindow : undefined);
+export async function readCrunchyWebCookies(profile = firefoxWebAuthProfile()): Promise<{ refreshToken: string; deviceId: string } | undefined> {
+	const executable = await resolvePhoneRuntime();
 	process.stdout.write('Use the Crunchyroll window to sign in for web streams.\n');
-	const cookies = await readSignInWindow(executable, new URL('/login', ssoOrigin), { web: true, userAgent: profile?.userAgent, debug });
+	const cookies = await readSignInWindow(executable, new URL('/login', ssoOrigin), { web: true, userAgent: profile?.userAgent });
 	if (cookies) return { refreshToken: cookies[0], deviceId: cookies[1] };
 }
 
@@ -244,7 +187,7 @@ async function exchangePhoneToken(
 	}
 }
 
-export async function loginWithPhone(request: Req['getData'], dryRun = false, debug = false): Promise<CrunchySession | 'dry-run' | undefined> {
+export async function loginWithPhone(request: Req['getData'], dryRun = false): Promise<CrunchySession | 'dry-run' | undefined> {
 	const client = phoneClient();
 	const webProfile = firefoxWebAuthProfile();
 	if (dryRun) {
@@ -252,7 +195,7 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false, de
 		if (webProfile) process.stdout.write(`Sign-in window User-Agent: ${webProfile.userAgent}\n`);
 		return 'dry-run';
 	}
-	const executable = await resolvePhoneRuntime(debug ? logWindow : undefined);
+	const executable = await resolvePhoneRuntime();
 	const verifier = randomBytes(32).toString('base64url');
 	const state = JSON.stringify({ flow: 'SIGN_IN', flowRoot: randomUUID() });
 	const authorize = new URL('/en/authorize', ssoOrigin);
@@ -277,7 +220,7 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false, de
 					}
 				}
 			: undefined;
-	const result = await readSignInWindow(executable, authorize, { userAgent: webProfile?.userAgent, debug });
+	const result = await readSignInWindow(executable, authorize, { userAgent: webProfile?.userAgent });
 	if (!result) {
 		trace?.('cli.cancelled');
 		return;
