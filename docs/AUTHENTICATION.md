@@ -67,8 +67,6 @@ aniDL.exe --service crunchy --device android
 1. Enter your Crunchyroll email and password in the sign-in window. AniDL handles the return from Crunchyroll automatically.
 2. Wait for your account details and “Signed in with Android phone. Session saved.”
 
-[![Android phone sign-in preview in a local CLI build](imgs/cli/cr-login-android.png)](imgs/cli/cr-login-android.png)
-
 **Phone settings warning?** Check for a newer build. If you report the warning, share only the setting names. To continue with [Android TV](#android-tv) or [a browser cookie](#browser-cookie), use the [single-login commands](GET-STARTED.md#if-you-signed-in-with-one-method).
 
 <a id="browser-cookie"></a>
