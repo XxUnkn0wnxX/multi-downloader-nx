@@ -2,6 +2,7 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import fsp from 'fs';
+import path from 'path';
 import url from 'url';
 
 import { console } from './log';
@@ -13,6 +14,7 @@ import { Manifest } from 'm3u8-parser';
 
 let req: reqModule.Req | undefined;
 const getReq = (): reqModule.Req => (req ??= new reqModule.Req());
+const activeDownloads = new Set<string>();
 
 export type HLSCallback = (data: ProgressData) => unknown;
 
@@ -33,7 +35,7 @@ type Segment = {
 
 type Key = {
 	uri: string;
-	iv: number[];
+	iv?: number[];
 };
 
 export type HLSOptions = {
@@ -83,6 +85,7 @@ type Data = {
 // hls class
 class hlsDownload {
 	private data: Data;
+	private readonly playlistIdentity: string;
 	constructor(options: HLSOptions) {
 		// check playlist
 		if (!options || !options.m3u8json || !options.m3u8json.segments || options.m3u8json.segments.length === 0) {
@@ -116,70 +119,100 @@ class hlsDownload {
 			override: options.override,
 			dateStart: 0
 		};
+		const canonicalURI = (uri: string) => {
+			const resolved = extFn.getURI(uri, this.data.baseurl);
+			const address = URL.parse(resolved);
+			if (!address) return resolved;
+			const { searchParams } = address;
+			// Rotate known CDN signatures without ignoring query parameters that select content.
+			if (searchParams.has('Signature') && searchParams.has('Key-Pair-Id') && (searchParams.has('Policy') || searchParams.has('Expires'))) {
+				for (const field of ['Signature', 'Key-Pair-Id', 'Policy', 'Expires']) searchParams.delete(field);
+			}
+			for (const field of ['hdnea', 'hdnts']) {
+				if (searchParams.has(field)) searchParams.delete(field);
+			}
+			address.hash = '';
+			return address.href;
+		};
+		const describe = (segment: Segment | undefined) =>
+			segment && [
+				canonicalURI(segment.uri),
+				segment.byterange?.offset,
+				segment.byterange?.length,
+				segment.key && [canonicalURI(segment.key.uri), segment.key.iv && Array.from(segment.key.iv)]
+			];
+		const hash = crypto.createHash('sha256');
+		hash.update(JSON.stringify([this.data.parts.first, !!this.data.skipInit]));
+		for (const segment of options.m3u8json.segments as Segment[]) hash.update(JSON.stringify([describe(segment), describe(segment.map)]));
+		this.playlistIdentity = hash.digest('hex');
 	}
 	async download() {
+		const output = path.resolve(this.data.outputFile);
+		if (activeDownloads.has(output)) {
+			console.error('A download is already writing this media file.');
+			return { ok: false, parts: this.data.parts };
+		}
+		activeDownloads.add(output);
+		try {
+			return await this.downloadTrack();
+		} finally {
+			activeDownloads.delete(output);
+		}
+	}
+
+	private async downloadTrack() {
 		// set output
 		const fn = this.data.outputFile;
 		let resumeBytes: number | undefined;
 		// try load resume file
-		if (fsp.existsSync(fn) && fsp.existsSync(`${fn}.resume`) && this.data.offset < 1) {
+		const hasCheckpoint = fsp.existsSync(fn) && fsp.existsSync(`${fn}.resume`);
+		if (hasCheckpoint) {
+			this.data.isResume = false;
 			try {
-				const stats = await fs.stat(`${fn}.resume`);
-				const age = Date.now() - stats.mtimeMs;
-
-				// Only resume download if data is not older than 24 hours
-				if (age < 24 * 60 * 60 * 1000) {
-					console.info('Resume data found! Trying to resume...');
-					const resumeData = JSON.parse(await fs.readFile(`${fn}.resume`, 'utf-8'));
-					const completed = Number(resumeData.completed);
-					const complete = completed === this.data.parts.total && resumeData.bytes !== undefined;
-					if (resumeData.total == this.data.parts.total && Number.isSafeInteger(completed) && completed >= 0 && (completed < this.data.parts.total || complete)) {
-						const actualBytes = (await fs.stat(fn)).size;
-						if (resumeData.bytes !== undefined) {
-							if (!Number.isSafeInteger(resumeData.bytes) || resumeData.bytes < 0 || resumeData.bytes > actualBytes) {
-								console.error('The download is shorter than its saved checkpoint or the checkpoint is invalid.');
-								return { ok: false, parts: this.data.parts };
-							}
-							if (actualBytes > resumeData.bytes) await fs.truncate(fn, resumeData.bytes);
-						}
-						if (complete) {
+				const { mtimeMs } = await fs.stat(`${fn}.resume`);
+				const { completed, total, bytes, playlist } = JSON.parse(await fs.readFile(`${fn}.resume`, 'utf-8'));
+				const recoverable =
+					playlist === this.playlistIdentity &&
+					Date.now() - mtimeMs < 24 * 60 * 60 * 1000 &&
+					total === this.data.parts.total &&
+					Number.isSafeInteger(completed) &&
+					completed >= 0 &&
+					completed <= total &&
+					Number.isSafeInteger(bytes) &&
+					bytes >= (completed === 0 ? 0 : 1) &&
+					(this.data.offset === 0 || this.data.offset === completed);
+				if (recoverable) {
+					const actualBytes = (await fs.stat(fn)).size;
+					if (bytes > actualBytes) {
+						console.error('The download is shorter than its saved checkpoint.');
+					} else {
+						if (actualBytes > bytes) await fs.truncate(fn, bytes);
+						if (completed === total) {
 							await fs.unlink(`${fn}.resume`);
 							this.data.parts.completed = completed;
 							return { ok: true, parts: this.data.parts };
 						}
-						resumeBytes = resumeData.bytes ?? actualBytes;
-						console.info('Resume data is ok!');
+						console.info('Resuming from the saved media checkpoint.');
+						resumeBytes = bytes;
 						this.data.offset = completed;
 						this.data.isResume = true;
-					} else {
-						console.warn(' Resume data is wrong!');
-						console.warn({
-							resume: { total: resumeData.total, dled: resumeData.completed },
-							current: { total: this.data.m3u8json.segments?.length }
-						});
-					}
-				} else {
-					console.warn('Resume data found, but too old! Redownloading everything...');
-					try {
-						await fs.unlink(fn);
-						await fs.unlink(`${fn}.resume`);
-					} catch (e) {
-						console.error(e);
 					}
 				}
-			} catch (e) {
-				console.error('Resume failed, downloading will be not resumed!');
-				console.error(e);
+			} catch {
+				console.warn('Could not read or restore the media checkpoint.');
 			}
+			if (!this.data.isResume) console.warn('This media checkpoint cannot be reused. Choose overwrite to start this track again.');
 		}
 		// ask before rewrite file
 		if (fsp.existsSync(`${fn}`) && !this.data.isResume) {
-			let rwts = this.data.override ?? (await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ([y]es/[N]o/[c]ontinue)`));
+			let rwts = this.data.override ?? (await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ${hasCheckpoint ? '([y]es/[N]o)' : '([y]es/[N]o/[c]ontinue)'}`));
 			rwts = rwts || 'N';
 			if (['Y', 'y'].includes(rwts[0])) {
 				console.info(`Deleting «${fn}»...`);
 				await fs.unlink(fn);
-			} else if (['C', 'c'].includes(rwts[0])) {
+				if (hasCheckpoint) await fs.unlink(`${fn}.resume`);
+				this.data.offset = 0;
+			} else if (!hasCheckpoint && ['C', 'c'].includes(rwts[0])) {
 				return { ok: true, parts: this.data.parts };
 			} else {
 				return { ok: false, parts: this.data.parts };
@@ -197,28 +230,25 @@ class hlsDownload {
 		const initSeg = segments[0].map;
 		const needsInit = !!initSeg && this.data.offset === 0 && (!this.data.isResume || resumeBytes === 0);
 		const aria2 = await this.aria2Options(segments, needsInit && !this.data.skipInit ? initSeg : undefined);
-		let committedBytes = 0;
-		if (aria2) {
-			try {
-				committedBytes = resumeBytes ?? (fsp.existsSync(fn) ? (await fs.stat(fn)).size : 0);
-				await this.saveAria2Checkpoint(this.data.offset, committedBytes);
-			} catch {
-				console.error('Could not prepare the aria2c resume checkpoint.');
-				return { ok: false, parts: this.data.parts };
-			}
-			console.info('Downloader: aria2c');
+		let committedBytes: number;
+		try {
+			committedBytes = resumeBytes ?? (fsp.existsSync(fn) ? (await fs.stat(fn)).size : 0);
+			await this.commitParts([], this.data.offset, committedBytes);
+		} catch {
+			console.error('Could not prepare the media checkpoint.');
+			return { ok: false, parts: this.data.parts };
 		}
+		if (aria2) console.info('Downloader: aria2c');
 		// download init part
 		if (initSeg && needsInit && !this.data.skipInit) {
 			console.info('Download and save init part...');
 			try {
 				if (aria2) {
 					const parts = await downloadAria2Parts([extFn.getURI(initSeg.uri, this.data.baseurl)], aria2);
-					committedBytes = await this.commitAria2Parts(parts, 0, committedBytes);
+					committedBytes = await this.commitParts(parts, 0, committedBytes);
 				} else {
 					const initDl = await this.downloadPart(segments[0].key ? { ...initSeg, key: segments[0].key } : initSeg, 0, 0);
-					await fs.writeFile(fn, initDl.dec, { flag: 'a' });
-					await fs.writeFile(`${fn}.resume`, JSON.stringify({ completed: 0, total: this.data.parts.total }));
+					committedBytes = await this.commitParts([initDl.dec], 0, committedBytes);
 				}
 				console.info('Init part downloaded.');
 			} catch (e: any) {
@@ -240,21 +270,22 @@ class hlsDownload {
 			const end = Math.min(offset + batchSize, segments.length);
 			const downloadedSeg = end + this.data.offset;
 			const totalSeg = this.data.parts.total;
-			if (aria2) {
-				try {
+			try {
+				let parts: Buffer[] | undefined;
+				if (aria2) {
 					const urls = segments.slice(offset, end).map((segment) => extFn.getURI(segment.uri, this.data.baseurl));
-					const parts = await downloadAria2Parts(urls, aria2);
-					committedBytes = await this.commitAria2Parts(parts, downloadedSeg, committedBytes);
-				} catch (error) {
-					console.error(error instanceof Error ? error.message : 'aria2c transfer failed.');
-					return { ok: false, parts: this.data.parts };
+					parts = await downloadAria2Parts(urls, aria2);
+				} else {
+					parts = await this.downloadNativeBatch(segments, offset, end);
 				}
-			} else if (!(await this.downloadNativeBatch(segments, offset, end))) {
+				if (!parts) return { ok: false, parts: this.data.parts };
+				committedBytes = await this.commitParts(parts, downloadedSeg, committedBytes);
+			} catch (error) {
+				console.error(error instanceof Error ? error.message : 'Media download failed.');
 				return { ok: false, parts: this.data.parts };
 			}
 			this.data.parts.completed = downloadedSeg;
 			const data = extFn.getDownloadInfo(this.data.dateStart, downloadedSeg, totalSeg, this.data.bytesDownloaded);
-			if (!aria2) await fs.writeFile(`${fn}.resume`, JSON.stringify({ completed: downloadedSeg, total: totalSeg }));
 			function formatDLSpeedB(s: number) {
 				if (s < 1000000) return `${(s / 1000).toFixed(2)} KB/s`;
 				if (s < 1000000000) return `${(s / 1000000).toFixed(2)} MB/s`;
@@ -293,44 +324,69 @@ class hlsDownload {
 		}
 		if (getReq().argv.proxyAll) return;
 		const safeOptions = await aria2SafeOptions(aria2c);
-		if (safeOptions) return { executable: aria2c, safeOptions, concurrency: threads, threads: aria2Threads, retries, timeout };
+		if (safeOptions)
+			return { executable: aria2c, safeOptions, concurrency: threads, threads: aria2Threads, retries, timeout, directory: path.dirname(path.resolve(this.data.outputFile)) };
 	}
 
-	private async saveAria2Checkpoint(completed: number, bytes: number): Promise<void> {
+	private async saveCheckpoint(completed: number, bytes: number): Promise<void> {
 		const resume = `${this.data.outputFile}.resume`;
 		const temporary = `${resume}.${crypto.randomUUID()}.tmp`;
 		try {
-			await fs.writeFile(temporary, JSON.stringify({ completed, total: this.data.parts.total, bytes }), { flag: 'wx', mode: 0o600 });
+			await fs.writeFile(temporary, JSON.stringify({ completed, total: this.data.parts.total, bytes, playlist: this.playlistIdentity }), {
+				flag: 'wx',
+				mode: 0o600,
+				flush: true
+			});
 			await fs.rename(temporary, resume);
 		} finally {
 			await fs.rm(temporary, { force: true }).catch(() => {});
 		}
 	}
 
-	private async commitAria2Parts(parts: Buffer[], completed: number, committedBytes: number): Promise<number> {
-		const file = await fs.open(this.data.outputFile, 'a');
-		let bytes = committedBytes;
-		try {
-			if ((await file.stat()).size !== committedBytes) throw new Error('The media file changed during the aria2c transfer.');
+	private async commitParts(parts: Buffer[], completed: number, committedBytes: number): Promise<number> {
+		const bytes = parts.reduce((total, part) => total + part.byteLength, committedBytes);
+		for (let attempt = 1; ; attempt++) {
+			let safeToRetry = true;
 			try {
-				for (const part of parts) {
-					await file.writeFile(part);
-					bytes += part.byteLength;
+				if (!parts.length) {
+					await this.saveCheckpoint(completed, bytes);
+					return bytes;
 				}
-				await file.sync();
-				await this.saveAria2Checkpoint(completed, bytes);
+				const file = await fs.open(this.data.outputFile, 'a');
+				try {
+					if ((await file.stat()).size !== committedBytes) {
+						safeToRetry = false;
+						throw new Error('The media file changed during the transfer.');
+					}
+					safeToRetry = false;
+					try {
+						for (const part of parts) await file.writeFile(part);
+						await file.sync();
+						await this.saveCheckpoint(completed, bytes);
+					} catch (error) {
+						try {
+							await file.truncate(committedBytes);
+							await file.sync();
+						} catch {
+							throw new Error('Unable to restore the media file to its last checkpoint.');
+						}
+						safeToRetry = true;
+						throw error;
+					}
+				} finally {
+					await file.close();
+				}
+				this.data.bytesDownloaded += bytes - committedBytes;
+				return bytes;
 			} catch (error) {
-				await file.truncate(committedBytes).catch(() => {});
-				throw error;
+				if (!safeToRetry || attempt === 3) throw error;
+				console.warn(`Could not write the media batch (attempt ${attempt}/3). Retrying in ${this.data.waitTime / 1000}s.`);
+				await new Promise<void>((resolve) => setTimeout(resolve, this.data.waitTime));
 			}
-		} finally {
-			await file.close();
 		}
-		this.data.bytesDownloaded += bytes - committedBytes;
-		return bytes;
 	}
 
-	private async downloadNativeBatch(segments: Segment[], start: number, end: number): Promise<boolean> {
+	private async downloadNativeBatch(segments: Segment[], start: number, end: number): Promise<Buffer[] | undefined> {
 		const keyRequests = new Map<string, ReturnType<hlsDownload['downloadKey']>>();
 		for (let index = start; index < end; index++) {
 			const key = segments[index]?.key;
@@ -340,35 +396,18 @@ class hlsDownload {
 			await Promise.all(keyRequests.values());
 		} catch (error: any) {
 			console.error(`Key ${error.p + 1} download error:\n\t${error.message}`);
-			return false;
+			return;
 		}
 		const requests = [];
 		for (let index = start; index < end; index++) requests.push(this.downloadNativePart(segments[index], index));
-		const parts = await Promise.all(requests);
-		const errors = parts.filter((part) => part === undefined).length;
+		const results = await Promise.all(requests);
+		const parts = results.filter((part): part is Buffer => part !== undefined);
+		const errors = results.length - parts.length;
 		if (errors) {
 			console.error(`${errors} parts not downloaded`);
-			return false;
+			return;
 		}
-		const output = this.data.outputFile;
-		for (const part of parts) {
-			for (let attempt = 1; attempt <= 3; attempt++) {
-				try {
-					await fs.writeFile(output, part!, { flag: 'a' });
-					break;
-				} catch (error) {
-					console.error(error);
-					console.error(`Unable to write to file '${output}' (Attempt ${attempt}/3)`);
-					console.info(`Waiting ${Math.round(this.data.waitTime / 1000)}s before retrying`);
-					await new Promise<void>((resolve) => setTimeout(resolve, this.data.waitTime));
-					if (attempt === 3) {
-						console.error(`Unable to write content to '${output}'.`);
-						return false;
-					}
-				}
-			}
-		}
-		return true;
+		return parts;
 	}
 
 	private async downloadNativePart(segment: Segment, index: number): Promise<Buffer | undefined> {
@@ -411,12 +450,10 @@ class hlsDownload {
 			//   console.warn(`Part ${segIndex + segOffset + 1}: can't check parts size!`);
 			// }
 			if (decipher == undefined) {
-				this.data.bytesDownloaded += Buffer.from(part).byteLength;
 				return { dec: Buffer.from(part), p };
 			}
 			dec = decipher.update(Buffer.from(part));
 			dec = Buffer.concat([dec, decipher.final()]);
-			this.data.bytesDownloaded += dec.byteLength;
 		} catch (error: any) {
 			error.p = p;
 			throw error;
@@ -450,10 +487,9 @@ class hlsDownload {
 		}
 		// get ivs
 		const iv = Buffer.alloc(16);
-		const ivs = key.iv ? key.iv : [0, 0, 0, p + 1];
-		for (let i = 0; i < ivs.length; i++) {
-			iv.writeUInt32BE(ivs[i], i * 4);
-		}
+		if (key.iv) {
+			for (let i = 0; i < key.iv.length; i++) iv.writeUInt32BE(key.iv[i], i * 4);
+		} else iv.writeBigUInt64BE(BigInt(this.data.parts.first) + BigInt(segOffset + p), 8);
 		return crypto.createDecipheriv('aes-128-cbc', this.data.keys[kURI], iv);
 	}
 }

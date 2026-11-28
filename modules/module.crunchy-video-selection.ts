@@ -135,6 +135,7 @@ type ProbeInput = {
 	qall?: boolean;
 	onSlow?: () => void;
 	onAcquired?: () => void;
+	authorize?: (signal: AbortSignal) => Promise<void>;
 	acquire: (source: VideoSource, signal: AbortSignal) => Promise<PlaybackLease>;
 	close: (source: VideoSource, token: string, signal: AbortSignal) => Promise<boolean>;
 	prepareDownload?: (source: VideoSource, signal: AbortSignal) => Promise<{ status: 'ok'; token?: string; url?: string } | { status: 'unavailable' }>;
@@ -224,7 +225,9 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				}
 
 				lease = await deadline(
-					(signal) => {
+					async (signal) => {
+						if (input.authorize) await input.authorize(signal);
+						signal.throwIfAborted();
 						acquireStarted = true;
 						return input.acquire(source, signal);
 					},

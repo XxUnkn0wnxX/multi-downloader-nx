@@ -189,7 +189,7 @@ Set the number of segments per batch in the built-in downloader or the maximum n
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--fsRetryTime ${time in seconds}` | `number` | `No` | `—` | `5` | `fsRetryTime: ` |
 
-Wait this many seconds before the built-in downloader retries a failed media-file write. The optional aria2c backend stops on a failed write and uses the last saved checkpoint when you rerun the download.
+Wait this many seconds before retrying a failed media-file write. The built-in and aria2c downloaders retry only when the last saved batch is intact.
 #### `--force`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **cli-default Entry** |
@@ -660,7 +660,7 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-CLI-only action. Use `--service crunchy --check-auth` to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` without other options to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

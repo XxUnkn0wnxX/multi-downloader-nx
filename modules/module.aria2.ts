@@ -1,6 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 type Aria2Options = {
@@ -10,6 +9,7 @@ type Aria2Options = {
 	threads: number;
 	retries: number;
 	timeout: number;
+	directory: string;
 };
 
 const checkedExecutables = new Map<string, Promise<string[] | undefined>>();
@@ -38,9 +38,9 @@ export function isAria2Url(uri: string): boolean {
 	return !!url && !url.username && !url.password;
 }
 
-export async function downloadAria2Parts(urls: string[], { executable, safeOptions, concurrency, threads, retries, timeout }: Aria2Options): Promise<Buffer[]> {
+export async function downloadAria2Parts(urls: string[], { executable, safeOptions, concurrency, threads, retries, timeout, directory: parent }: Aria2Options): Promise<Buffer[]> {
 	if (!urls.length || !urls.every(isAria2Url)) throw new Error('Invalid aria2c segment URLs.');
-	const directory = await mkdtemp(join(tmpdir(), 'anidl-aria2-'));
+	const directory = await mkdtemp(join(parent, '.anidl-aria2-'));
 	const files = urls.map((_, index) => `segment-${index}`);
 	const timeoutSeconds = Math.min(600, Math.max(1, Math.ceil(timeout / 1000)));
 	const args = [

@@ -396,13 +396,18 @@ assert.equal(parser.statusInvocation(['--check-status=false', '--service', 'crun
 assert.equal(parser.statusInvocation(['--check-status', '--service', 'hidive']), 'invalid');
 assert.equal(parse([], { 'check-status': true }).checkStatus, undefined);
 assert.equal(parse(['--check-status'], { tsd: true, qall: true }).checkStatus, true);
-assert.equal(parser.statusInvocation(['--service=crunchy', '--check-auth', '--debug'], '--check-auth'), 'valid');
-for (const extra of ['--check-status', '--device', '--token', '--help', '--dry-run', '--update', '--check-auth'])
+assert.equal(parser.statusInvocation(['--service=crunchy', '--check-auth'], '--check-auth'), 'valid');
+for (const extra of ['--check-status', '--device', '--token', '--help', '--debug', '--dry-run', '--update', '--check-auth'])
 	assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-auth', extra], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth=false', '--service', 'crunchy'], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth', '--service', 'adn'], '--check-auth'), 'invalid');
 assert.equal(parse([], { 'check-auth': true }).checkAuth, undefined);
 assert.equal(parse(['--check-auth']).checkAuth, true);
+const authDiagnostic = parse(['--check-auth'], { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true });
+assert.equal(authDiagnostic.checkAuth, true);
+assert.equal(authDiagnostic.debug, false);
+assert.equal(authDiagnostic.proxy, 'http://proxy.invalid:8080');
+assert.equal(authDiagnostic.proxyAll, true);
 assert.equal(parse([]).CC, true);
 assert.equal(parse([], { CC: false }).CC, false);
 for (const argv of [['--CC'], ['--CC', 'true'], ['--CC=true']]) assert.equal(parse(argv, { CC: false }).CC, true);

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import output from 'node:console';
+import { createCipheriv } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import fileSystem from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +23,11 @@ const jobs = [];
 const nativeRequests = [];
 let failOn;
 let proxyAll = false;
+let failPartWrite = 0;
+let failRollback = false;
+let failUnlink = false;
+const fsWaits = [];
+const encrypted = new Map();
 
 function compile(name, dependencies, globals = {}) {
 	const file = path.join(root, 'modules', name);
@@ -69,23 +76,60 @@ const childProcess = {
 	}
 };
 
-const aria2 = compile('module.aria2.ts', { 'node:child_process': childProcess, 'node:os': { tmpdir: () => work } });
-const { default: Download } = compile('hls-download.ts', {
-	'./module.aria2': aria2,
-	'./module.fetch': {
-		Req: class {
-			get argv() {
-				return { proxyAll };
+const aria2 = compile('module.aria2.ts', { 'node:child_process': childProcess });
+const { default: Download } = compile(
+	'hls-download.ts',
+	{
+		'fs/promises': {
+			...fileSystem,
+			async open(file, flags) {
+				const handle = await fileSystem.open(file, flags);
+				return {
+					stat: () => handle.stat(),
+					sync: () => handle.sync(),
+					close: () => handle.close(),
+					async truncate(bytes) {
+						if (failRollback) throw new Error('fixture disk failure during rollback');
+						await handle.truncate(bytes);
+					},
+					async writeFile(buffer) {
+						if (failPartWrite > 0 && buffer.toString() === '3|') {
+							failPartWrite--;
+							await handle.writeFile(buffer.subarray(0, 1));
+							throw new Error('fixture disk failure after partial append');
+						}
+						await handle.writeFile(buffer);
+					}
+				};
+			},
+			async unlink(file) {
+				if (failUnlink && file.endsWith('.resume')) throw new Error('fixture exit before removing receipt');
+				await fileSystem.unlink(file);
 			}
-			async getData(uri, options) {
-				nativeRequests.push({ uri, headers: options.headers });
-				return { ok: true, res: new Response(body(uri)) };
+		},
+		'./module.aria2': aria2,
+		'./module.fetch': {
+			Req: class {
+				get argv() {
+					return { proxyAll };
+				}
+				async getData(uri, options) {
+					nativeRequests.push({ uri, headers: options.headers });
+					const name = new URL(uri).pathname;
+					return name === failOn ? { ok: false, res: new Response(null, { status: 503 }) } : { ok: true, res: new Response(encrypted.get(name) ?? body(uri)) };
+				}
 			}
-		}
+		},
+		'./log': { console: Object.fromEntries(['info', 'error', 'warn'].map((level) => [level, (...lines) => logs.push(lines.join(' '))])) },
+		'./module.helper': { formatTime: () => '', question: async () => 'n' }
 	},
-	'./log': { console: Object.fromEntries(['info', 'error', 'warn'].map((level) => [level, (...lines) => logs.push(lines.join(' '))])) },
-	'./module.helper': { formatTime: () => '' }
-});
+	{
+		setTimeout: (callback, delay) => {
+			fsWaits.push(delay);
+			setImmediate(callback);
+		}
+	}
+);
 
 const uri = (segment) => `https://media.example.invalid/${segment}?signed=private-fixture-query`;
 const playlist = { segments: Array.from({ length: 5 }, (_, index) => ({ uri: uri(index), ...(index === 0 ? { map: { uri: uri('init') } } : {}) })) };
@@ -127,7 +171,9 @@ try {
 	failOn = '/4';
 	assert.equal((await download(track)).ok, false);
 	assert.equal(fs.readFileSync(track, 'utf8'), 'init|0|1|2|3|');
-	assert.deepEqual(receipt(track), { completed: 4, total: 5, bytes: 13 });
+	const { playlist: identity, ...checkpoint } = receipt(track);
+	assert.match(identity, /^[a-f0-9]{64}$/);
+	assert.deepEqual(checkpoint, { completed: 4, total: 5, bytes: 13 });
 	assert.deepEqual(
 		jobs.map(({ urls }) => urls.length),
 		[1, 4, 1]
@@ -139,7 +185,14 @@ try {
 	assert(!jobs[1].args.some((arg) => arg.startsWith('--follow-torrent')));
 	assert.equal(nativeRequests.length, 0);
 	assert(!logs.some((line) => line.includes('private-fixture-query')));
+	assert(jobs.every(({ dir }) => path.dirname(dir) === path.dirname(track)));
 	assert(jobs.every(({ dir }) => !fs.existsSync(dir)));
+	const otherQuality = {
+		segments: playlist.segments.map((segment) => ({ ...segment, uri: segment.uri + '&quality=other' }))
+	};
+	assert.equal((await download(track, { m3u8json: otherQuality, override: 'c' })).ok, false);
+	assert.equal(fs.readFileSync(track, 'utf8'), 'init|0|1|2|3|');
+	assert.equal(receipt(track).playlist, identity);
 	fs.appendFileSync(track, 'uncommitted tail');
 	failOn = undefined;
 	assert.equal((await download(track, { aria2Threads: 16 })).ok, true);
@@ -151,8 +204,76 @@ try {
 	const legacy = path.join(work, 'legacy.m4s');
 	fs.writeFileSync(legacy, 'init|');
 	fs.writeFileSync(`${legacy}.resume`, JSON.stringify({ completed: 0, total: 5 }));
-	assert.equal((await download(legacy)).ok, true);
+	assert.equal((await download(legacy, { override: 'c' })).ok, false);
+	assert.equal(fs.readFileSync(legacy, 'utf8'), 'init|');
+	assert.equal((await download(legacy, { override: 'y' })).ok, true);
 	assert.equal(fs.readFileSync(legacy, 'utf8'), 'init|0|1|2|3|4|');
+
+	const signed = (signature) => ({
+		segments: playlist.segments.map((segment) => ({
+			...segment,
+			uri: segment.uri + `&Policy=policy&Signature=${signature}&Key-Pair-Id=fixture-key`
+		}))
+	});
+	const complete = path.join(work, 'complete');
+	failUnlink = true;
+	await assert.rejects(download(complete, { m3u8json: signed('original') }), /fixture exit/);
+	failUnlink = false;
+	const countBefore = jobs.length;
+	assert.equal(receipt(complete).completed, 5);
+	assert.equal((await download(complete, { m3u8json: otherQuality, override: 'c' })).ok, false);
+	assert.equal((await download(complete, { m3u8json: signed('rotated') })).ok, true);
+	assert.equal(jobs.length, countBefore);
+
+	for (const [native, rollbackFails, failures] of [
+		[false, false, 1],
+		[false, true, 1],
+		[true, false, 3],
+		[true, true, 1]
+	]) {
+		const file = path.join(work, `interruption-${native}-${rollbackFails}`);
+		const beforeJobs = jobs.length;
+		failPartWrite = failures;
+		failRollback = rollbackFails;
+		fsWaits.length = 0;
+		assert.equal((await download(file, { aria2c: native ? undefined : 'aria2-fixture', fsRetryTime: 123 })).ok, failures === 1 && !rollbackFails);
+		assert.deepEqual(fsWaits, rollbackFails ? [] : Array(failures === 1 ? 1 : 2).fill(123));
+		if (rollbackFails || native) {
+			assert.equal(receipt(file).completed, native ? 2 : 0);
+			assert.equal(fs.readFileSync(file, 'utf8'), rollbackFails ? 'init|0|1|2|3' : 'init|0|1|');
+			failRollback = false;
+			assert.equal((await download(file, native && rollbackFails ? { aria2c: undefined } : {})).ok, true);
+			assert.equal(fs.readFileSync(file, 'utf8'), 'init|0|1|2|3|4|');
+		} else {
+			assert.equal(jobs.length - beforeJobs, 3);
+			assert.equal(fs.readFileSync(file, 'utf8'), 'init|0|1|2|3|4|');
+		}
+	}
+
+	const key = Buffer.alloc(16, 5);
+	const mediaSequence = 1234;
+	encrypted.set('/key', key);
+	const aesPlaylist = {
+		mediaSequence,
+		segments: ['aes0', 'aes1'].map((name, index) => {
+			const iv = Buffer.alloc(16);
+			iv.writeBigUInt64BE(BigInt(mediaSequence + index), 8);
+			const cipher = createCipheriv('aes-128-cbc', key, iv);
+			encrypted.set('/' + name, Buffer.concat([cipher.update(name + ' authenticated test bytes'), cipher.final()]));
+			return { uri: uri(name), key: { uri: uri('key') } };
+		})
+	};
+	const interrupted = path.join(work, 'encrypted-interrupted');
+	const uninterrupted = path.join(work, 'encrypted-uninterrupted');
+	failOn = '/aes1';
+	const encryptedOptions = { threads: 1, retries: 1, m3u8json: aesPlaylist };
+	assert.equal((await download(interrupted, encryptedOptions)).ok, false);
+	assert.equal(receipt(interrupted).completed, 1);
+	failOn = undefined;
+	assert.equal((await download(interrupted, encryptedOptions)).ok, true);
+	assert.equal((await download(uninterrupted, encryptedOptions)).ok, true);
+	assert.equal(fs.readFileSync(interrupted, 'utf8'), 'aes0 authenticated test bytesaes1 authenticated test bytes');
+	assert.deepEqual(fs.readFileSync(interrupted), fs.readFileSync(uninterrupted));
 
 	const started = jobs.length;
 	for (const [name, options] of [
@@ -165,11 +286,14 @@ try {
 		assert.equal((await download(path.join(work, name), options)).ok, true);
 		assert.equal(jobs.length, started);
 	}
-	assert.equal(nativeRequests[0].headers.Range, 'bytes=5-11');
+	assert.deepEqual(
+		nativeRequests.filter(({ headers }) => headers.Range).map(({ headers }) => headers.Range),
+		['bytes=5-11']
+	);
 
 	const shortened = path.join(work, 'shortened');
 	fs.writeFileSync(shortened, 'short');
-	fs.writeFileSync(`${shortened}.resume`, JSON.stringify({ completed: 2, total: 5, bytes: 30 }));
+	fs.writeFileSync(`${shortened}.resume`, JSON.stringify({ completed: 2, total: 5, bytes: 30, playlist: identity }));
 	assert.equal((await download(shortened)).ok, false);
 	assert.equal(fs.readFileSync(shortened, 'utf8'), 'short');
 	assert.equal(jobs.length, started);

@@ -20,7 +20,7 @@ pnpm run prebuild-cli
 node lib/index.js --help
 ```
 
-On supported platforms, `pnpm run prebuild-cli` puts a verified Crunchyroll sign-in runtime archive in `lib/crunchyroll-signin-runtime/`. Rebuilds reuse the downloaded archive from AniDL’s cache.
+On supported platforms, `pnpm run prebuild-cli` puts a verified Crunchyroll sign-in runtime archive in `lib/crunchyroll-signin-runtime/`. Rebuilds reuse the downloaded archive from AniDL’s cache. The `build-*-cli` scripts stage the target’s archive directly. Alpine packages have no desktop sign-in archive.
 
 The compiled CLI defaults to `lib/config/` for settings and saved sign-ins and `lib/videos/` for downloads. Before signing in or downloading, set `contentDirectory` to the absolute path of a persistent folder outside `lib/`. Keep the variable set whenever you run the compiled CLI with that data.
 

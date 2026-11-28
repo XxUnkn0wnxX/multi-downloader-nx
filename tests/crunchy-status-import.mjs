@@ -18,7 +18,7 @@ const nativeRequire = createRequire(import.meta.url);
 const transformed = new Map();
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
-async function run(args, { exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false } = {}) {
+async function run(args, { exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false } = {}) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-status-import-'));
 	const originalExitCode = process.exitCode;
 	const originalStdoutWrite = process.stdout.write;
@@ -137,6 +137,12 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
 		}
+		if (authReport) {
+			for (const label of ['Android TV', 'Android phone', 'Browser cookie']) {
+				assert(messages.some((message) => message.includes(label + ': Not present')));
+			}
+			assert.equal(fs.existsSync(tokenPath), false);
+		}
 	} finally {
 		process.off('unhandledRejection', exitTrap);
 		process.stdout.write = originalStdoutWrite;
@@ -214,6 +220,8 @@ for (const [service, label, foreignArchive] of [
 }
 
 await run(['--service', 'crunchy', '--check-status', '--help']);
+await run(['--service', 'crunchy', '--check-auth', '--debug'], { exactMessage: '--check-auth requires only --service crunchy' });
+await run(['--service', 'crunchy', '--check-auth'], { defaults: 'dubLang: [fixture-invalid]\nthreads: 20\n', authReport: true });
 for (const args of [
 	['--service', 'crunchy', '--device'],
 	['--service=crunchy', '--device']

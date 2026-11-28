@@ -26,7 +26,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		const message = `Choose a service first. Use --service with exactly one name (${cliServices.join(', ')}).`;
 		if (raw.length === 1 && (first === '--auth' || first === '-auth')) global.console.error(message);
 		else {
-			const example = raw.length === 1 && (first === '--device' || first === '--token') ? first : '--help';
+			const example = raw.length === 1 && (first === '--device' || first === '--token' || first === '--check-auth') ? first : '--help';
 			global.console.error(`${message} For example:\n  ${cliInvocation()} --service crunchy ${example}`);
 		}
 		process.exitCode = 1;
@@ -41,7 +41,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const status = statusInvocation(raw);
 	const authStatus = statusInvocation(raw, '--check-auth');
 	if (status === 'invalid' || authStatus === 'invalid') {
-		console.error(`${authStatus === 'invalid' ? '--check-auth' : '--check-status'} requires only --service crunchy and optional --debug`);
+		console.error(authStatus === 'invalid' ? '--check-auth requires only --service crunchy' : '--check-status requires only --service crunchy and optional --debug');
 		process.exitCode = 1;
 		return;
 	}

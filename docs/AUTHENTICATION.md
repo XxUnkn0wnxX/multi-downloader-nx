@@ -67,6 +67,8 @@ aniDL.exe --service crunchy --device android
 1. Enter your Crunchyroll email and password in the sign-in window. AniDL handles the return from Crunchyroll automatically.
 2. Wait for your account details and “Signed in with Android phone. Session saved.”
 
+[![Android phone sign-in preview in a local CLI build](imgs/cli/cr-login-android.png)](imgs/cli/cr-login-android.png)
+
 **Phone settings warning?** Check for a newer build. If you report the warning, share only the setting names. To continue with [Android TV](#android-tv) or [a browser cookie](#browser-cookie), use the [single-login commands](GET-STARTED.md#if-you-signed-in-with-one-method).
 
 <a id="browser-cookie"></a>
@@ -144,7 +146,7 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update the saved session data in `config/cr_token.yml`. AniDL prints when it tries a refresh and gives the sign-in command for missing or rejected sessions. Temporary errors are reported as unverified.
+From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL reports each attempt and retries temporary refresh failures up to three attempts total, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
 <details>
 <summary>🪟 Windows — Command Prompt</summary>

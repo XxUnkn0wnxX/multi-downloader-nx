@@ -834,7 +834,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'check-auth',
 		describe: 'Refresh and check the saved Crunchyroll Android TV, Android phone and web sign-ins',
 		docDescribe:
-			'CLI-only action. Use `--service crunchy --check-auth` to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.',
+			'Standalone CLI action. Use `--service crunchy --check-auth` without other options to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.',
 		group: 'util',
 		service: ['crunchy'],
 		type: 'boolean',
@@ -1022,8 +1022,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'fsRetryTime',
 		describe: 'Set the time the downloader waits before retrying if an error while writing the file occurs',
-		docDescribe:
-			'Wait this many seconds before the built-in downloader retries a failed media-file write. The optional aria2c backend stops on a failed write and uses the last saved checkpoint when you rerun the download.',
+		docDescribe: 'Wait this many seconds before retrying a failed media-file write. The built-in and aria2c downloaders retry only when the last saved batch is intact.',
 		group: 'dl',
 		service: ['all'],
 		type: 'number',

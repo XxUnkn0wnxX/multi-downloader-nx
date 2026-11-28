@@ -781,6 +781,42 @@ async function retryProbe({ failClose = false, stallObserved = false, unsupporte
 }
 {
 	const abort = new AbortController();
+	let finishAuth;
+	let startAuth;
+	let playbackStarted = false;
+	const refreshing = new Promise((resolve) => {
+		finishAuth = resolve;
+	});
+	const started = new Promise((resolve) => {
+		startAuth = resolve;
+	});
+	const run = discoverVideoCandidates({
+		sources: [sources[0]],
+		requested: ['EN'],
+		ordinal: 1,
+		ignoreTiming: false,
+		debug: false,
+		headers: {},
+		signal: abort.signal,
+		req: {},
+		authorize: () => {
+			startAuth();
+			return refreshing;
+		},
+		acquire: async () => {
+			playbackStarted = true;
+		},
+		close: async () => assert.fail('authorization has no playback lease to close')
+	});
+	await started;
+	abort.abort();
+	assert.equal((await run).status, 'cancelled');
+	finishAuth();
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(playbackStarted, false);
+}
+{
+	const abort = new AbortController();
 	let reveal,
 		closed = 0;
 	const completion = new Promise((resolve) => {

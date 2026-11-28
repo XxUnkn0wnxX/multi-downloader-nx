@@ -320,7 +320,7 @@ export function statusInvocation(argv: string[], flag: '--check-status' | '--che
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === flag) status++;
-		else if (arg === '--debug') continue;
+		else if (arg === '--debug' && flag === '--check-status') continue;
 		else if (arg === '--service' && argv[i + 1] === 'crunchy') {
 			service++;
 			i++;
@@ -337,13 +337,12 @@ const appArgv = (
 	isGUI = false
 ) => {
 	if (argvC) return argvC;
-	if (!isGUI) {
-		const raw = process.argv.slice(2);
-		for (const flag of ['--check-status', '--check-auth'] as const) {
-			if (statusInvocation(raw, flag) === 'invalid') throw new Error(`${flag} requires only --service crunchy and optional --debug`);
-		}
-	}
-	const argv = getCommander(cfg, isGUI, !isGUI, currentCliService(isGUI));
+	const raw = process.argv.slice(2);
+	const authStatus = isGUI ? 'none' : statusInvocation(raw, '--check-auth');
+	if (authStatus === 'invalid') throw new Error('--check-auth requires only --service crunchy');
+	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error('--check-status requires only --service crunchy and optional --debug');
+	const defaults = authStatus === 'valid' ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
+	const argv = getCommander(defaults, isGUI, !isGUI, currentCliService(isGUI));
 	argv.parse(processArgv(argv, !isGUI).argv);
 	const parsed = argv.opts() as ArgvType;
 	if (!isGUI) validateServiceOptions(argv, parsed.service);
@@ -352,8 +351,10 @@ const appArgv = (
 		process.exit(0);
 	}
 
-	normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
-	normalizeCC(parsed, isGUI);
+	if (authStatus !== 'valid') {
+		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
+		normalizeCC(parsed, isGUI);
+	}
 	normalizeParsed(argv, parsed);
 	markActionSelection(argv, parsed, isGUI);
 
