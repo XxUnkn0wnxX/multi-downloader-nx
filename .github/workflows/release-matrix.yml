@@ -92,8 +92,8 @@ jobs:
               uses: actions/cache/restore@v6
               with:
                   path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
-                  key: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/config/crunchyroll-signin-runtimes.json') }}-release
-                  restore-keys: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/config/crunchyroll-signin-runtimes.json') }}-
+                  key: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/modules/crunchyroll-signin-runtimes.json') }}-release
+                  restore-keys: fork-electron-archives-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/modules/crunchyroll-signin-runtimes.json') }}-
             - name: Install and prepare CLI once
               working-directory: source
               run: |

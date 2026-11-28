@@ -143,7 +143,7 @@ jobs:
               uses: actions/cache/restore@v6
               with:
                   path: ${{ runner.temp }}/anidl-crunchy-archives/*.zip
-                  key: fork-electron-archives-v1-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-${{ hashFiles('config/crunchyroll-signin-runtimes.json') }}-${{ inputs.cli_target }}
+                  key: fork-electron-archives-v1-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-${{ hashFiles('modules/crunchyroll-signin-runtimes.json') }}-${{ inputs.cli_target }}
             - run: pnpm install --frozen-lockfile
             - run: pnpm run prebuild-cli --skip-signin-runtime
             - name: Package selected CLI

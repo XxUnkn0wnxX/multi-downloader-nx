@@ -1845,7 +1845,7 @@ try {
 		const packagedExecutable = path.join(home, 'portable', 'aniDL');
 		const helper = path.join(path.dirname(packagedExecutable), 'crunchyroll-phone-signin.cjs');
 		const processFixture = { env: {}, platform: 'darwin', arch: 'x64', pkg: {}, execPath: packagedExecutable, stdout: { write() {} } };
-		const releases = require('../config/crunchyroll-signin-runtimes.json');
+		const releases = require('../modules/crunchyroll-signin-runtimes.json');
 		const key = `${releases.macOS.version}-darwin-x64`;
 		const verified = 'verified-archive-fixture';
 		const digest = createHash('sha256').update(verified).digest('hex');
@@ -1856,7 +1856,7 @@ try {
 			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 			(id) => {
 				if (id === 'node:os') return { homedir: () => home, release: () => '20.6.0' };
-				if (id === '../config/crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest } };
+				if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256: { ...releases.sha256, [key]: digest } };
 				if (id === 'node:child_process')
 					return {
 						execFile: (_executable, args, _options, callback) => {
@@ -1901,7 +1901,7 @@ try {
 		assert.equal(fs.readFileSync(bundled, 'utf8'), 'corrupt bundled fixture');
 	});
 	await test('CLI packaging stages target Electron ZIPs and revalidates a restored cache', async () => {
-		const releases = require('../config/crunchyroll-signin-runtimes.json');
+		const releases = require('../modules/crunchyroll-signin-runtimes.json');
 		const home = fs.mkdtempSync(path.join(work, 'phone-build-'));
 		const cache = path.join(home, 'archive-cache');
 		const sha256 = Object.fromEntries(Object.keys(releases.sha256).map((key) => [key, createHash('sha256').update(key).digest('hex')]));
@@ -1910,7 +1910,7 @@ try {
 		const runtime = compile(
 			path.join(root, 'modules/module.crunchy-phone-runtime.ts'),
 			(id) => {
-				if (id === '../config/crunchyroll-signin-runtimes.json') return { ...releases, sha256 };
+				if (id === './crunchyroll-signin-runtimes.json') return { ...releases, sha256 };
 				if (id === 'node:os') return { homedir: () => home, release: () => darwin };
 				return require(id);
 			},

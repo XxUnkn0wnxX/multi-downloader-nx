@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import releases from '../config/crunchyroll-signin-runtimes.json';
+import releases from './crunchyroll-signin-runtimes.json';
 
 const exec = promisify(execFile);
 const launchEnv = { ...process.env };
