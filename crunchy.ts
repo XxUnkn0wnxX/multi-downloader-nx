@@ -1574,6 +1574,35 @@ export default class Crunchy implements ServiceClass {
 		return origin === domain.cr_www || origin === domain.cr_playback ? this.playbackHeaders(auth) : { quietDebug: true, redirect: 'manual' };
 	}
 
+	private playbackMetadata(stream: CrunchyPlayStream, selectedLocale?: CrunchyPlayStream['audioLocale']): PlaybackData['meta'] {
+		return {
+			audio_locale: selectedLocale || stream.audioLocale,
+			bifs: [stream.bifs],
+			captions: stream.captions ?? {},
+			closed_captions: stream.captions ?? {},
+			media_id: stream.assetId,
+			subtitles: stream.subtitles ?? {},
+			versions: stream.versions
+		};
+	}
+
+	private subtitleTracks(meta: PlaybackData['meta'], includeCaptions: boolean) {
+		const subtitles = Object.values(meta.subtitles ?? {}).map((item) => {
+			const locale = langsData.fixAndFindCrLC(item.language);
+			return { ...item, isCC: false, locale, language: locale.locale };
+		});
+		const captions = (includeCaptions ? Object.values(meta.closed_captions ?? {}) : []).map((item) => {
+			const locale = langsData.fixAndFindCrLC(item.language);
+			return { ...item, isCC: true, locale, language: locale.locale };
+		});
+		const audioLocale = langsData.fixLanguageTag(meta.audio_locale as string);
+		const knownAudioLocale = !!audioLocale && audioLocale !== 'und' && langsData.languages.some((language) => language.cr_locale === audioLocale && language.code !== 'und');
+		return langsData.sortSubtitles(subtitles.concat(captions), 'language').map((item) => ({
+			...item,
+			isSigns: !item.isCC && knownAudioLocale && audioLocale === langsData.fixLanguageTag(item.locale.cr_locale || '')
+		}));
+	}
+
 	private deviceHeaders(): Record<string, string> {
 		return this.sessionHeaders(this.token);
 	}
@@ -3961,15 +3990,8 @@ export default class Crunchy implements ServiceClass {
 						hardsub_locale: ''
 					};
 				}
-				pbData.meta = {
-					audio_locale: videoStream.audioLocale,
-					bifs: [videoStream.bifs],
-					captions: videoStream.captions,
-					closed_captions: videoStream.captions,
-					media_id: videoStream.assetId,
-					subtitles: videoStream.subtitles,
-					versions: videoStream.versions
-				};
+				const selectedLocale = routing.offline ? (currentVersion?.audio_locale || mMeta.lang?.cr_locale) as CrunchyPlayStream['audioLocale'] | undefined : undefined;
+				pbData.meta = this.playbackMetadata(videoStream, selectedLocale);
 				pbData.vpb[`adaptive_${options.vstream}_${videoStream.url.includes('m3u8') ? 'hls' : 'dash'}_drm`] = {
 					...derivedPlaystreams
 				};
@@ -4025,15 +4047,7 @@ export default class Crunchy implements ServiceClass {
 							hardsub_locale: ''
 						};
 					}
-					pbData.meta = {
-						audio_locale: audioStream.audioLocale,
-						bifs: [audioStream.bifs],
-						captions: audioStream.captions,
-						closed_captions: audioStream.captions,
-						media_id: audioStream.assetId,
-						subtitles: audioStream.subtitles,
-						versions: audioStream.versions
-					};
+					pbData.meta = this.playbackMetadata(audioStream);
 					pbData.apb[`adaptive_${options.astream}_${audioStream.url.includes('m3u8') ? 'hls' : 'dash'}_drm`] = {
 						...derivedPlaystreams
 					};
@@ -4936,39 +4950,13 @@ export default class Crunchy implements ServiceClass {
 					(pbData.meta.subtitles && Object.values(pbData.meta.subtitles).length) ||
 					(pbData.meta.closed_captions && Object.values(pbData.meta.closed_captions).length > 0)
 				) {
-					const subsData = Object.values(pbData.meta.subtitles);
-					const capsData = options.CC === false ? [] : Object.values(pbData.meta.closed_captions);
-					const subsDataMapped = subsData
-						.map((s) => {
-							const subLang = langsData.fixAndFindCrLC(s.language);
-							return {
-								...s,
-								isCC: false,
-								locale: subLang,
-								language: subLang.locale
-							};
-						})
-						.concat(
-							capsData.map((s) => {
-								const subLang = langsData.fixAndFindCrLC(s.language);
-								return {
-									...s,
-									isCC: true,
-									locale: subLang,
-									language: subLang.locale
-								};
-							})
-						);
-					const subsArr = langsData.sortSubtitles<(typeof subsDataMapped)[0]>(subsDataMapped, 'language');
-					const audioLocale = langsData.fixLanguageTag(pbData.meta.audio_locale as string);
-					const knownAudioLocale = !!audioLocale && audioLocale !== 'und' && langsData.languages.some((language) => language.cr_locale === audioLocale && language.code !== 'und');
+					const subsArr = this.subtitleTracks(pbData.meta, options.CC !== false);
 					for (const subsIndex in subsArr) {
 						const subsItem = subsArr[subsIndex];
 						const langItem = subsItem.locale;
 						const sxData: Partial<sxItem> = {};
 						sxData.language = langItem;
-						const subtitleLocale = langsData.fixLanguageTag(langItem.cr_locale || '');
-						const isSigns = !subsItem.isCC && knownAudioLocale && audioLocale === subtitleLocale;
+						const isSigns = subsItem.isSigns;
 						const isCC = subsItem.isCC;
 						sxData.file = langsData.subsFile(fileName as string, subsIndex, langItem, isCC, options.ccTag, isSigns, subsItem.format);
 						if (path.isAbsolute(sxData.file)) {
