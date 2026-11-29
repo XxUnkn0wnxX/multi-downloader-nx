@@ -72,6 +72,10 @@ Match the setting named in the warning to the sign-in method.
 
 Crunchyroll reports `invalid_client` for a rejected app client. HIDIVE can report `invalid_api_key`. A plain HTTP 401 can also mean an expired login. Report the service, setting names and stage that failed. Keep the values private. [Crunchyroll sign-in maintenance notes](CRUNCHYROLL-AUTH.md)
 
+### Provider endpoint research
+
+See the shortlist of provider routes that could be added to AniDL. [Alternative provider endpoints](ALTERNATIVE-ENDPOINTS.md)
+
 ## Update the CLI docs
 
 Edit the README, getting-started guide and sign-in guide directly. Link cropped CLI screenshots from `imgs/cli/` relative to the guide. Use relative links for repository files and keep upstream issue and commit links pointed at upstream.
