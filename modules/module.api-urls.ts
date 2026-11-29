@@ -32,6 +32,8 @@ export type APIType = {
 	browse_all_series: string;
 	streaming_sessions: string;
 	drm_widevine: string;
+	drm_widevine_offline: string;
+	drm_widevine_offline_backup: string;
 	drm_playready: string;
 
 	// CMS bucket and authorization
@@ -88,6 +90,8 @@ const api: APIType = {
 	browse_all_series: `${domain.cr_www}/content/v2/discover/browse`,
 	streaming_sessions: `${domain.cr_playback}/v1/sessions/streaming`,
 	drm_widevine: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/widevine`,
+	drm_widevine_offline: `${domain.cr_www}/license/v1/download/license/widevine?specConform=true`,
+	drm_widevine_offline_backup: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/download/license/widevine?specConform=true`,
 	drm_playready: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/playReady`,
 
 	// CMS bucket and authorization

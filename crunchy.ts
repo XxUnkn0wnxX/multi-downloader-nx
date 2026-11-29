@@ -4618,7 +4618,7 @@ export default class Crunchy implements ServiceClass {
 							if (routing.offline && (videoAuth.session.account_id !== offlineLease!.accountId || videoAuth.session.device_id !== offlineLease!.deviceId)) {
 								console.error('Offline license owner changed'); return undefined;
 							}
-							const license = routing.offline ? `${domain.cr_www}/license/v1/download/license/widevine?specConform=true` : cdm === 'widevine' ? api.drm_widevine : api.drm_playready;
+							const streamingLicense = cdm === 'widevine' ? api.drm_widevine : api.drm_playready;
 							const keyHeaders = (token: string, owner: PlaybackAuth) => ({
 								...this.sessionHeaders(owner.session),
 								Authorization: `Bearer ${owner.session.access_token}`,
@@ -4636,8 +4636,8 @@ export default class Crunchy implements ServiceClass {
 								const headers = keyHeaders(token, owner);
 								try {
 									const keys = routing.offline
-										? await getOfflineKeysWVD(pssh, license, headers, offlineSignal, recordFailure)
-										: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, license, headers, recordFailure);
+										? await getOfflineKeysWVD(pssh, api.drm_widevine_offline, headers, offlineSignal, recordFailure, api.drm_widevine_offline_backup)
+										: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, streamingLicense, headers, recordFailure);
 									const usable = keys.filter((key) => key?.kid && key.key);
 									if (usable.length) {
 										console.info(`${backend} ${track} license accepted.`);

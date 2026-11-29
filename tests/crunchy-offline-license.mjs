@@ -12,16 +12,20 @@ const events = [];
 let body = Buffer.from('synthetic-license');
 let type = 'application/octet-stream';
 let status = 200;
+let backupStatus = 200;
+let responseHeaders = {};
 let parseFailure = false;
 let stalled = false;
+let sessionCount = 0;
 const syntheticKey = { kid: 'synthetic-key-id', key: 'synthetic-key' };
 const fakeWidevine = {
 	createSession(pssh, mode) {
-		events.push({ kind: 'session', pssh: pssh.toString(), mode });
+		const id = ++sessionCount;
+		events.push({ kind: 'session', id, pssh: pssh.toString(), mode });
 		return {
-			generateChallenge: () => Buffer.from('synthetic-challenge'),
+			generateChallenge: () => Buffer.from(`synthetic-challenge-${id}`),
 			parseLicense(license) {
-				events.push({ kind: 'parse', length: license.length });
+				events.push({ kind: 'parse', id, length: license.length });
 				if (parseFailure) throw new Error('synthetic invalid license');
 				return [syntheticKey, undefined];
 			}
@@ -37,13 +41,14 @@ const deps = {
 	},
 	path,
 	'./module.cfg-loader': { workingDir: '/synthetic' },
-	'./log': { console: { error() {} } },
+	'./log': { console: { error() {}, info() {} } },
 	'./module.fetch': {
 		Req: class {
 			async getData(url, options) {
 				events.push({ kind: 'request', url, options });
 				if (stalled) return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('synthetic cancellation')), { once: true }));
-				return { ok: status === 200, res: new Response(body, { status, headers: { 'content-type': type } }) };
+				const responseStatus = url === backup ? backupStatus : status;
+				return { ok: responseStatus === 200, res: new Response(body, { status: responseStatus, headers: { 'content-type': type, ...responseHeaders } }) };
 			}
 		}
 	},
@@ -58,13 +63,14 @@ vm.runInNewContext(code, { module, exports: module.exports, require: (id) => dep
 const { getOfflineKeysWVD, getKeysWVD } = module.exports;
 const pssh = Buffer.from('synthetic-pssh').toString('base64');
 const url = 'https://www.example.test/license/v1/download/license/widevine?specConform=true';
+const backup = 'https://license.example.test/v1/download/license/widevine?specConform=true';
 const headers = {
 	Authorization: 'Bearer synthetic-account-token',
 	'x-cr-content-id': 'synthetic-content',
 	'x-cr-video-token': 'synthetic-download-token',
 	'content-type': 'application/octet-stream'
 };
-const keys = await getOfflineKeysWVD(pssh, url, headers);
+const keys = await getOfflineKeysWVD(pssh, url, headers, undefined, undefined, backup);
 assert.equal(keys.length, 1);
 assert.equal(keys[0], syntheticKey);
 assert.equal(events[0].mode, 2);
@@ -79,18 +85,56 @@ assert.equal(request.options.headers['x-cr-video-token'], 'synthetic-download-to
 assert.equal(request.options.headers.Accept, 'application/octet-stream');
 assert.equal(request.options.headers['Content-Type'], 'application/octet-stream');
 assert.equal(Object.keys(request.options.headers).filter((name) => name.toLowerCase() === 'content-type').length, 1);
-assert.equal(Buffer.from(request.options.body).toString(), 'synthetic-challenge');
+assert.equal(Buffer.from(request.options.body).toString(), 'synthetic-challenge-1');
+assert.equal(events.filter((event) => event.kind === 'request').length, 1);
 events.length = 0;
 type = 'text/html';
 const failures = [];
 const recordFailure = (reason) => failures.push(reason);
-assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure)).length, 0);
+assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure, backup)).length, 0);
 assert.match(failures.at(-1), /did not return a binary license/);
 assert(!events.some((event) => event.kind === 'parse'));
+assert.equal(events.filter((event) => event.kind === 'request').length, 1);
 type = 'application/octet-stream';
-status = 429;
-assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure)).length, 0);
-assert.match(failures.at(-1), /HTTP 429/);
+for (const [primaryStatus, primaryHeaders] of [
+	[401, {}],
+	[403, {}],
+	[429, {}],
+	[503, { 'retry-after': '60' }],
+	[503, { 'cf-mitigated': 'challenge' }]
+]) {
+	events.length = 0;
+	status = primaryStatus;
+	responseHeaders = primaryHeaders;
+	assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure, backup)).length, 0);
+	assert.match(failures.at(-1), new RegExp(`HTTP ${primaryStatus}`));
+	assert.equal(events.filter((event) => event.kind === 'request').length, 1);
+}
+responseHeaders = {};
+for (const gatewayStatus of [502, 503, 504]) {
+	events.length = 0;
+	status = gatewayStatus;
+	assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure, backup))[0], syntheticKey);
+	const [primaryRequest, backupRequest] = events.filter((event) => event.kind === 'request');
+	assert.equal(events.filter((event) => event.kind === 'request').length, 2);
+	assert.equal(primaryRequest.url, url);
+	assert.equal(backupRequest.url, backup);
+	assert.deepEqual({ ...backupRequest.options.headers }, { ...primaryRequest.options.headers });
+	assert.equal(backupRequest.options.requireHttp2, true);
+	assert.equal(backupRequest.options.redirect, 'manual');
+	assert.equal(backupRequest.options.signal, primaryRequest.options.signal);
+	assert.notDeepEqual(backupRequest.options.body, primaryRequest.options.body);
+	const [primarySession, backupSession] = events.filter((event) => event.kind === 'session');
+	assert.equal(primarySession.mode, 2);
+	assert.equal(backupSession.mode, 2);
+	assert.equal(events.find((event) => event.kind === 'parse').id, backupSession.id);
+}
+events.length = 0;
+backupStatus = 503;
+assert.equal((await getOfflineKeysWVD(pssh, url, headers, undefined, recordFailure, backup)).length, 0);
+assert.match(failures.at(-1), /HTTP 503/);
+assert.equal(events.filter((event) => event.kind === 'request').length, 2);
+backupStatus = 200;
 status = 200;
 body = Buffer.alloc(2 * 1024 * 1024 + 1, 1);
 assert.equal((await getOfflineKeysWVD(pssh, url, headers)).length, 0);
@@ -108,7 +152,7 @@ assert.equal((await getOfflineKeysWVD(pssh, url, headers, cancelled.signal)).len
 assert.equal(events.length, 0, 'a cancelled license does not make a request');
 const controller = new AbortController();
 stalled = true;
-const pending = getOfflineKeysWVD(pssh, url, headers, controller.signal);
+const pending = getOfflineKeysWVD(pssh, url, headers, controller.signal, undefined, backup);
 controller.abort();
 assert.equal((await pending).length, 0);
 assert.equal(events.filter((event) => event.kind === 'request').length, 1, 'a cancelled license is not retried');

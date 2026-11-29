@@ -161,7 +161,8 @@ export async function getOfflineKeysWVD(
 	licenseServer: string,
 	authData: Record<string, string>,
 	signal?: AbortSignal,
-	onFailure?: LicenseFailure
+	onFailure?: LicenseFailure,
+	backupServer?: string
 ): Promise<KeyContainer[]> {
 	const fail = (reason: string): KeyContainer[] => {
 		onFailure?.(reason);
@@ -170,6 +171,7 @@ export async function getOfflineKeysWVD(
 	if (signal?.aborted) return fail('cancelled');
 	if (!pssh) return fail('Widevine manifest data is missing');
 	if (!canDecrypt || !widevine) return fail('Widevine CDM is unavailable');
+	const client = widevine;
 	const limit = 2 * 1024 * 1024;
 	const chunks: Uint8Array[] = [];
 	const timeout = AbortSignal.timeout(15000);
@@ -180,22 +182,42 @@ export async function getOfflineKeysWVD(
 	try {
 		const request = getReq();
 		debug = !!request.argv?.debug;
-		const session = widevine.createSession(Buffer.from(pssh, 'base64'), LicenseType.OFFLINE);
-		const challenge = session.generateChallenge();
 		const headers = Object.fromEntries(Object.entries(authData).filter(([name]) => !['accept', 'content-type'].includes(name.toLowerCase())));
-		failure = 'the license request could not be completed';
-		if (debug) console.debug(`[DEBUG] Offline license POST ${licenseServer}, ${challenge.byteLength} challenge bytes`);
-		const response = await request.getData(licenseServer, {
-			method: 'POST',
-			body: challenge,
-			headers: { ...headers, Accept: 'application/octet-stream', 'Content-Type': 'application/octet-stream' },
-			requireHttp2: true,
-			redirect: 'manual',
-			quietDebug: true,
-			quietErrors: true,
-			skipErrorBody: true,
-			signal: requestSignal
-		});
+		const requestLicense = async (server: string) => {
+			failure = 'Widevine rejected the license challenge';
+			const session = client.createSession(Buffer.from(pssh, 'base64'), LicenseType.OFFLINE);
+			const challenge = session.generateChallenge();
+			failure = 'the license request could not be completed';
+			if (debug) console.debug(`[DEBUG] Offline license POST ${server}, ${challenge.byteLength} challenge bytes`);
+			const response = await request.getData(server, {
+				method: 'POST',
+				body: challenge,
+				headers: { ...headers, Accept: 'application/octet-stream', 'Content-Type': 'application/octet-stream' },
+				requireHttp2: true,
+				redirect: 'manual',
+				quietDebug: true,
+				quietErrors: true,
+				skipErrorBody: true,
+				signal: requestSignal
+			});
+			return { session, response };
+		};
+		let { session, response } = await requestLicense(licenseServer);
+		const primary = response.res ?? response.error?.res;
+		if (
+			backupServer &&
+			!requestSignal.aborted &&
+			!response.ok &&
+			primary &&
+			[502, 503, 504].includes(primary.status) &&
+			!primary.headers.has('retry-after') &&
+			!primary.headers.has('cf-mitigated')
+		) {
+			await primary.body?.cancel().catch(() => {});
+			if (requestSignal.aborted) return fail(signal?.aborted ? 'cancelled' : 'the license request timed out');
+			console.info(`Offline license gateway returned HTTP ${primary.status}. Trying the backup proxy.`);
+			({ session, response } = await requestLicense(backupServer));
+		}
 		if (debug && response.res) {
 			const { status, statusText, headers } = response.res;
 			console.debug(
