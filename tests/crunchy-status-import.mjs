@@ -232,7 +232,11 @@ for (const [service, label, foreignArchive] of [
 }
 
 await run(['--service', 'crunchy', '--check-status', '--help']);
-await run(['--service', 'crunchy', '--check-auth', '--debug'], { exactMessage: '--check-auth requires only --service crunchy' });
+for (const service of ['crunchy', 'hidive']) {
+	await run(['--service', service, '--check-auth', '--debug'], {
+		exactMessage: 'Use --service crunchy --check-auth or --service hidive --check-auth without other options.'
+	});
+}
 await run(['--service', 'crunchy', '--check-auth'], { defaults: 'dubLang: [fixture-invalid]\nthreads: 20\n', authReport: true });
 for (const args of [
 	['--service', 'crunchy', '--device'],
