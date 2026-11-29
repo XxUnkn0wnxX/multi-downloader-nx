@@ -22,6 +22,8 @@ node lib/index.js --help
 
 On supported platforms, `pnpm run prebuild-cli` stages the verified Crunchyroll Electron ZIP directly in `lib/`. Local builds reuse verified downloads from `.tmp/electron-archives/` in the checkout. Set `ANIDL_CRUNCHY_ARCHIVE_CACHE` to an absolute path to share that build cache. The `build-*-cli` scripts stage the target ZIP directly in the package destination; the ZIP is separate from the extracted runtime in `electron-runtime/`. Alpine packages have no desktop sign-in archive.
 
+For first-time sign-in on Windows, we use the built-in ZIP support in Windows PowerShell 5.0 or newer (`Expand-Archive`). macOS uses `/usr/bin/ditto`, and glibc Linux uses `unzip` from `PATH`.
+
 The compiled CLI defaults to `lib/config/` for settings and saved sign-ins and `lib/videos/` for downloads. Before signing in or downloading, set `contentDirectory` to the absolute path of a persistent folder outside `lib/`. Keep the variable set whenever you run the compiled CLI with that data.
 
 - **Linux and macOS** — `export contentDirectory="$HOME/anidl-data"`
