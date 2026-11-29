@@ -1664,6 +1664,13 @@ function selectedVideoRows() {
 		);
 }
 assert.equal(await service.downloadEpisode(mediaData, mediaOptions), true);
+assert(!mediaLogs.some(([message]) => /^Skipping (?:audio|video) download/.test(message)), 'internal passes do not report an episode-level track skip');
+assert(mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
+const videoPlaylists = mediaLogs.filter(([message]) => String(message).startsWith('Video Playlists URL:'));
+const audioPlaylists = mediaLogs.filter(([message]) => String(message).startsWith('Audio Playlists URL:'));
+assert.equal(videoPlaylists.length, 1);
+assert.equal(audioPlaylists.length, 1);
+assert(String(videoPlaylists[0][1]).includes('/JA/1/clean/dash/'), 'video playlist output names the selected legacy manifest');
 assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available Video Qualities:')).length, 1);
 const compactGlobalQualities = String(mediaLogs.find((entry) => String(entry[0]).startsWith('Available Video Qualities:'))[0]);
 assert(compactGlobalQualities.includes('[3]') && compactGlobalQualities.includes('[5]'), 'current rows retain their original indices when compact display leaves gaps');
@@ -2170,6 +2177,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).includes('Forced video
 assert(!mediaLogs.some((entry) => String(entry[0]).includes('[Notice: falling back')));
 resetGlobal({ mismatch: true });
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, noaudio: true }), true);
+assert.equal(mediaLogs.filter(([message]) => message === 'Skipping audio download...').length, 1, 'a genuine audio skip is reported once');
 assert.equal(downloads.length, 1);
 assert.equal(licenseCalls.length, 1);
 assert(downloads[0].m3u8json.segments[0].uri.includes('/JA/1/'));
@@ -2178,6 +2186,10 @@ const noaudioQualityList = mediaLogs.find((entry) => String(entry[0]).startsWith
 if (noaudioQualityList) assert(!String(noaudioQualityList[0]).includes('<-- Selected'));
 assert(!mediaLogs.some((entry) => String(entry[0]).includes('Audio Server:')));
 assert(!mediaLogs.some((entry) => String(entry[0]).includes('Selected audio:')));
+resetGlobal();
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, novids: true, qall: false }), true);
+assert.equal(downloads.length, 1);
+assert.equal(mediaLogs.filter(([message]) => message === 'Skipping video download...').length, 1, 'a genuine video skip is reported once');
 resetGlobal({ lateMismatch: true });
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions }), false);
 assert.equal(downloads.length, 1);
@@ -2296,6 +2308,7 @@ assert.equal(archiveWrites.length, 0);
 assert.equal(muxCalls.length, 0);
 resetGlobal();
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, dryRun: true }), true);
+assert(!mediaLogs.some(([message]) => message === 'Downloading...'), 'a preview never announces a download');
 assert.equal(downloads.length, 0);
 assert.equal(licenseCalls.length, 0);
 assert.equal(archiveWrites.length, 0);

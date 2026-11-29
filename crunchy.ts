@@ -3323,6 +3323,7 @@ export default class Crunchy implements ServiceClass {
 							}
 							return { videoResult, pass };
 						};
+						if (options.noaudio && !options.dryRun) console.info('Skipping audio download...');
 						let video = await runVideo(
 							selected,
 							options.q === 0 && discovery.timingFallbackReason
@@ -4410,12 +4411,8 @@ export default class Crunchy implements ServiceClass {
 			let acurStream: undefined | (typeof astreams)[0] = undefined;
 
 			if (!dlFailed) {
-				console.info('Downloading...');
 				vcurStream = vstreams[0];
 				acurStream = astreams[0];
-
-				console.info('Video Playlists URL: %s (%s)', vcurStream.url, vcurStream.type);
-				console.info('Audio Playlists URL: %s (%s)', acurStream.url, acurStream.type);
 			}
 
 			let tsFile = undefined;
@@ -4430,6 +4427,9 @@ export default class Crunchy implements ServiceClass {
 					if (!legacy) { globalPass.selectionLost = true; return undefined; }
 					videoUrl = legacy;
 				}
+				if (!options.dryRun) console.info('Downloading...');
+				if (!options.novids) console.info('Video Playlists URL: %s (%s)', videoUrl, vcurStream.type);
+				if (!options.noaudio) console.info('Audio Playlists URL: %s (%s)', acurStream.url, acurStream.type);
 				const fetchManifest = async (url: string, auth: PlaybackAuth) => {
 					const headers = this.manifestHeaders(url, auth);
 					if (!globalPass) return this.req.getData(url, { ...headers, signal: routing.offline ? acquisitionController.signal : undefined });
@@ -4677,7 +4677,7 @@ export default class Crunchy implements ServiceClass {
 						if (dlVideoOnce && options.dlVideoOnce) {
 							console.info('Already downloaded video, skipping video download...');
 						} else if (options.novids) {
-							console.info('Skipping video download...');
+							if (globalPass?.kind !== 'audio') console.info('Skipping video download...');
 						} else {
 							//Download Video
 							if (!(await verifyOwner(videoAuth, 'Video'))) return undefined;
@@ -4774,7 +4774,7 @@ export default class Crunchy implements ServiceClass {
 							} else {
 								audioDownloaded = true;
 							}
-						} else if (options.noaudio) {
+						} else if (options.noaudio && globalPass?.kind !== 'video') {
 							console.info('Skipping audio download...');
 						}
 
@@ -5482,7 +5482,7 @@ export default class Crunchy implements ServiceClass {
 					console.warn("Can't find urls for subtitles!");
 					options.subdlfailed = true;
 				}
-			} else if (options.dlsubsExplicit && globalPass?.kind === 'video') {
+			} else if (globalPass?.kind === 'video') {
 				console.info('Skipping subtitles during the video-only pass.');
 			} else if (options.dlsubsExplicit && options.nosubs) {
 				console.info('Subtitles will not be downloaded or muxed (--nosubs).');
