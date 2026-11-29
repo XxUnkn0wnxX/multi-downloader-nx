@@ -247,7 +247,9 @@ export async function parse(
 
 			//Find and add audio language if it is found in the MPD
 			let audiolang: LanguageItem;
-			const foundlanguage = findLang(languages.find((a) => a.code === item.language)?.cr_locale ?? 'unknown');
+			const foundlanguage =
+				languages.find((a) => item.language && a.cr_locale?.toLowerCase() === item.language.toLowerCase()) ??
+				findLang(languages.find((a) => a.code === item.language)?.cr_locale ?? 'unknown');
 			if (item.language) {
 				audiolang = foundlanguage;
 			} else {
