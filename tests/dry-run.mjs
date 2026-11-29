@@ -430,7 +430,10 @@ try {
 		const options = hidiveOptions({ dryRun: false, dubLang: ['fra'], dlsubs: ['none'], partsize: 1, fsRetryTime: 0 });
 		const result = await service.downloadMPD(hidiveManifest, [], selectedHidiveEpisode(), options);
 		assert.equal(result.error, false);
-		assert.deepEqual(tracks, [['video', true], ['audio', true]]);
+		assert.deepEqual(tracks, [
+			['video', true],
+			['audio', true]
+		]);
 	});
 
 	await test('HIDIVE episode and single-episode mux failures do not archive completion', async () => {

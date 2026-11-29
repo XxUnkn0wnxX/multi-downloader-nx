@@ -91,7 +91,10 @@ export default class Hidive implements ServiceClass {
 	private token: Record<string, any>;
 	private req: reqModule.Req;
 
-	constructor(private debug = false, readOnly = false) {
+	constructor(
+		private debug = false,
+		readOnly = false
+	) {
 		this.cfg = yamlCfg.loadCfg(readOnly);
 		this.token = yamlCfg.loadNewHDToken();
 		this.req = new reqModule.Req(readOnly);

@@ -268,7 +268,10 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		debugMessages.length = 0;
 		const ordinary = await traceReq.getData(url(h1Port), { signal: AbortSignal.timeout(4000) });
 		assert.equal(await ordinary.res.text(), 'h1-ok');
-		assert(debugMessages.some((line) => line.includes('FETCH OPTIONS')), 'experimental debug preserves the legacy fetch dump');
+		assert(
+			debugMessages.some((line) => line.includes('FETCH OPTIONS')),
+			'experimental debug preserves the legacy fetch dump'
+		);
 		assert(debugMessages.some((line) => line.includes('← HTTP 200')));
 		debugMessages.length = 0;
 		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);

@@ -204,7 +204,10 @@ for (const [method, endpoint, token] of [
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, true);
 	assert.deepEqual(paths(f), [season, refresh, init, season]);
 	assert.deepEqual(f.waits, []);
-	assert.deepEqual(f.requests.map((request) => request.requireHttp2 === true), [false, true, true, false]);
+	assert.deepEqual(
+		f.requests.map((request) => request.requireHttp2 === true),
+		[false, true, true, false]
+	);
 	assert.equal(f.requests[3].headers.Authorization, 'Bearer synthetic-reinitialized');
 }
 for (const token of [{}, { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', guest: true }]) {
@@ -235,7 +238,10 @@ for (const [result, newSignIn] of [
 	assert.equal(await f.service.checkAuth(), false);
 	assert.deepEqual(paths(f), [refresh]);
 	assert.equal(f.saves.length, 0);
-	assert.equal(f.logs.some((line) => line.includes('--service hidive --auth')), newSignIn);
+	assert.equal(
+		f.logs.some((line) => line.includes('--service hidive --auth')),
+		newSignIn
+	);
 }
 {
 	const f = fixture(key, [expired(), { ok: false, error: { name: 'AuthHttp2RequiredError' } }]);

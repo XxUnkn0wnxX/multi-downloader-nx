@@ -38,7 +38,7 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
 
 </details>
 
-The Android TV and Android phone CLI commands in this guide work from Rev7 onward. From Rev9 onward, `--device web` opens a browser sign-in window and `--check-auth` checks saved sign-ins **(Crunchyroll only)**. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS. For earlier revisions, use the guide in the `docs/` folder that came with your archive.
+`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved sign-ins for Crunchyroll and HIDIVE. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
 
 Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 

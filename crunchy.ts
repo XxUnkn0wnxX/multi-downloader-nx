@@ -217,11 +217,20 @@ type OfflineLease = {
 // Phone app choices plus the 1080p route observed in the offline research.
 const OFFLINE_RESOLUTIONS = [360, 480, 720, 1080] as const;
 class OfflineAcquisitionError extends Error {
-	constructor(readonly status?: number, readonly authRejected = false, reason?: string) {
+	constructor(
+		readonly status?: number,
+		readonly authRejected = false,
+		reason?: string
+	) {
 		super(
-			reason ?? (authRejected ? 'Offline acquisition rejected the saved access token' :
-			status === 429 ? 'Offline acquisition rate limited (offline HTTP 429)' :
-			status !== undefined ? `Offline acquisition returned HTTP ${status}` : 'Offline acquisition failed or outcome is unknown')
+			reason ??
+				(authRejected
+					? 'Offline acquisition rejected the saved access token'
+					: status === 429
+						? 'Offline acquisition rate limited (offline HTTP 429)'
+						: status !== undefined
+							? `Offline acquisition returned HTTP ${status}`
+							: 'Offline acquisition failed or outcome is unknown')
 		);
 	}
 }
@@ -965,7 +974,7 @@ export default class Crunchy implements ServiceClass {
 
 		if (!requiredFonts) console.info('Downloading fonts...');
 		const timeout = requiredFonts ? AbortSignal.timeout(15_000) : undefined;
-		const signal = cancellation && timeout ? AbortSignal.any([cancellation, timeout]) : cancellation ?? timeout;
+		const signal = cancellation && timeout ? AbortSignal.any([cancellation, timeout]) : (cancellation ?? timeout);
 		const unavailable = new Set<string>();
 		for (const file of files) {
 			if (cancellation?.aborted) return;
@@ -1240,7 +1249,12 @@ export default class Crunchy implements ServiceClass {
 					onResponse: (response) => {
 						status = response.status;
 					},
-					onRetryableDeviceFailure: slot === 'androidtv' ? () => { retryableDeviceFailure = true; } : undefined
+					onRetryableDeviceFailure:
+						slot === 'androidtv'
+							? () => {
+									retryableDeviceFailure = true;
+								}
+							: undefined
 				});
 			} catch (error) {
 				const transport = authTransportNotice(error);
@@ -1464,7 +1478,7 @@ export default class Crunchy implements ServiceClass {
 						const response = await this.req.getData(url, { ...this.playbackHeaders(video), signal: requestSignal, quietErrors: true, requireHttp2: true });
 						if (debug) {
 							const http = response.res ?? response.error?.res;
-							console.debug(`Offline eligibility ${stage}: ${http ? `HTTP ${http.status} ${http.statusText}` : response.error?.name ?? 'no response'}`);
+							console.debug(`Offline eligibility ${stage}: ${http ? `HTTP ${http.status} ${http.statusText}` : (response.error?.name ?? 'no response')}`);
 						}
 						if (!response.ok || !response.res) {
 							status = response.res?.status ?? response.error?.res?.status;
@@ -1622,7 +1636,7 @@ export default class Crunchy implements ServiceClass {
 							if (debug) {
 								const response = closed.res ?? closed.error?.res;
 								console.debug(
-									`${contentId} ${resolution}p offline session cleanup: ${response ? `HTTP ${response.status} ${response.statusText}` : closed.error?.name ?? 'no response'}`
+									`${contentId} ${resolution}p offline session cleanup: ${response ? `HTTP ${response.status} ${response.statusText}` : (closed.error?.name ?? 'no response')}`
 								);
 							}
 							return closed.ok && (closed.res?.status === 200 || closed.res?.status === 204);
@@ -3003,7 +3017,7 @@ export default class Crunchy implements ServiceClass {
 		const discoveryPause = options.discoveryTimmer;
 		const eligible =
 			!options.novids && !(options as CrunchyMuxOptions).keepAllVideos && options.hslang === 'none' && !!versions?.length && data.data.every((item) => item.versions?.length);
-		const unique = [...new Map((eligible ? versions ?? [] : []).filter((version) => version.guid && version.media_guid).map((version) => [version.guid, version])).values()];
+		const unique = [...new Map((eligible ? (versions ?? []) : []).filter((version) => version.guid && version.media_guid).map((version) => [version.guid, version])).values()];
 		const conflicting = versions?.some((version) =>
 			unique.some((item) => item.guid === version.guid && (item.audio_locale !== version.audio_locale || item.media_guid !== version.media_guid))
 		);
@@ -3019,8 +3033,8 @@ export default class Crunchy implements ServiceClass {
 		const offlineProbeCount = sources.length * OFFLINE_RESOLUTIONS.length;
 		// Each lease may require the acquisition and three manifests. Cleanup counts only toward batch pacing.
 		const offlinePacingMs = perRequestDiscovery
-			? offlineProbeCount * 4 * (discoveryPause ?? (VIDEO_SELECTION_DEFAULTS.qallDiscoveryGapMaxExclusiveMs - 1))
-			: Math.max(0, Math.ceil(offlineProbeCount * 5 / VIDEO_SELECTION_DEFAULTS.discoveryBatchSize) - 1) * (discoveryPause ?? 0);
+			? offlineProbeCount * 4 * (discoveryPause ?? VIDEO_SELECTION_DEFAULTS.qallDiscoveryGapMaxExclusiveMs - 1)
+			: Math.max(0, Math.ceil((offlineProbeCount * 5) / VIDEO_SELECTION_DEFAULTS.discoveryBatchSize) - 1) * (discoveryPause ?? 0);
 		const discoveryBudgetMs = perRequestDiscovery ? VIDEO_SELECTION_DEFAULTS.qallDiscoveryTimeoutMs : VIDEO_SELECTION_DEFAULTS.discoveryTimeoutMs;
 		let offlineUnavailable: string | undefined;
 		if (options.offlineLic) {

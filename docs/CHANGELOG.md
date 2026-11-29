@@ -13,6 +13,7 @@ Changes specific to this fork are grouped below with their implementation commit
 - The CLI runs one command per service at a time. A second command for the same service exits immediately. Different services can run together, and a new command can reclaim the lock after a crash.
 - The built-in downloader uses HTTP/1.1 for Crunchyroll and HIDIVE DASH segments. Crunchyroll account requests and HIDIVE session renewal require HTTP/2. [Provider transport](fork-changes.md#prefer-http2-for-provider-requests)
 - Crunchyroll and HIDIVE can use aria2c for eligible media downloads. `--threads` sets the connection limit per segment and defaults to four. [Install aria2c](GET-STARTED.md#download-tools) · [Connection settings](ARGUMENTS.md#--threads)
+- Crunchyroll reports the playlist used by each track and scopes skip notices to disabled tracks or the relevant pass. Previews report stream selection.
 
 ## 2026-11-28
 

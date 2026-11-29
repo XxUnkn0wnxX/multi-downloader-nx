@@ -193,9 +193,15 @@ const missingResolution = await discoverVideoCandidates({
 	}
 });
 assert.equal(missingResolution.status, 'ok');
-assert.deepEqual(Array.from(missingResolution.entries, (entry) => entry.offlineResolution), [360, 720, 1080]);
+assert.deepEqual(
+	Array.from(missingResolution.entries, (entry) => entry.offlineResolution),
+	[360, 720, 1080]
+);
 assert.deepEqual(openedResolutions, resolutions);
-assert.deepEqual(closedResolutions, resolutions.map((resolution) => `synthetic-${resolution}`));
+assert.deepEqual(
+	closedResolutions,
+	resolutions.map((resolution) => `synthetic-${resolution}`)
+);
 openedResolutions.length = 0;
 const failedCleanup = await discoverVideoCandidates({
 	...multiInput,

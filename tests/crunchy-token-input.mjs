@@ -4149,7 +4149,10 @@ try {
 		};
 		service.getCMStoken = async () => false;
 		assert.equal(await service.refreshToken(), false);
-		assert.deepEqual(calls.map(({ url }) => url), ['https://www.crunchyroll.com/auth/v1/token', 'profile']);
+		assert.deepEqual(
+			calls.map(({ url }) => url),
+			['https://www.crunchyroll.com/auth/v1/token', 'profile']
+		);
 		assert.equal(new URLSearchParams(calls[0].options.body).get('device_id'), 'uuid');
 		assert.equal(new URLSearchParams(calls[0].options.body).get('refresh_token'), 'old');
 		assert.equal(saved.refresh_token, 'rotated');
@@ -4163,7 +4166,10 @@ try {
 				return { ok: false, res: new Response('denied', { status: 403 }) };
 			};
 			assert.equal(await service.refreshToken(), false);
-			assert.deepEqual(calls.map(({ url }) => url), ['https://www.crunchyroll.com/auth/v1/token']);
+			assert.deepEqual(
+				calls.map(({ url }) => url),
+				['https://www.crunchyroll.com/auth/v1/token']
+			);
 		}
 	});
 

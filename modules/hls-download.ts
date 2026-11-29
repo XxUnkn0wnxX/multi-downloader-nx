@@ -217,7 +217,9 @@ class hlsDownload {
 		if (fsp.existsSync(`${fn}`) && !this.data.isResume) {
 			let rwts: string;
 			try {
-				rwts = this.data.override ?? (await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ${hasCheckpoint ? '([y]es/[N]o)' : '([y]es/[N]o/[c]ontinue)'}`, this.data.signal));
+				rwts =
+					this.data.override ??
+					(await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ${hasCheckpoint ? '([y]es/[N]o)' : '([y]es/[N]o/[c]ontinue)'}`, this.data.signal));
 			} catch (error) {
 				if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 				throw error;

@@ -6,7 +6,7 @@ Open a terminal in your extracted AniDL folder. Windows examples use PowerShell;
 
 ## Crunchyroll
 
-🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** From Rev7 onward, use `--service crunchy --device android` **(Crunchyroll only)**. HIDIVE and ADN still use `--auth`.
+🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** Use `--service crunchy --device android`. HIDIVE and ADN use `--auth`.
 
 With the default settings, complete [Android TV sign-in](#android-tv) for video and [Android phone sign-in](#android-phone-or-tablet) for audio. Use the **same Crunchyroll account** both times. Both commands run on your computer.
 
@@ -148,7 +148,7 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-From Rev9 onward, run `--service crunchy --check-auth` by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
+Run `--service crunchy --check-auth` by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

@@ -41,9 +41,7 @@ let traceSequence = 0;
 function traceDestination(address: string): string {
 	const url = URL.parse(address);
 	if (!url || !['http:', 'https:'].includes(url.protocol)) return '(invalid HTTP URL)';
-	const pathname = url.pathname
-		.replace(/(\/v1\/token\/[^/]+\/)[^/]+/i, '$1[redacted]')
-		.replace(/(\/subscriptions\/)[^/]+(?=\/)/i, '$1[redacted]');
+	const pathname = url.pathname.replace(/(\/v1\/token\/[^/]+\/)[^/]+/i, '$1[redacted]').replace(/(\/subscriptions\/)[^/]+(?=\/)/i, '$1[redacted]');
 	const resolution = url.searchParams.get('resolution');
 	return `${url.origin}${pathname}${resolution && /^\d{1,4}$/.test(resolution) ? `?resolution=${resolution}` : ''}${url.search ? ' [query values omitted]' : ''}`;
 }
@@ -166,7 +164,12 @@ export class Req {
 
 		// Debug
 		const trace = this.experimentalHttpTrace
-			? startHttpTrace(method, durl, `${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`, options)
+			? startHttpTrace(
+					method,
+					durl,
+					`${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`,
+					options
+				)
 			: undefined;
 		if (this.debug && !params.quietDebug) {
 			console.debug('[DEBUG] FETCH OPTIONS:');
@@ -248,7 +251,7 @@ export class Req {
 				const code = (cause as { code?: unknown } | undefined)?.code ?? error?.code;
 				const detail = typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? ` (${code})` : '';
 				const stage = receivedResponse ? 'response handling' : 'request';
-				trace(`${stage} failed: ${cause instanceof AuthHttp2RequiredError ? cause.message : error?.name ?? 'unknown error'}${detail}`);
+				trace(`${stage} failed: ${cause instanceof AuthHttp2RequiredError ? cause.message : (error?.name ?? 'unknown error')}${detail}`);
 			}
 			if (params.requireHttp2 && cause instanceof AuthHttp2RequiredError) {
 				if (logRequestErrors) console.error(cause.message);

@@ -44,7 +44,9 @@ const languages = [
 ];
 const deps = {
 	path,
-	'./modules/log': { console: { ...output, info: (message) => messages.push(message), error: (message) => messages.push(message), debug: (message) => debugMessages.push(message) } },
+	'./modules/log': {
+		console: { ...output, info: (message) => messages.push(message), error: (message) => messages.push(message), debug: (message) => debugMessages.push(message) }
+	},
 	'./modules/cdm': { cdm: 'widevine' },
 	'./modules/module.langsData': { languages },
 	'./modules/module.crunchy-video-catalog': {
@@ -53,9 +55,18 @@ const deps = {
 		formatVideoCandidate: () => ''
 	},
 	'./modules/module.crunchy-discovery-scheduler': {
-		DiscoveryScheduler: class { constructor(_calls, _clock, signal) { this.signal = signal; } }
+		DiscoveryScheduler: class {
+			constructor(_calls, _clock, signal) {
+				this.signal = signal;
+			}
+		}
 	},
-	'./modules/module.working-indicator': { WorkingIndicator: class { start() {} stop() {} } },
+	'./modules/module.working-indicator': {
+		WorkingIndicator: class {
+			start() {}
+			stop() {}
+		}
+	},
 	'./modules/module.crunchy-playback-status': {
 		accountBinding: (id) => 'bound-' + id,
 		observePlaybackWait: (directory, binding, response) => {
@@ -131,7 +142,12 @@ const phoneAuth = routing.video;
 const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 {
 	const first = calls.length;
-	for (const [vstream, astream] of [['android', 'android'], ['androidtv', 'androidtv'], ['chrome', 'chrome'], ['androidtv', 'android']]) {
+	for (const [vstream, astream] of [
+		['android', 'android'],
+		['androidtv', 'androidtv'],
+		['chrome', 'chrome'],
+		['androidtv', 'android']
+	]) {
 		const configured = await service.resolveDownloadRouting({ vstream, astream, hslang: 'none' });
 		assert.equal(configured.video.endpoint, vstream);
 		assert.equal(configured.audio.endpoint, astream);
