@@ -23,6 +23,7 @@ export type APIType = {
 	auth: string;
 	me: string;
 	profile: string;
+	subscription_benefits: (externalId: string) => string;
 
 	// Catalog, playback and license endpoints
 	search: string;
@@ -79,13 +80,14 @@ const api: APIType = {
 	auth: `${domain.cr_www}/auth/v1/token`,
 	me: `${domain.cr_www}/accounts/v1/me`,
 	profile: `${domain.cr_www}/accounts/v1/me/profile`,
+	subscription_benefits: (externalId) => `${domain.cr_www}/subs/v1/subscriptions/${encodeURIComponent(externalId)}/benefits`,
 
 	// Catalog, playback and license endpoints
 	search: `${domain.cr_www}/content/v2/discover/search`,
 	content_cms: `${domain.cr_www}/content/v2/cms`,
-	content_music: `${domain.cr_api}/content/v2/music`,
-	browse: `${domain.cr_api}/content/v1/browse`,
-	browse_all_series: `${domain.cr_api}/content/v2/discover/browse`,
+	content_music: `${domain.cr_www}/content/v2/music`,
+	browse: `${domain.cr_www}/content/v1/browse`,
+	browse_all_series: `${domain.cr_www}/content/v2/discover/browse`,
 	streaming_sessions: `${domain.cr_playback}/v1/sessions/streaming`,
 	drm_widevine: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/widevine`,
 	drm_playready: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/playReady`,

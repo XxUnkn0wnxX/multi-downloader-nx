@@ -385,7 +385,7 @@ export default class Crunchy implements ServiceClass {
 			if (limit === undefined) {
 				const me = (await getJson(api.me)) as { external_id?: unknown };
 				if (!me || typeof me.external_id !== 'string' || !me.external_id.trim()) return {};
-				const benefits = await getJson(`https://beta-api.crunchyroll.com/subs/v1/subscriptions/${me.external_id}/benefits`);
+				const benefits = await getJson(api.subscription_benefits(me.external_id));
 				limit = concurrentStreamLimit(benefits);
 				if (limit === undefined) return {};
 				state.capacityCache = { binding, limit };
@@ -557,7 +557,7 @@ export default class Crunchy implements ServiceClass {
 					};
 					const me = await get('account', api.me);
 					if (typeof me?.external_id === 'string' && me.external_id.trim()) {
-						limit = concurrentStreamLimit(await get('benefits', `https://beta-api.crunchyroll.com/subs/v1/subscriptions/${me.external_id}/benefits`));
+						limit = concurrentStreamLimit(await get('benefits', api.subscription_benefits(me.external_id)));
 					}
 					if (limit === undefined) failed = true;
 					const sessions = playbackSessions(await get('sessions', api.streaming_sessions));
@@ -2453,7 +2453,7 @@ export default class Crunchy implements ServiceClass {
 			await this.logObject(i, 2);
 		}
 		// calculate pages
-		const itemPad = parseInt(new URL(newlyAddedResults.__href__, domain.cr_api).searchParams.get('start') as string);
+		const itemPad = parseInt(new URL(newlyAddedResults.__href__, api.browse).searchParams.get('start') as string);
 		const pageCur = itemPad > 0 ? Math.ceil(itemPad / 25) + 1 : 1;
 		const pageMax = Math.ceil(newlyAddedResults.total / 25);
 		console.info(`  Total results: ${newlyAddedResults.total} (Page: ${pageCur}/${pageMax})`);
@@ -3633,7 +3633,7 @@ export default class Crunchy implements ServiceClass {
 				const me = await this.req.getData(api.me, AuthHeaders);
 				if (me.ok && me.res) {
 					const data_me = await me.res.json();
-					const benefits = await this.req.getData(`https://beta-api.crunchyroll.com/subs/v1/subscriptions/${data_me.external_id}/benefits`, AuthHeaders);
+					const benefits = await this.req.getData(api.subscription_benefits(data_me.external_id), AuthHeaders);
 					if (benefits.ok && benefits.res) {
 						const data_benefits = (await benefits.res.json()) as { items: { benefit: string }[] };
 						const limit = concurrentStreamLimit(data_benefits);
