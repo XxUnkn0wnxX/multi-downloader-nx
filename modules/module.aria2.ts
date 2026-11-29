@@ -11,6 +11,7 @@ type Aria2Options = {
 	timeout: number;
 	directory: string;
 	signal?: AbortSignal;
+	trace?: (url: string) => (result: string) => void;
 };
 
 const checkedExecutables = new Map<string, Promise<string[] | undefined>>();
@@ -39,7 +40,10 @@ export function isAria2Url(uri: string): boolean {
 	return !!url && !url.username && !url.password;
 }
 
-export async function downloadAria2Parts(urls: string[], { executable, safeOptions, concurrency, threads, retries, timeout, directory: parent, signal }: Aria2Options): Promise<Buffer[]> {
+export async function downloadAria2Parts(
+	urls: string[],
+	{ executable, safeOptions, concurrency, threads, retries, timeout, directory: parent, signal, trace }: Aria2Options
+): Promise<Buffer[]> {
 	if (signal?.aborted) throw new Error('Media download cancelled.');
 	if (!urls.length || !urls.every(isAria2Url)) throw new Error('Invalid aria2c segment URLs.');
 	const directory = await mkdtemp(join(parent, '.anidl-aria2-'));
@@ -66,6 +70,7 @@ export async function downloadAria2Parts(urls: string[], { executable, safeOptio
 		'--quiet=true'
 	];
 	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/_proxy$/i.test(key)));
+	const transfers: Array<(result: string) => void> = [];
 	try {
 		await new Promise<void>((resolve, reject) => {
 			const child = spawn(executable, args, { env, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
@@ -91,7 +96,10 @@ export async function downloadAria2Parts(urls: string[], { executable, safeOptio
 			});
 			child.stdin.on('error', () => {});
 			if (signal?.aborted) abort();
-			else child.stdin.end(urls.map((uri, index) => `${uri}\n  out=${files[index]}\n`).join(''));
+			else {
+				if (trace) for (const url of urls) transfers.push(trace(url));
+				child.stdin.end(urls.map((uri, index) => `${uri}\n  out=${files[index]}\n`).join(''));
+			}
 		});
 		const parts: Buffer[] = [];
 		for (const file of files) {
@@ -100,7 +108,11 @@ export async function downloadAria2Parts(urls: string[], { executable, safeOptio
 			if (!stats.isFile() || !stats.size) throw new Error('aria2c returned an empty or invalid segment.');
 			parts.push(await readFile(target));
 		}
+		transfers.forEach((finish, index) => finish(`aria2c verified output: ${parts[index].byteLength} bytes`));
 		return parts;
+	} catch (error) {
+		transfers.forEach((finish) => finish(`aria2c batch failed: ${error instanceof Error ? error.message : 'unknown error'}`));
+		throw error;
 	} finally {
 		await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
 	}

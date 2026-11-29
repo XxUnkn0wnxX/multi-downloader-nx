@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import output from 'node:console';
 import { URL } from 'node:url';
 import { Buffer } from 'node:buffer';
+import path from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
 import ts from 'typescript';
 
@@ -30,7 +31,33 @@ const phone = {
 	access_token: 'synthetic-phone-token',
 	refresh_token: 'synthetic-refresh'
 };
+const tv = { ...phone, auth_type: 'device', device_id: 'synthetic-tv', access_token: 'synthetic-tv-token' };
+const web = { ...phone, auth_type: 'web', device_id: 'synthetic-web', access_token: 'synthetic-web-token' };
+let savedSessions = { android: phone, androidtv: tv, web };
+const messages = [];
+const debugMessages = [];
+const recordedWaits = [];
+const languages = [{ code: 'eng', cr_locale: 'en-US' }, { code: 'jpn', cr_locale: 'ja-JP' }];
 const deps = {
+	path,
+	'./modules/log': { console: { ...output, info: (message) => messages.push(message), error: (message) => messages.push(message), debug: (message) => debugMessages.push(message) } },
+	'./modules/cdm': { cdm: 'widevine' },
+	'./modules/module.langsData': { languages },
+	'./modules/module.crunchy-video-catalog': {
+		VIDEO_SELECTION_DEFAULTS: { maxVersions: 32, qallDiscoveryTimeoutMs: 180000, qallDiscoveryGapMaxExclusiveMs: 1101 },
+		formatGroupedVideoQualities: () => '',
+		formatVideoCandidate: () => ''
+	},
+	'./modules/module.crunchy-discovery-scheduler': {
+		DiscoveryScheduler: class { constructor(_calls, _clock, signal) { this.signal = signal; } }
+	},
+	'./modules/module.working-indicator': { WorkingIndicator: class { start() {} stop() {} } },
+	'./modules/module.crunchy-playback-status': {
+		accountBinding: (id) => 'bound-' + id,
+		observePlaybackWait: (directory, binding, response) => {
+			if (response.status === 429) recordedWaits.push({ directory, binding, wait: response.headers.get('retry-after') });
+		}
+	},
 	'./modules/module.api-urls': {
 		api: {
 			me: 'https://api.example.test/me',
@@ -38,9 +65,12 @@ const deps = {
 		},
 		domain: { cr_www: 'https://www.example.test', cr_playback: 'https://play.example.test' }
 	},
-	'./modules/module.cfg-loader': { loadCRSessions: () => ({ sessions: { android: phone } }) },
-	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet' } },
-	'./modules/module.crunchy-session-store': { crunchySessionSlot: (session) => (session.auth_type === 'android' ? 'android' : 'androidtv') },
+	'./modules/module.cfg-loader': { workingDir: '/synthetic', loadCRSessions: () => ({ sessions: savedSessions }) },
+	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet', chrome: 'web' } },
+	'./modules/module.crunchy-cli-auth': { crunchyLoginInstruction: (command) => command },
+	'./modules/module.crunchy-session-store': {
+		crunchySessionSlot: (session) => ({ android: 'android', device: 'androidtv', web: 'web' })[session.auth_type] ?? 'legacy'
+	},
 	'./modules/module.crunchy-video-selection': selection.exports
 };
 const code = ts.transpileModule(fs.readFileSync(new URL('../crunchy.ts', import.meta.url), 'utf8'), {
@@ -96,36 +126,36 @@ assert.equal((await routing.checkOffline('none', controller.signal)).kind, 'unav
 const phoneAuth = routing.video;
 const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 {
-	const handler = Object.create(module.exports.default.prototype);
-	let eligibility = { kind: 'offline', owner: phoneAuth, acquire: async () => {} };
-	let configured = { video: phoneAuth, audio: phoneAuth, checkOffline: async () => { eligibilityChecks++; return eligibility; } };
-	let selectedOptions;
-	let eligibilityChecks = 0;
-	handler.resolvePlaybackRouting = async (options) => {
-		selectedOptions = options;
-		return configured;
-	};
-	const options = { hslang: 'none', vstream: 'android', astream: 'android', novids: false, noaudio: false };
-	const offline = await handler.resolveDownloadRouting(options, true);
-	assert.equal(selectedOptions, options, 'configured sessions are checked with the original selections');
-	assert.equal(offline.offline.kind, 'offline');
-	assert.equal(offline.video, phoneAuth);
-	assert.equal(eligibilityChecks, 1);
-	const hardsub = await handler.resolveDownloadRouting({ ...options, hslang: 'en' }, true);
-	assert.equal(hardsub, configured, 'hardsubs retain the configured play route');
-	assert.equal(await handler.resolveDownloadRouting(options, false), configured, 'requests outside offline discovery keep their configured route');
-	for (const video of [tvAuth, { ...tvAuth, endpoint: 'chrome', slot: 'web' }]) {
-		configured = { ...configured, video, audio: video };
-		assert.equal(await handler.resolveDownloadRouting(options, true), configured);
+	const first = calls.length;
+	for (const [vstream, astream] of [['android', 'android'], ['androidtv', 'androidtv'], ['chrome', 'chrome'], ['androidtv', 'android']]) {
+		const configured = await service.resolveDownloadRouting({ vstream, astream, hslang: 'none' });
+		assert.equal(configured.video.endpoint, vstream);
+		assert.equal(configured.audio.endpoint, astream);
+		assert.equal(configured.offline, undefined);
 	}
-	configured = { ...configured, video: tvAuth, audio: phoneAuth };
-	assert.equal(await handler.resolveDownloadRouting(options, true), configured, 'mixed sessions remain on the configured endpoints');
-	assert.equal(eligibilityChecks, 1, 'ineligible routes never query the phone entitlement');
-	configured = { ...configured, video: phoneAuth, audio: phoneAuth };
-	eligibility = { kind: 'streaming', reason: 'entitlement' };
-	assert.equal(await handler.resolveDownloadRouting(options, true), configured, 'a negative entitlement retains streaming');
-	eligibility = { kind: 'unavailable', status: 429 };
-	assert.equal(await handler.resolveDownloadRouting(options, true), undefined, 'a rate limit stops instead of changing routes');
+	assert.equal(calls.length, first, 'streaming does not query the offline entitlement');
+	const options = Object.freeze({ offlineLic: true, cstream: 'chrome', vstream: 'androidtv', astream: 'chrome', hslang: 'none' });
+	benefits = { items: [{ benefit: 'offline_viewing' }] };
+	const offline = await service.resolveDownloadRouting(options);
+	assert.equal(offline.offline.owner.session, phone);
+	assert.equal(offline.video.endpoint, 'android');
+	assert.equal(offline.audio, offline.video);
+	assert.equal(options.cstream, 'chrome', 'the override does not mutate saved or caller selection');
+	assert.equal((await service.resolveDownloadRouting(options)).offline.kind, 'offline');
+	assert.equal(messages.filter((line) => line.startsWith('Experimental Crunchyroll pipeline enabled.')).length, 1);
+
+	benefits = { items: [] };
+	assert.equal(await service.resolveDownloadRouting(options), undefined, 'missing entitlement stops the opted-in request');
+	assert(messages.some((line) => line.includes('does not have the offline viewing benefit')));
+	failed = true;
+	assert.equal(await service.resolveDownloadRouting(options), undefined, 'a rate limit stops instead of changing routes');
+	failed = false;
+	assert.equal(await service.resolveDownloadRouting(options, 'hardsubs are unavailable'), undefined);
+	const saved = savedSessions;
+	savedSessions = { androidtv: tv, web };
+	assert.equal(await service.resolveDownloadRouting(options), undefined, 'experimental mode requires a saved Android phone login');
+	assert(messages.some((line) => line.includes('--device android')));
+	savedSessions = saved;
 }
 const before = calls.length;
 assert.equal((await service.checkOfflineEligibility(tvAuth, phoneAuth, 'none')).reason, 'device');
@@ -141,10 +171,15 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 		async getData(url, options) {
 			requests.push({ url, method: options.method, authorization: options.headers.Authorization, requireHttp2: options.requireHttp2 });
 			if (options.method === 'DELETE') return { ok: !closeFailure, res: new Response(null, { status: closeFailure ? 503 : 204 }) };
-			if (failure) return { ok: false, res: new Response(null, { status: 429 }) };
+			if (failure) {
+				const res = new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
+				options.onResponse?.(res);
+				return { ok: false, res };
+			}
 			return { ok: true, res: Response.json(response) };
 		}
 	};
+	service.debug = true;
 	const lease = await eligible.acquire('synthetic-content', 1080);
 	assert.equal(lease.contentId, 'synthetic-content');
 	assert.equal(lease.token, 'synthetic-lease-token');
@@ -158,6 +193,9 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	assert.equal(requests.filter((item) => item.method === 'DELETE').length, 1, 'a lease is closed at most once');
 	assert.equal(requests[1].url, 'https://www.example.test/playback/v1/token/synthetic-content/synthetic-lease-token');
 	assert.equal(requests[1].requireHttp2, true);
+	assert(debugMessages.some((message) => message.includes('synthetic-content 1080p offline session cleanup: HTTP 204')));
+	assert(debugMessages.every((message) => !message.includes('synthetic-lease-token') && !message.includes('synthetic-phone-token')));
+	service.debug = false;
 	response = { token: 'synthetic-shared-token', url: 'https://www.example.test/manifest/download/synthetic.mpd' };
 	const firstLease = await eligible.acquire('synthetic-first-content', 1080);
 	const secondLease = await eligible.acquire('synthetic-second-content', 1080);
@@ -188,6 +226,7 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	const previousRequests = requests.length;
 	await assert.rejects(eligible.acquire('synthetic-content', 1080), (error) => error.status === 429 && /rate limited/.test(error.message));
 	assert.equal(requests.length, previousRequests + 1, 'failed acquisitions are not retried');
+	assert.deepEqual(recordedWaits, [{ directory: path.join('/synthetic', 'config'), binding: 'bound-synthetic-account', wait: '30' }]);
 	await assert.rejects(eligible.acquire('synthetic-content', 0), /Invalid offline session request/);
 	assert.equal(requests.length, previousRequests + 1);
 	failure = false;
@@ -235,3 +274,49 @@ service.verifyPlaybackOwner = async (owner) => {
 assert.equal((await routing.checkOffline('none')).kind, 'unavailable', 'a changed device identity cannot reuse the decision');
 assert.equal(calls.length, before);
 output.log('Crunchyroll offline eligibility contracts passed');
+
+{
+	const handler = Object.create(module.exports.default.prototype);
+	handler.req = {};
+	const episode = ['EN', 'JA'].map((guid, i) => ({ guid, media_guid: 'MEDIA-' + guid, audio_locale: languages[i].cr_locale }));
+	const data = { data: [{ mediaId: 'EN', versions: episode, lang: languages[0] }] };
+	const options = { dryRun: true, noaudio: true, hslang: 'none', qall: true, q: 1, x: 1, discoveryTimmer: 0 };
+	const modes = [
+		{ result: 'ok', offlineLic: false },
+		{ result: 'ok', offlineLic: true },
+		{ result: 'fallback', offlineLic: true },
+		{ result: 'unsafe', offlineLic: true }
+	];
+	for (const { result, offlineLic } of modes) {
+		const discoveries = [];
+		const passes = [];
+		handler.resolvePlaybackRouting = async (opts) => {
+			assert.equal(opts.offlineLic, offlineLic);
+			return { video: phoneAuth, audio: phoneAuth, checkOffline: async () => ({ kind: 'offline', owner: phoneAuth }) };
+		};
+		handler.refreshToken = async () => true;
+		handler.downloadMediaList = async (_data, passOptions, pass, _reason, route) => {
+			assert.equal(passOptions.dryRun, true);
+			passes.push({ kind: pass?.kind, offline: !!route.offline });
+			return { data: [], error: false };
+		};
+		selection.exports.discoverVideoCandidates = async (input) => {
+			discoveries.push(input);
+			if (discoveries.length === 1 && result !== 'ok') return { status: result, reason: 'synthetic result' };
+			return {
+				status: 'ok',
+				entries: [{ source: { guid: 'JA', locale: 'ja-JP' }, family: 'Current', height: 1080 }],
+				references: []
+			};
+		};
+		assert.equal(await handler.downloadEpisode(data, { ...options, offlineLic }), result === 'ok');
+		assert.deepEqual(discoveries.map((input) => !!input.resolutions), [offlineLic], 'a preview only uses the selected backend');
+		for (const input of discoveries) {
+			assert.deepEqual(Array.from(input.sources, (source) => source.guid), ['EN', 'JA'], 'qall retains all video sources');
+			assert.deepEqual(Array.from(input.requested), ['EN'], 'qall retains only the requested audio source');
+			assert.equal(input.fixedPauseMs, 0, 'explicit zero pacing is preserved');
+		}
+		assert.deepEqual(passes, result === 'ok' ? [{ kind: 'video', offline: offlineLic }, { kind: 'audio', offline: offlineLic }] : []);
+	}
+	console.log('Preview backend selection and terminal experimental discovery fixture checks passed.');
+}

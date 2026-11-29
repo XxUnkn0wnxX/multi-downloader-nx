@@ -20,6 +20,7 @@ export let argvC: {
 	force: 'Y' | 'y' | 'N' | 'n' | 'C' | 'c';
 	skipUpdate: boolean;
 	dryRun?: boolean;
+	offlineLic?: boolean;
 	checkStatus?: boolean;
 	checkAuth?: boolean;
 	bypasssync?: boolean;
@@ -224,6 +225,7 @@ const actionSelectors = new Set([
 	's',
 	'e',
 	'extid',
+	'offline-lic',
 	'all',
 	'but',
 	'update',
@@ -240,6 +242,7 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		}
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
+	parsed['offline-lic'] = parsed.offlineLic = !isGUI && parsed.service === 'crunchy' && explicit('offlineLic') && parsed.offlineLic === true;
 	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || cfg.dlsubs !== undefined);
 	parsed.requestedActionOrSelector =
 		program.args.length > 0 ||

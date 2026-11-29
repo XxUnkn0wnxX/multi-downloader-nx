@@ -356,8 +356,6 @@ AniDL chooses video and audio connections separately. With the defaults, it uses
 
 `--vstream` and `--astream` **(Crunchyroll only)** choose those connections. Choose the login that matches the connection you want to use.
 
-For an eligible episode with neither hardsubs nor `--dry-run`, selecting Android phone for both connections lets AniDL use the offline download route. This requires the account's offline viewing benefit, Widevine, and compatible episode metadata. TV, browser, mixed endpoints and previews continue to use the selected playback connections.
-
 | Connection | Sign-in command **(Crunchyroll only)** |
 | --- | --- |
 | `androidtv` | [`--device androidtv`](AUTHENTICATION.md#android-tv) |

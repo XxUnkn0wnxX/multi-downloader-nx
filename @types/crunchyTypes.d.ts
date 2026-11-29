@@ -7,6 +7,7 @@ import { CrunchyVideoPlayStreams, CrunchyAudioPlayStreams } from './enums';
 
 export type CrunchyDownloadOptions = {
 	dryRun?: boolean;
+	offlineLic?: boolean;
 	bypasssync?: boolean;
 	hslang: string;
 	cstream: keyof typeof CrunchyVideoPlayStreams;

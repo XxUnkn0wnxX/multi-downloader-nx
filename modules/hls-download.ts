@@ -352,7 +352,8 @@ class hlsDownload {
 		} catch {
 			return;
 		}
-		if (getReq().argv.proxyAll) return;
+		const request = getReq();
+		if (request.argv.proxyAll) return;
 		const safeOptions = await aria2SafeOptions(aria2c);
 		if (safeOptions)
 			return {
@@ -363,7 +364,8 @@ class hlsDownload {
 				retries,
 				timeout,
 				directory: path.dirname(path.resolve(this.data.outputFile)),
-				signal: this.data.signal
+				signal: this.data.signal,
+				trace: request.experimentalHttpTrace ? (uri: string) => reqModule.startHttpTrace('GET', uri, 'aria2c queue') : undefined
 			};
 	}
 

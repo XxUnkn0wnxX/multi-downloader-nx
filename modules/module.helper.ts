@@ -8,7 +8,7 @@ export default class Helper {
 	static async question(q: string, signal?: AbortSignal) {
 		const rl = readline.createInterface({ input, output });
 		try {
-			return await rl.question(q, signal ? { signal } : undefined);
+			return signal ? await rl.question(q, { signal }) : await rl.question(q);
 		} finally {
 			rl.close();
 		}

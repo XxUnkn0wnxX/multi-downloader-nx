@@ -2,7 +2,7 @@ import * as yamlCfg from './module.cfg-loader';
 import * as yargs from './module.app-args';
 import { console } from './log';
 import { argvC } from './module.app-args';
-import { Agent, buildConnector, Pool, ProxyAgent, fetch, RequestInit } from 'undici';
+import { Agent, buildConnector, Headers, Pool, ProxyAgent, fetch, RequestInit } from 'undici';
 
 const directAgent = new Agent({ connections: 16, connect: { preferH2: true }, allowH2: true });
 
@@ -36,6 +36,40 @@ const authPool: NonNullable<Agent.Options['factory']> = (origin, options) => {
 
 let authAgent: Agent | undefined;
 let mediaHttp1Agent: Agent | undefined;
+let traceSequence = 0;
+
+function traceDestination(address: string): string {
+	const url = URL.parse(address);
+	if (!url || !['http:', 'https:'].includes(url.protocol)) return '(invalid HTTP URL)';
+	const pathname = url.pathname
+		.replace(/(\/v1\/token\/[^/]+\/)[^/]+/i, '$1[redacted]')
+		.replace(/(\/subscriptions\/)[^/]+(?=\/)/i, '$1[redacted]');
+	const resolution = url.searchParams.get('resolution');
+	return `${url.origin}${pathname}${resolution && /^\d{1,4}$/.test(resolution) ? `?resolution=${resolution}` : ''}${url.search ? ' [query values omitted]' : ''}`;
+}
+
+export function startHttpTrace(method: string, address: string, transport: string, options?: RequestInit): (result: string) => void {
+	const tag = `[HTTP #${++traceSequence}]`;
+	const started = performance.now();
+	let fields = '';
+	if (options?.headers) {
+		try {
+			const headers = new Headers(options.headers);
+			const names = [...headers.keys()].join(', ');
+			const range = headers.get('range');
+			if (names) fields += `; headers: ${names}`;
+			if (range && /^bytes=[\d,-]+$/.test(range)) fields += `; range: ${range}`;
+		} catch {
+			fields += '; headers could not be listed';
+		}
+	}
+	const body = options?.body;
+	if (typeof body === 'string') fields += `; body: ${Buffer.byteLength(body)} bytes`;
+	else if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) fields += `; body: ${body.byteLength} bytes`;
+	else if (body) fields += '; body provided';
+	console.debug(`${tag} → ${method.toUpperCase()} ${traceDestination(address)} (${transport}${fields})`);
+	return (result) => console.debug(`${tag} ← ${result} (${Math.round(performance.now() - started)} ms)`);
+}
 
 export type FetchParams = Partial<RequestInit & CustomParams>;
 
@@ -87,11 +121,13 @@ export class Req {
 		this.argv = yargs.appArgv(cfg.cli, process.env.isGUI ? true : false);
 		this.debug = this.argv.debug ?? false;
 	}
+	get experimentalHttpTrace(): boolean {
+		return this.debug && this.argv.service === 'crunchy' && this.argv.offlineLic === true;
+	}
 
 	async getData(durl: string, params: Partial<RequestInit & CustomParams> = {}): Promise<GetDataResponse> {
-		const options: RequestInit = {
-			method: params.method ? params.method : 'GET'
-		};
+		const method = params.method || 'GET';
+		const options: RequestInit = { method };
 		if (params.signal) options.signal = params.signal;
 		if (params.headers) {
 			options.headers = params.headers;
@@ -100,7 +136,10 @@ export class Req {
 			options.body = params.body;
 		}
 		if (params.requireHttp2) {
-			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') return { ok: false, error: new AuthHttp2RequiredError() };
+			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') {
+				if (this.experimentalHttpTrace) startHttpTrace(method, durl, 'HTTP/2 required')('blocked before dispatch: HTTPS required');
+				return { ok: false, error: new AuthHttp2RequiredError() };
+			}
 			options.redirect = params.redirect === 'error' ? 'error' : 'manual';
 		} else if (typeof params.redirect == 'string') {
 			options.redirect = params.redirect;
@@ -110,7 +149,8 @@ export class Req {
 		const mediaHttp1 = params.mediaHttp1 === true && options.method === 'GET' && !params.requireHttp2;
 		let dispatcher: Agent | ProxyAgent = directAgent;
 		const validProxy = this.argv.proxy ? this.isValidProxyUrl(this.argv.proxy) : false;
-		if ((params.useProxy || this.argv.proxyAll) && this.argv.proxy && validProxy) {
+		const useProxy = Boolean((params.useProxy || this.argv.proxyAll) && this.argv.proxy && validProxy);
+		if (useProxy) {
 			dispatcher = new ProxyAgent({
 				uri: this.argv.proxy,
 				connections: 16,
@@ -125,6 +165,9 @@ export class Req {
 		}
 
 		// Debug
+		const trace = this.experimentalHttpTrace
+			? startHttpTrace(method, durl, `${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`, options)
+			: undefined;
 		if (this.debug && !params.quietDebug) {
 			console.debug('[DEBUG] FETCH OPTIONS:');
 			console.debug(options);
@@ -135,6 +178,13 @@ export class Req {
 		try {
 			const res = await fetch(durl, { ...options, dispatcher });
 			receivedResponse = res;
+			if (trace) {
+				const fields = ['content-type', 'content-length', 'content-range', 'retry-after', 'cf-mitigated'].flatMap((name) => {
+					const value = res.headers.get(name);
+					return value ? [`${name}: ${value}`] : [];
+				});
+				trace(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}${res.redirected ? ' (redirected)' : ''}${fields.length ? `; ${fields.join('; ')}` : ''}`);
+			}
 			params.onResponse?.(res as any);
 			if (res.status === 429 && params.deferErrorBody) return { ok: false, res: res as any, headers: params.headers as Record<string, string> };
 			if (!res.ok && params.skipErrorBody) {
@@ -193,6 +243,13 @@ export class Req {
 			};
 		} catch (_error) {
 			const cause = (_error as { cause?: unknown })?.cause;
+			if (trace) {
+				const error = _error as { name?: string; code?: unknown };
+				const code = (cause as { code?: unknown } | undefined)?.code ?? error?.code;
+				const detail = typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? ` (${code})` : '';
+				const stage = receivedResponse ? 'response handling' : 'request';
+				trace(`${stage} failed: ${cause instanceof AuthHttp2RequiredError ? cause.message : error?.name ?? 'unknown error'}${detail}`);
+			}
 			if (params.requireHttp2 && cause instanceof AuthHttp2RequiredError) {
 				if (logRequestErrors) console.error(cause.message);
 				return { ok: false, error: cause };

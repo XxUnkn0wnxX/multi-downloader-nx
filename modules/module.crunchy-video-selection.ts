@@ -190,6 +190,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 
 	let replay = 0;
 	for (const { source, resolution } of sources.flatMap((source) => resolutions.map((resolution) => ({ source, resolution })))) {
+		const debugSource = resolution === undefined ? source.guid : `${source.guid} offline ${resolution}p`;
 		for (;;) {
 			let refusal: PlaybackRefusal | undefined;
 			let refusedAt = 0;
@@ -249,7 +250,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				for (const url of legacyUrls(lease.url)) candidates.push({ family: /\/0\/clean\/dash\//.test(url.split(/[?#]/, 1)[0]) ? 'Legacy 0' : 'Legacy 1', url });
 				for (const candidate of candidates) {
 					try {
-						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} manifest request: ${candidate.url}`);
+						if (input.debug) console.debug(`[DEBUG] ${debugSource} ${candidate.family} manifest request: ${candidate.url}`);
 						let body: string | undefined;
 						for (;;) {
 							let limited: Response | undefined;
@@ -268,7 +269,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 										}
 									});
 									const status = response.res?.status ?? response.error?.res?.status;
-									if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} manifest status: ${status ?? 'request failed'}`);
+									if (input.debug) console.debug(`[DEBUG] ${debugSource} ${candidate.family} manifest status: ${status ?? 'request failed'}`);
 									if (status === 429) {
 										limited = response.res ?? response.error?.res;
 										scheduler.observedRateLimit = true;
@@ -288,7 +289,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 						const tracks = inspectVideoManifest(body, source, candidate.family, candidate.url, input.ordinal).map((track) =>
 							resolution === undefined ? track : { ...track, offlineResolution: resolution }
 						);
-						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} parsed ${tracks.length} tracks`);
+						if (input.debug) console.debug(`[DEBUG] ${debugSource} ${candidate.family} parsed ${tracks.length} tracks`);
 						if (!tracks.length && candidate.family === 'Current') throw new Error('unusable current manifest');
 						if (candidate.family === 'Current') currentSources.add(source.guid);
 						entries.push(...tracks);
@@ -302,7 +303,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 							}
 						}
 					} catch (error) {
-						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} excluded: ${String(error)}`);
+						if (input.debug) console.debug(`[DEBUG] ${debugSource} ${candidate.family} excluded: ${String(error)}`);
 						if (candidate.family === 'Current' || /rate limited|deadline exceeded|cancelled/.test(String(error))) throw error;
 					}
 				}
@@ -327,7 +328,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				else if (/unsupported playback manifest|unusable current manifest/.test(String(error))) fallbackReason = 'unsupported manifest';
 				else if (/manifest too large/.test(String(error))) fallbackReason = 'manifest too large';
 				unsafe = preparationUncertain || (!lease?.token && acquireStarted) || /session limit|invalid download URL|download session cleanup failed/.test(String(error));
-				if (input.debug) console.debug(`[DEBUG] ${source.guid} discovery stopped: ${String(error)}`);
+				if (input.debug) console.debug(`[DEBUG] ${debugSource} discovery stopped: ${String(error)}`);
 			} finally {
 				if (lease?.token) {
 					try {

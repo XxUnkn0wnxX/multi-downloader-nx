@@ -548,6 +548,16 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: ''
 	},
 	{
+		name: 'offline-lic',
+		group: 'dl',
+		service: ['crunchy'],
+		type: 'boolean',
+		describe: 'Use experimental Android phone downloads.',
+		docDescribe: true,
+		default: false,
+		usage: ''
+	},
+	{
 		name: 'dry-run',
 		alias: 'dryRun',
 		group: 'dl',

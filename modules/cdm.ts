@@ -118,7 +118,13 @@ try {
 	canDecrypt = false;
 }
 
-export async function getKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>): Promise<KeyContainer[]> {
+type LicenseFailure = (reason: string) => void;
+
+function licenseRequestFailure(status?: number): string {
+	return status === undefined ? 'the license request could not be completed' : `the license server returned HTTP ${status}`;
+}
+
+export async function getKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, onFailure?: LicenseFailure): Promise<KeyContainer[]> {
 	if (!pssh || !canDecrypt || !widevine) return [];
 	// pssh found in the mpd manifest
 	const psshBuffer = Buffer.from(pssh, 'base64');
@@ -134,7 +140,8 @@ export async function getKeysWVD(pssh: string | undefined, licenseServer: string
 	});
 
 	if (!licReq.ok || !licReq.res) {
-		console.error('License fetch Failed!');
+		if (onFailure) onFailure(licenseRequestFailure(licReq.res?.status ?? licReq.error?.res?.status));
+		else console.error('License fetch Failed!');
 		return [];
 	}
 
@@ -149,30 +156,68 @@ export async function getKeysWVD(pssh: string | undefined, licenseServer: string
 }
 
 /** Request the binary Widevine download license for one owned download session. */
-export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, signal?: AbortSignal): Promise<KeyContainer[]> {
-	if (!pssh || !canDecrypt || !widevine || signal?.aborted) return [];
+export async function getOfflineKeysWVD(
+	pssh: string | undefined,
+	licenseServer: string,
+	authData: Record<string, string>,
+	signal?: AbortSignal,
+	onFailure?: LicenseFailure
+): Promise<KeyContainer[]> {
+	const fail = (reason: string): KeyContainer[] => {
+		onFailure?.(reason);
+		return [];
+	};
+	if (signal?.aborted) return fail('cancelled');
+	if (!pssh) return fail('Widevine manifest data is missing');
+	if (!canDecrypt || !widevine) return fail('Widevine CDM is unavailable');
 	const limit = 2 * 1024 * 1024;
 	const chunks: Uint8Array[] = [];
+	const timeout = AbortSignal.timeout(15000);
+	const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	let debug = false;
 	let license: Buffer | undefined;
+	let failure = 'Widevine rejected the license challenge';
 	try {
+		const request = getReq();
+		debug = !!request.argv?.debug;
 		const session = widevine.createSession(Buffer.from(pssh, 'base64'), LicenseType.OFFLINE);
+		const challenge = session.generateChallenge();
 		const headers = Object.fromEntries(Object.entries(authData).filter(([name]) => !['accept', 'content-type'].includes(name.toLowerCase())));
-		const response = await getReq().getData(licenseServer, {
+		failure = 'the license request could not be completed';
+		if (debug) console.debug(`[DEBUG] Offline license POST ${licenseServer}, ${challenge.byteLength} challenge bytes`);
+		const response = await request.getData(licenseServer, {
 			method: 'POST',
-			body: session.generateChallenge(),
+			body: challenge,
 			headers: { ...headers, Accept: 'application/octet-stream', 'Content-Type': 'application/octet-stream' },
 			requireHttp2: true,
 			redirect: 'manual',
 			quietDebug: true,
 			quietErrors: true,
 			skipErrorBody: true,
-			signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
+			signal: requestSignal
 		});
-		const type = response.res?.headers.get('content-type') ?? '';
-		if (!response.ok || !response.res?.body || !/application\/(?:octet-stream|[^;\s]*protobuf)/i.test(type)) {
-			await response.res?.body?.cancel().catch(() => {});
-			return [];
+		if (debug && response.res) {
+			const { status, statusText, headers } = response.res;
+			console.debug(
+				`[DEBUG] Offline license HTTP ${status} ${statusText}, Content-Type: ${headers.get('content-type') ?? 'absent'}, ` +
+					`Content-Length: ${headers.get('content-length') ?? 'absent'}, Retry-After: ${headers.get('retry-after') ?? 'absent'}`
+			);
 		}
+		if (debug && response.error) console.debug(`[DEBUG] Offline license transport: ${response.error.name}: ${response.error.message}`);
+		if (requestSignal.aborted) {
+			await response.res?.body?.cancel().catch(() => {});
+			return fail(signal?.aborted ? 'cancelled' : 'the license request timed out');
+		}
+		if (!response.ok || !response.res) {
+			await response.res?.body?.cancel().catch(() => {});
+			return fail(licenseRequestFailure(response.res?.status ?? response.error?.res?.status));
+		}
+		const type = response.res?.headers.get('content-type') ?? '';
+		if (!response.res.body || !/application\/(?:octet-stream|[^;\s]*protobuf)/i.test(type)) {
+			await response.res?.body?.cancel().catch(() => {});
+			return fail('the license server did not return a binary license');
+		}
+		failure = 'the binary license response could not be read';
 		const reader = response.res.body.getReader();
 		let length = 0;
 		try {
@@ -182,7 +227,7 @@ export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer:
 				length += part.value.byteLength;
 				if (length > limit) {
 					part.value.fill(0);
-					return [];
+					return fail('the binary license exceeded the size limit');
 				}
 				chunks.push(part.value);
 			}
@@ -190,18 +235,23 @@ export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer:
 			await reader.cancel().catch(() => {});
 			reader.releaseLock();
 		}
-		if (!length) return [];
+		if (requestSignal.aborted) return fail(signal?.aborted ? 'cancelled' : 'the license request timed out');
+		if (!length) return fail('the binary license response was empty');
+		if (debug) console.debug(`[DEBUG] Offline license received ${length} bytes for CDM validation`);
 		license = Buffer.concat(chunks, length);
-		return session.parseLicense(license).filter((item): item is KeyContainer => !!item);
-	} catch {
-		return [];
+		failure = 'Widevine could not validate the binary license';
+		const keys = session.parseLicense(license).filter((item): item is KeyContainer => !!item);
+		return keys.length ? keys : fail('the license contained no usable keys');
+	} catch (error) {
+		if (debug) console.debug(`[DEBUG] Offline license: ${failure}. ${String(error)}`);
+		return fail(signal?.aborted ? 'cancelled' : timeout.aborted ? 'the license request timed out' : failure);
 	} finally {
 		license?.fill(0);
 		for (const chunk of chunks) chunk.fill(0);
 	}
 }
 
-export async function getKeysPRD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>): Promise<KeyContainer[]> {
+export async function getKeysPRD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, onFailure?: LicenseFailure): Promise<KeyContainer[]> {
 	if (!pssh || !canDecrypt || !playready) return [];
 
 	// Generate Playready challenge
@@ -215,7 +265,8 @@ export async function getKeysPRD(pssh: string | undefined, licenseServer: string
 	});
 
 	if (!licReq.ok || !licReq.res) {
-		console.error('License fetch Failed!');
+		if (onFailure) onFailure(licenseRequestFailure(licReq.res?.status ?? licReq.error?.res?.status));
+		else console.error('License fetch Failed!');
 		return [];
 	}
 
@@ -229,7 +280,8 @@ export async function getKeysPRD(pssh: string | undefined, licenseServer: string
 			};
 		});
 	} catch {
-		console.error('License parsing failed');
+		if (onFailure) onFailure('PlayReady could not parse the license response');
+		else console.error('License parsing failed');
 		return [];
 	}
 }

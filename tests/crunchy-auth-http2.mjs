@@ -94,10 +94,11 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 	const exports = {};
 	const module = { exports };
 	const argv = {};
+	const debugMessages = [];
 	const stubs = {
 		'./module.cfg-loader': { loadCfg: () => ({ cli: {} }) },
 		'./module.app-args': { appArgv: () => argv },
-		'./log': { console: output }
+		'./log': { console: { ...output, debug: (message) => debugMessages.push(`[DEBUG] ${message}`) } }
 	};
 	vm.runInThisContext(`(function(exports, module, require) { ${code}\n})`, { filename: 'module.fetch.ts' })(exports, module, (id) => stubs[id] ?? require(id));
 	const { Req } = module.exports;
@@ -250,6 +251,32 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 			connects.includes(`localhost:${h2Port}`) && connects.includes(`localhost:${h1Port}`) && connects.includes(`localhost:${noAlpnPort}`),
 			'proxy exercised all three target protocols'
 		);
+		Object.assign(argv, { debug: true, service: 'crunchy', offlineLic: true });
+		const traceReq = new Req();
+		const traced = await traceReq.getData(`https://localhost:${h2Port}/playback/v1/token/synthetic-content/synthetic-session?sig=synthetic-signature`, {
+			...auth,
+			quietDebug: true,
+			signal: AbortSignal.timeout(4000)
+		});
+		assert.equal(await traced.res.text(), 'h2-ok');
+		assert.equal(debugMessages.length, 2);
+		const id = debugMessages[0].match(/^\[DEBUG\] \[HTTP #(\d+)\]/)?.[1];
+		assert(id);
+		assert.match(debugMessages[0], /POST .*synthetic-content\/\[redacted\].*HTTP\/2 required/);
+		assert(debugMessages[1].startsWith(`[DEBUG] [HTTP #${id}] ← HTTP 200`));
+		assert(debugMessages.every((line) => !/synthetic-(?:session|signature|auth|body)/.test(line)));
+		debugMessages.length = 0;
+		const ordinary = await traceReq.getData(url(h1Port), { signal: AbortSignal.timeout(4000) });
+		assert.equal(await ordinary.res.text(), 'h1-ok');
+		assert(debugMessages.some((line) => line.includes('FETCH OPTIONS')), 'experimental debug preserves the legacy fetch dump');
+		assert(debugMessages.some((line) => line.includes('← HTTP 200')));
+		debugMessages.length = 0;
+		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
+		assert(debugMessages.some((line) => line.includes('blocked before dispatch')));
+		debugMessages.length = 0;
+		argv.offlineLic = false;
+		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
+		assert.equal(debugMessages.length, 0, 'the experimental trace requires both flags');
 		output.log('ok - strict HTTP/2 auth and HTTP/1.1 media transport, direct and CONNECT');
 	} finally {
 		for (const session of sessions) session.destroy();

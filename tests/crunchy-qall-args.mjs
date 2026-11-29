@@ -475,6 +475,10 @@ for (const flag of ['--discovery-timmer', '--disctmr', '-disctmr'])
 assert.equal(parse([], { 'dry-run': true, dryRun: true }).dryRun, false);
 assert.equal(parse(['--dry-run'], { 'dry-run': false }).dryRun, true);
 assert.equal(parse(['--dryRun']).dryRun, true);
+assert.equal(parse([], { 'offline-lic': true, offlineLic: true }).offlineLic, false, 'the experimental pipeline requires an explicit CLI opt-in');
+assert.equal(parse(['--offline-lic'], { 'offline-lic': false }).offlineLic, true);
+assert.equal(parse(['--offline-lic'], {}, undefined, false, true).offlineLic, false);
+assert.throws(() => parse(['--offline-lic'], {}, undefined, false, false, 'hidive'), /--offline-lic.*hidive/i);
 for (const service of ['crunchy', 'hidive']) {
 	assert.equal(parse([], {}, undefined, false, false, service).threads, 4);
 	assert.equal(parse([], { threads: 3 }, undefined, false, false, service).threads, 3);
@@ -534,6 +538,8 @@ for (const [argv, cfg, crunchy] of [
 	assert(!text.includes('--forcevid'));
 	assert.equal(text.includes('--check-status'), crunchy);
 	assert.equal(text.includes('--check-auth'), crunchy);
+	assert.equal(text.includes('--offline-lic'), crunchy);
+	if (crunchy) assert.match(text.replace(/\s+/g, ' '), /--offline-lic Use experimental Android phone downloads\./);
 	assert.equal(text.includes('--device'), crunchy);
 	assert(text.includes('--dry-run'));
 	assert(text.includes('--update'));
