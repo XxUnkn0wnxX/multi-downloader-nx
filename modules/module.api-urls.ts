@@ -1,7 +1,7 @@
 // api domains
 const domain = {
 	cr_www: 'https://www.crunchyroll.com',
-	cr_api: 'https://beta-api.crunchyroll.com',
+	// cr_api: 'https://beta-api.crunchyroll.com',
 	cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com',
 	cr_license: 'https://cr-license-proxy.prd.crunchyrollsvc.com',
 	hd_www: 'https://www.hidive.com',

@@ -101,7 +101,6 @@ import {
 	getDeviceName,
 	DEVICE_TYPE,
 	DEVICE_USER_AGENT,
-	DEVICE_BETA_WARNING,
 	deviceAuthAttempt,
 	deviceFallbackEligible,
 	deviceErrorDetails,
@@ -146,7 +145,7 @@ type RefreshOptions = {
 	onResponse?: FetchParams['onResponse'];
 	onProfile?: (status: SavedAuthStatus) => void;
 	showProfile?: boolean;
-	deviceAttempt?: { beta: boolean; onRetryableFailure: () => void };
+	onRetryableDeviceFailure?: () => void;
 	requireSaved?: boolean;
 	signal?: AbortSignal;
 };
@@ -1214,7 +1213,6 @@ export default class Crunchy implements ServiceClass {
 
 		let requests = 0;
 		let localMisses = 0;
-		let eligiblePrimaryFailures = 0;
 		while (requests < maxAttempts) {
 			if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
 			let dispatched = false;
@@ -1242,16 +1240,7 @@ export default class Crunchy implements ServiceClass {
 					onResponse: (response) => {
 						status = response.status;
 					},
-					deviceAttempt:
-						slot === 'androidtv'
-							? {
-									beta: eligiblePrimaryFailures === 2,
-									onRetryableFailure: () => {
-										retryableDeviceFailure = true;
-										eligiblePrimaryFailures++;
-									}
-								}
-							: undefined
+					onRetryableDeviceFailure: slot === 'androidtv' ? () => { retryableDeviceFailure = true; } : undefined
 				});
 			} catch (error) {
 				const transport = authTransportNotice(error);
@@ -1970,8 +1959,6 @@ export default class Crunchy implements ServiceClass {
 				dryRun,
 				request: this.authRequest.bind(this),
 				authUrl: `${domain.cr_www}/auth/v1/token`,
-				fallbackAuthUrl: `${domain.cr_api}/auth/v1/token`,
-				warn: (message) => console.warn(message),
 				headers: { Authorization: `Basic ${api.basic_auth_token}`, 'User-Agent': DEVICE_USER_AGENT, Accept: 'application/json' },
 				deviceId,
 				signal: controller.signal,
@@ -2003,7 +1990,7 @@ export default class Crunchy implements ServiceClass {
 				device_name: getDeviceName(deviceId),
 				device_type: DEVICE_TYPE,
 				device_user_agent: DEVICE_USER_AGENT,
-				device_auth_origin: token.device_auth_origin === 'api' ? 'api' : 'www',
+				device_auth_origin: 'www',
 				auth_type: 'device',
 				expires: new Date(Date.now() + token.expires_in * 1000)
 			};
@@ -2052,7 +2039,7 @@ export default class Crunchy implements ServiceClass {
 
 	private async requestRefreshedSession(
 		previous: CrunchySession,
-		{ onRejected, onRequest, onResponse, deviceAttempt, signal }: RefreshOptions
+		{ onRejected, onRequest, onResponse, onRetryableDeviceFailure, signal }: RefreshOptions
 	): Promise<CrunchySession | undefined> {
 		const request: reqModule.Req['getData'] = (url, options) => {
 			onRequest?.();
@@ -2089,7 +2076,6 @@ export default class Crunchy implements ServiceClass {
 			device_type: previous.device_type || 'ANDROIDTV'
 		}).toString();
 		const device = previous.auth_type === 'device';
-		let origin: 'www' | 'api' = previous.device_auth_origin === 'api' || deviceAttempt?.beta ? 'api' : 'www';
 		const requestOptions: FetchParams = {
 			method: 'POST',
 			headers: device
@@ -2100,27 +2086,14 @@ export default class Crunchy implements ServiceClass {
 			quietDebug: true,
 			onResponse
 		};
-		let primaryTimedOut = false;
 		let result;
 		if (device) {
-			const doAttempt = async (selected: 'www' | 'api') => {
-				const url = `${selected === 'www' ? domain.cr_www : domain.cr_api}/auth/v1/token`;
-				if (this.debug) console.debug(`[DEBUG] Refresh request: ${url} (HTTP/2 required)`);
-				return deviceAuthAttempt(request, url, requestOptions);
-			};
-			if (origin === 'api') console.warn(DEVICE_BETA_WARNING);
-			let attempt = await doAttempt(origin);
-			primaryTimedOut = attempt.timedOut;
-			if (origin === 'www' && !attempt.result.ok && (await deviceFallbackEligible(attempt.result))) {
-				if (signal?.aborted) return;
-				if (deviceAttempt) deviceAttempt.onRetryableFailure();
-				else {
-					console.warn(DEVICE_BETA_WARNING);
-					origin = 'api';
-					attempt = await doAttempt(origin);
-				}
-			}
+			const url = `${domain.cr_www}/auth/v1/token`;
+			if (this.debug) console.debug(`[DEBUG] Refresh request: ${url} (HTTP/2 required)`);
+			const attempt = await deviceAuthAttempt(request, url, requestOptions, signal);
+			if (attempt.cancelled) return;
 			result = attempt.timedOut ? { ...attempt.result, ok: false } : attempt.result;
+			if (onRetryableDeviceFailure && !result.ok && (await deviceFallbackEligible(result))) onRetryableDeviceFailure();
 		} else {
 			result = await request(api.auth, { ...requestOptions, signal: AbortSignal.timeout(15_000) });
 		}
@@ -2135,9 +2108,7 @@ export default class Crunchy implements ServiceClass {
 			} else {
 				console.error(
 					rejected && previous.auth_type === 'device'
-						? primaryTimedOut && origin === 'api'
-							? `Device refresh credentials are unusable. Sign in again.\n${crunchyLoginInstruction('--device androidtv')}`
-							: `Device refresh rejected. Sign in again.\n${crunchyLoginInstruction('--device androidtv')}`
+						? `Device refresh rejected. Sign in again.\n${crunchyLoginInstruction('--device androidtv')}`
 						: 'Token refresh failed; retry later. Saved login was retained.'
 				);
 			}
@@ -2165,7 +2136,7 @@ export default class Crunchy implements ServiceClass {
 			device_id: uuid,
 			device_name: previous.device_name,
 			device_type: previous.device_type,
-			...(device ? { device_user_agent: this.deviceUserAgent(previous), device_auth_origin: origin } : {}),
+			...(device ? { device_user_agent: this.deviceUserAgent(previous), device_auth_origin: 'www' } : {}),
 			auth_type: previous.auth_type,
 			expires: new Date(Date.now() + token.expires_in * 1000)
 		};

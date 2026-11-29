@@ -16,7 +16,7 @@ import ts from 'typescript';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const { Response } = globalThis;
+const { AbortController, Response } = globalThis;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-aria2-test-'));
 const logs = [];
 const jobs = [];

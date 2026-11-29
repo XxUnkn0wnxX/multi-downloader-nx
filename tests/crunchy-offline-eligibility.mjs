@@ -318,5 +318,5 @@ output.log('Crunchyroll offline eligibility contracts passed');
 		}
 		assert.deepEqual(passes, result === 'ok' ? [{ kind: 'video', offline: offlineLic }, { kind: 'audio', offline: offlineLic }] : []);
 	}
-	console.log('Preview backend selection and terminal experimental discovery fixture checks passed.');
+	output.log('Preview backend selection and terminal experimental discovery fixture checks passed.');
 }

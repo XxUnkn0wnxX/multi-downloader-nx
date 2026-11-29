@@ -1370,6 +1370,7 @@ const mediaDeps = {
 			drm_widevine: 'https://license.invalid/',
 			me: 'https://api.example.test/me',
 			streaming_sessions: 'https://api.example.test/sessions',
+			subscription_benefits: (id) => 'https://api.example.test/subs/v1/subscriptions/' + encodeURIComponent(id) + '/benefits',
 			profile: 'https://api.example.test/profile'
 		},
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
@@ -1427,7 +1428,7 @@ const { default: Crunchy } = compile('crunchy.ts', new Proxy(mediaDeps, { get: (
 const service = Object.create(Crunchy.prototype);
 service.cfg = { bin: { ffmpeg: 'fake', mp4decrypt: 'fake' }, dir: { content: '/synthetic' } };
 service.token = { access_token: 'synthetic' };
-service.cmsToken = { cms: {} };
+service.signedCms = { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' };
 service.debug = false;
 const bannerLogStart = mediaLogs.length;
 stopAtCliArguments = true;
@@ -4015,7 +4016,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	assert(!builder.includes("copyFileSync('./config/cr_playback_status"));
 }
 {
-	const previous = { request: service.req, token: service.token, cms: service.cmsToken, loader: mediaDeps['./modules/module.cfg-loader'].loadCRSessions };
+	const previous = { request: service.req, token: service.token, cms: service.signedCms, loader: mediaDeps['./modules/module.cfg-loader'].loadCRSessions };
 	const tv = { auth_type: 'device', device_id: 'test-tv', account_id: 'same-account', access_token: 'fake-tv-bearer', refresh_token: 'fake-tv-refresh', expires: new Date(4e12) };
 	const phone = {
 		auth_type: 'android',
@@ -4032,7 +4033,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		resetGlobal();
 		mediaDeps['./modules/module.cfg-loader'].loadCRSessions = () => ({ sessions: { androidtv: tv, android: phone } });
 		service.token = tv;
-		service.cmsToken = { cms: {} };
+		service.signedCms = { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' };
 		service.req = {
 			argv: { debug: false },
 			async getData(url, options = {}) {
@@ -4124,7 +4125,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	} finally {
 		service.req = previous.request;
 		service.token = previous.token;
-		service.cmsToken = previous.cms;
+		service.signedCms = previous.cms;
 		mediaDeps['./modules/module.cfg-loader'].loadCRSessions = previous.loader;
 	}
 }

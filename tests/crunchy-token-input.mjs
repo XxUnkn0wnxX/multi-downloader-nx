@@ -173,7 +173,7 @@ try {
 		'./package.json': { version: 'test' },
 		'./modules/log': { console: fakeConsole },
 		'./modules/module.api-urls': {
-			domain: { cr_www: 'https://www.crunchyroll.com', cr_api: 'https://beta-api.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' },
+			domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' },
 			api
 		},
 		'./modules/module.cfg-loader': {
@@ -259,7 +259,7 @@ try {
 	function makeService(responses, existingCms) {
 		const service = Object.create(Crunchy.prototype);
 		service.token = {};
-		service.cmsToken = existingCms ?? {};
+		service.signedCms = existingCms;
 		service.cfg = { cli: {} };
 		service.locale = 'en-US';
 		const calls = [];
@@ -278,7 +278,7 @@ try {
 	const successfulResponses = {
 		auth: jsonResponse({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 }),
 		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid', account_id: 'fixture-account' }),
-		cms: jsonResponse({ cms: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } })
+		cms: jsonResponse({ cms_web: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } })
 	};
 
 	await test('actual loginWithToken sends normalized direct etp_rt and reports success', async () => {
@@ -340,7 +340,7 @@ try {
 				if (mode === 'CMS rejected') responses.cms = { ok: false };
 				const { service, calls } = makeService(responses);
 				const previous = (service.token = { auth_type: 'web', access_token: 'previous-web-access' });
-				const previousCms = service.cmsToken;
+				const previousCms = service.signedCms;
 				const saveCount = saved.length;
 				assert.equal(await service.loginWithWebWindow(mode === 'dry run'), mode === 'success' || mode === 'dry run');
 				assert.equal(windows, Number(mode !== 'dry run'));
@@ -353,7 +353,7 @@ try {
 					assert(logs.some(([, line]) => line.includes('Session saved.')));
 				} else {
 					assert.equal(service.token, previous);
-					assert.equal(service.cmsToken, previousCms);
+					assert.equal(service.signedCms, previousCms);
 				}
 				if (mode === 'window cancelled' || mode === 'dry run') assert.equal(calls.length, 0);
 				else {
@@ -399,7 +399,7 @@ try {
 	await test('actual loginWithToken fetches fresh CMS despite cached CMS and fails on CMS error', async () => {
 		logs.length = 0;
 		const responses = { ...successfulResponses, cms: { ok: false } };
-		const { service, calls } = makeService(responses, { cms: { expires: new Date(Date.now() + 3600000).toISOString(), bucket: '/old' } });
+		const { service, calls } = makeService(responses, { expires: new Date(Date.now() + 3600000).toISOString(), bucket: '/old' });
 		assert.equal(await service.loginWithToken(fakeToken), false);
 		assert(calls.some(({ url }) => url === 'cms'));
 		assert(logs.some(([kind, line]) => kind === 'error' && line.includes('CMS authentication failed')));
@@ -824,7 +824,7 @@ try {
 			const priorCMS = { cms: 'existing-tv-preview-cms' };
 			const { service, calls } = makeService({});
 			service.token = priorToken;
-			service.cmsToken = priorCMS;
+			service.signedCms = priorCMS;
 			let profileCalls = 0;
 			let cmsCalls = 0;
 			service.getProfile = async () => (profileCalls++, true);
@@ -844,7 +844,7 @@ try {
 				assert.equal(cmsCalls, 0);
 				assert.equal(saved.length, savedBefore);
 				assert.equal(service.token, priorToken);
-				assert.equal(service.cmsToken, priorCMS);
+				assert.equal(service.signedCms, priorCMS);
 				assert.equal(process.exitCode, scenario.success ? undefined : 1, scenario.name);
 				assert.equal(openedActivationUrls.length, 0);
 				assert.equal(logs.filter(([kind, message]) => kind === 'info' && message === 'Dry run: sign-in cancelled.').length, scenario.success ? 1 : 0);
@@ -873,18 +873,18 @@ try {
 				logs.length = 0;
 				const { service } = makeService({});
 				const old = { access_token: 'old' },
-					oldCMS = { cms: { bucket: '/old' } };
+					oldCMS = { bucket: '/old' };
 				service.token = old;
-				service.cmsToken = oldCMS;
+				service.signedCms = oldCMS;
 				service.getProfile = async () => failure !== 'profile';
 				service.getCMStoken = async () => {
-					service.cmsToken = { cms: { bucket: '/new' } };
+					service.signedCms = { bucket: '/new' };
 					return failure !== 'cms';
 				};
 				stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = () => failure !== 'disk';
 				assert.equal(await service.loginWithDevice(new AbortController().signal), false);
 				assert.equal(service.token, old);
-				assert.equal(service.cmsToken, oldCMS);
+				assert.equal(service.signedCms, oldCMS);
 				const reason = failure === 'profile' ? 'profile validation failed' : failure === 'cms' ? 'CMS validation failed' : 'session could not be saved';
 				const approvedIndex = logs.findIndex(([, line]) => line === 'Expires in 200 seconds. (Approved)');
 				const failureIndex = logs.findIndex(([kind, line]) => kind === 'error' && line === 'Status: Error');
@@ -1782,9 +1782,9 @@ try {
 				const { service } = makeService({});
 				const controller = new AbortController();
 				const old = { access_token: 'old' },
-					oldCMS = { cms: { bucket: '/old' } };
+					oldCMS = { bucket: '/old' };
 				service.token = old;
-				service.cmsToken = oldCMS;
+				service.signedCms = oldCMS;
 				service.req.getData = async (url, options) => {
 					assert(options.signal);
 					if (url === cancelledAt)
@@ -1796,7 +1796,7 @@ try {
 				};
 				assert.equal(await service.loginWithDevice(controller.signal), false);
 				assert.equal(service.token, old);
-				assert.equal(service.cmsToken, oldCMS);
+				assert.equal(service.signedCms, oldCMS);
 			}
 		} finally {
 			deviceHelper.requestDeviceToken = original;
@@ -2574,7 +2574,7 @@ try {
 				assert.equal(saveAttempts, Number(!failure || failure === 'save'));
 				assert.equal(saved.length, savedBefore + Number(!failure));
 				assert.equal(service.token, failure ? previous : candidate);
-				if (failure) assert.equal(service.cmsToken, previousCMS);
+				if (failure) assert.equal(service.signedCms, previousCMS);
 				assert(calls.every(({ options }) => options.quietDebug && options.headers.Authorization === 'Bearer fixture-phone-access'));
 				if (!failure) {
 					assert(logs.some(([kind, line]) => kind === 'info' && /USER:.*test-user.*test@example.invalid/.test(line)));
@@ -2781,7 +2781,7 @@ try {
 		assert.match((await service.verifySavedAuth('androidtv', tv)).message, /Unverified/);
 		assert.deepEqual(
 			calls.map(({ url }) => new URL(url).hostname),
-			['www.crunchyroll.com', 'www.crunchyroll.com', 'beta-api.crunchyroll.com']
+			['www.crunchyroll.com', 'www.crunchyroll.com', 'www.crunchyroll.com']
 		);
 		assert.deepEqual(pauses, [1000, 1000]);
 		calls.length = 0;
@@ -2800,17 +2800,17 @@ try {
 			return result;
 		};
 		const recovered = await service.verifySavedAuth('androidtv', tv);
-		assert.equal(recovered.session?.device_auth_origin, 'api');
+		assert.equal(recovered.session?.device_auth_origin, 'www');
 		assert.equal(recovered.session?.device_id, tv.device_id);
 		assert.deepEqual(
 			calls.map(({ url }) => new URL(url).hostname),
-			['www.crunchyroll.com', 'www.crunchyroll.com', 'beta-api.crunchyroll.com']
+			['www.crunchyroll.com', 'www.crunchyroll.com', 'www.crunchyroll.com']
 		);
 		assert.deepEqual(pauses, [1000, 1000]);
 
 		for (const [session, hosts] of [
 			[tv, ['www.crunchyroll.com', 'www.crunchyroll.com']],
-			[{ ...tv, device_auth_origin: 'api' }, ['beta-api.crunchyroll.com', 'beta-api.crunchyroll.com']]
+			[{ ...tv, device_auth_origin: 'api' }, ['www.crunchyroll.com', 'www.crunchyroll.com']]
 		]) {
 			calls.length = 0;
 			pauses.length = 0;
@@ -2823,7 +2823,7 @@ try {
 			assert.deepEqual(pauses, [1000]);
 		}
 	});
-	await test('TV counts actual requests and only eligible primary failures unlock beta', async () => {
+	await test('TV counts actual refresh requests and keeps all retries on the web origin', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];
 		const lock = cfg.withCRTokenRefreshLock;
 		const primary = 'https://www.crunchyroll.com/auth/v1/token';
@@ -2949,7 +2949,7 @@ try {
 		let stored = session;
 		const { service } = makeService({});
 		service.token = { ...session };
-		service.cmsToken = { cms: { expires: new Date(Date.now() + 60_000).toISOString() } };
+		service.signedCms = { expires: new Date(Date.now() + 60_000).toISOString() };
 		service.req.getData = async (url, options) => {
 			calls.push({ url, authorization: options.headers?.Authorization });
 			if (url === 'auth') {
@@ -2967,7 +2967,7 @@ try {
 			assert.equal(await service.refreshToken(), false);
 			assert.equal(stored.access_token, 'new-access');
 			assert.equal(service.token.access_token, 'new-access');
-			assert.equal(service.cmsToken.cms, undefined);
+			assert.equal(service.signedCms, undefined);
 			assert.equal(await service.refreshToken(true), true);
 			assert.deepEqual(
 				calls.map(({ url }) => url),
@@ -3168,7 +3168,7 @@ try {
 		const priorCMS = { cms: 'existing-phone-preview-cms' };
 		const { service, calls } = makeService({});
 		service.token = priorToken;
-		service.cmsToken = priorCMS;
+		service.signedCms = priorCMS;
 		let profileCalls = 0;
 		let cmsCalls = 0;
 		service.getProfile = async () => (profileCalls++, true);
@@ -3192,7 +3192,7 @@ try {
 			assert.equal(cmsCalls, 0);
 			assert.equal(saved.length, savedBefore);
 			assert.equal(service.token, priorToken);
-			assert.equal(service.cmsToken, priorCMS);
+			assert.equal(service.signedCms, priorCMS);
 			assert.equal(process.exitCode, undefined);
 			assert.equal(logs.filter(([kind, message]) => kind === 'info' && message === 'Dry run: sign-in cancelled.').length, 1);
 			assert(!phoneFixture.outputText.includes('fixture-secret'));
@@ -3419,7 +3419,7 @@ try {
 				old = { access_token: 'old' },
 				oldCMS = {};
 			service.token = old;
-			service.cmsToken = oldCMS;
+			service.signedCms = oldCMS;
 			service.req = {
 				getData: async (url, options) =>
 					new Promise((resolve) => {
@@ -3429,7 +3429,7 @@ try {
 			};
 			assert.equal(await service.loginWithDevice(new AbortController().signal), false);
 			assert.equal(service.token, old);
-			assert.equal(service.cmsToken, oldCMS);
+			assert.equal(service.signedCms, oldCMS);
 		} finally {
 			deviceHelper.requestDeviceToken = original;
 		}
@@ -3889,7 +3889,7 @@ try {
 			refresh_token: 'old',
 			expires: 0
 		};
-		service.cmsToken = {};
+		service.signedCms = {};
 		service.cfg.bin = { ffmpeg: 'ffmpeg' };
 		api.basic_auth_token = Buffer.from('client:secret').toString('base64');
 		api.crunchyDefHeader = { 'User-Agent': 'legacy agent' };
@@ -3902,7 +3902,7 @@ try {
 			calls.push({ url, options });
 			if (url.endsWith('/auth/v1/token')) return { ok: true, res: { json: async () => ({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 }) } };
 			if (url === 'profile') return successfulResponses.profile;
-			if (url === 'cms') return jsonResponse({ cms: { bucket: '/US', expires: new Date(Date.now() + 3600000).toISOString() } });
+			if (url === 'cms') return successfulResponses.cms;
 			throw new Error('captured playback');
 		};
 		assert.equal(await service.refreshToken(), true);
@@ -3989,7 +3989,7 @@ try {
 					return jsonResponse({ access_token: 'a', refresh_token: 'r', expires_in: 300 });
 				}
 			});
-			same(warnings, ['Using beta API fallback: beta-api.crunchyroll.com']);
+			same(warnings, ['Using the alternate device authentication endpoint.']);
 			assert.equal(calls.length, 3);
 			assert(calls[0].url.includes('www.crunchyroll.com'));
 			assert(calls[1].url.includes('beta-api.crunchyroll.com'));
@@ -4083,10 +4083,10 @@ try {
 		assert.notEqual(signals[0], signals[1]);
 		assert.equal(warnings.length, 1);
 	});
-	await test('refresh fallback persists rotated token and beta origin before CMS failure, and beta origin stays restricted', async () => {
+	await test('a saved beta TV session refreshes on www and persists the new token before CMS failure', async () => {
 		const { service, calls } = makeService({});
 		logs.length = 0;
-		service.token = { auth_type: 'device', device_id: 'uuid', device_user_agent: 'saved UA', refresh_token: 'old', expires: 0 };
+		service.token = { auth_type: 'device', device_id: 'uuid', device_user_agent: 'saved UA', device_auth_origin: 'api', refresh_token: 'old', expires: 0 };
 		api.basic_auth_token = Buffer.from('client:secret').toString('base64');
 		let saved;
 		stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = (token) => {
@@ -4096,48 +4096,34 @@ try {
 		service.req.getData = async (url, options) => {
 			calls.push({ url, options });
 			if (url === 'profile') return successfulResponses.profile;
-			return calls.length === 1
-				? { ok: false, res: new Response('unavailable', { status: 503 }) }
-				: jsonResponse({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 });
+			return jsonResponse({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600 });
 		};
 		service.getCMStoken = async () => false;
 		assert.equal(await service.refreshToken(), false);
-		assert.deepEqual(
-			calls.map(({ url }) => url),
-			['https://www.crunchyroll.com/auth/v1/token', 'https://beta-api.crunchyroll.com/auth/v1/token', 'profile']
-		);
-		assert.equal(calls[0].url, 'https://www.crunchyroll.com/auth/v1/token');
-		assert.equal(calls[1].url, 'https://beta-api.crunchyroll.com/auth/v1/token');
-		assert.equal(calls[0].options.body, calls[1].options.body);
+		assert.deepEqual(calls.map(({ url }) => url), ['https://www.crunchyroll.com/auth/v1/token', 'profile']);
+		assert.equal(new URLSearchParams(calls[0].options.body).get('device_id'), 'uuid');
+		assert.equal(new URLSearchParams(calls[0].options.body).get('refresh_token'), 'old');
 		assert.equal(saved.refresh_token, 'rotated');
-		assert.equal(saved.device_auth_origin, 'api');
-		assert.equal(logs.filter(([kind, line]) => kind === 'warn' && line === 'Using beta API fallback: beta-api.crunchyroll.com').length, 1);
-		calls.length = 0;
-		logs.length = 0;
-		service.token.expires = 0;
-		service.req.getData = async (url, options) => {
-			calls.push({ url, options });
-			return { ok: false, res: new Response('denied', { status: 403 }) };
-		};
-		assert.equal(await service.refreshToken(), false);
-		assert.equal(calls.length, 1);
-		assert.equal(calls[0].url, 'https://beta-api.crunchyroll.com/auth/v1/token');
-		assert.equal(logs.filter(([kind, line]) => kind === 'warn' && line === 'Using beta API fallback: beta-api.crunchyroll.com').length, 1);
-		service.token.device_auth_origin = 'https://evil.invalid';
-		calls.length = 0;
-		logs.length = 0;
-		assert.equal(await service.refreshToken(), false);
-		assert.equal(calls[0].url, 'https://www.crunchyroll.com/auth/v1/token');
+		assert.equal(saved.device_auth_origin, 'www');
+		for (const oldOrigin of ['api', 'https://unexpected.invalid']) {
+			calls.length = 0;
+			service.token.expires = 0;
+			service.token.device_auth_origin = oldOrigin;
+			service.req.getData = async (url, options) => {
+				calls.push({ url, options });
+				return { ok: false, res: new Response('denied', { status: 403 }) };
+			};
+			assert.equal(await service.refreshToken(), false);
+			assert.deepEqual(calls.map(({ url }) => url), ['https://www.crunchyroll.com/auth/v1/token']);
+		}
 	});
 
-	await test('timed-out refresh then rejected beta grant advises new login without asserting revocation', async () => {
+	await test('a timed-out TV refresh keeps the saved login and sends no fallback request', async () => {
 		const original = deviceHelper.deviceAuthAttempt;
 		const calls = [];
-		deviceHelper.deviceAuthAttempt = async (request, url) => {
+		deviceHelper.deviceAuthAttempt = async (_request, url) => {
 			calls.push(url);
-			return calls.length === 1
-				? { timedOut: true, cancelled: false, result: { ok: false } }
-				: { timedOut: false, cancelled: false, result: { ok: false, res: new Response('{"error":"invalid_grant"}', { status: 400 }) } };
+			return { timedOut: true, cancelled: false, result: { ok: false } };
 		};
 		try {
 			const { service } = makeService({});
@@ -4145,10 +4131,10 @@ try {
 			service.token = old;
 			logs.length = 0;
 			assert.equal(await service.refreshToken(), false);
-			assert.equal(calls.length, 2);
+			assert.deepEqual(calls, ['https://www.crunchyroll.com/auth/v1/token']);
 			assert.equal(service.token, old);
-			assert(logs.some(([, line]) => line.includes('credentials are unusable') && line.includes('--device')));
-			assert(!logs.some(([, line]) => /revoked/i.test(line)));
+			assert(logs.some(([, line]) => line.includes('Saved login was retained')));
+			assert(!logs.some(([, line]) => /sign in again|revoked/i.test(line)));
 		} finally {
 			deviceHelper.deviceAuthAttempt = original;
 		}

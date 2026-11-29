@@ -403,7 +403,12 @@ const deps = {
 		}
 	},
 	'./modules/module.api-urls': {
-		api: { crunchyDefHeader: {}, me: 'https://example.test/me', streaming_sessions: 'https://example.test/sessions' },
+		api: {
+			crunchyDefHeader: {},
+			me: 'https://example.test/me',
+			streaming_sessions: 'https://example.test/sessions',
+			subscription_benefits: (id) => 'https://example.test/subs/v1/subscriptions/' + encodeURIComponent(id) + '/benefits'
+		},
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
 	},
 	'./@types/enums': { CrunchyVideoPlayStreams: { androidtv: 'video', chrome: 'audio' }, CrunchyAudioPlayStreams: { chrome: 'audio' } },
@@ -463,7 +468,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	const service = Object.create(Crunchy.prototype);
 	service.cfg = { bin: extraOptions.testNormal ? { ffmpeg: 'fake', mp4decrypt: 'fake' } : {}, dir: { content: '/unused' } };
 	service.token = { access_token: 'test' };
-	service.cmsToken = { cms: {} };
+	service.signedCms = { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' };
 	service.debug = !extraOptions.testGuiDebug;
 	service.deviceHeaders = () => ({});
 	service.refreshToken = async () => true;

@@ -23,7 +23,7 @@ type DeviceOptions = {
 	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
-export const DEVICE_BETA_WARNING = 'Using beta API fallback: beta-api.crunchyroll.com';
+export const DEVICE_FALLBACK_WARNING = 'Using the alternate device authentication endpoint.';
 
 export const CR_BASIC_REQUIRED = 'This build has missing or invalid Crunchyroll sign-in settings (basic_auth_token). An AniDL maintainer needs to update them.';
 export const CR_BASIC_REJECTED = 'Crunchyroll rejected this build’s sign-in settings (basic_auth_token). An AniDL maintainer needs to update them.';
@@ -245,9 +245,9 @@ export async function requestDeviceToken(options: DeviceOptions): Promise<Record
 		};
 		let attempt = await initiate(options.authUrl);
 		if (attempt.cancelled || signal.aborted) throw new Error('Device login cancelled.');
-		if (!attempt.result.ok && (await deviceFallbackEligible(attempt.result)) && options.fallbackAuthUrl) {
+		if (!attempt.result.ok && options.fallbackAuthUrl && (await deviceFallbackEligible(attempt.result))) {
 			if (signal.aborted) throw new Error('Device login cancelled.');
-			(options.warn ?? log)(DEVICE_BETA_WARNING);
+			(options.warn ?? log)(DEVICE_FALLBACK_WARNING);
 			origin = 'api';
 			root = options.fallbackAuthUrl.replace(/\/token\/?$/, '');
 			attempt = await initiate(options.fallbackAuthUrl);
