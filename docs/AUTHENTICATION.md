@@ -214,7 +214,7 @@ Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PAS
 
 ### Check your saved HIDIVE sign-in
 
-Run the check by itself. A successful check saves the refreshed account session and exits with status 0. If HIDIVE rejects the saved sign-in, run `--service hidive --auth` again. A missing, rejected or unverified session exits with status 1.
+In an `endpoints-update` build, run the check by itself. A successful check saves the refreshed account session and exits with status 0. If HIDIVE rejects the saved sign-in, run `--service hidive --auth` again. A missing, rejected or unverified session exits with status 1.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

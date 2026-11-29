@@ -6,6 +6,8 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ### Nightly Rev9 — Crunchyroll sign-in and optional aria2c downloads
 
+The endpoint migration, offline downloads and HIDIVE session updates below apply to `endpoints-update` builds.
+
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
 - `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
 - Crunchyroll account and catalog requests move to `www.crunchyroll.com`. `--new` now uses V2 browse and keeps its 50-item request size and existing page step. [API origins and browse](fork-changes.md#crunchyroll-api-origins-and-browse)

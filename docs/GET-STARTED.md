@@ -38,7 +38,7 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
 
 </details>
 
-`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved sign-ins for Crunchyroll and HIDIVE. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
+`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved Crunchyroll sign-ins. Builds from `endpoints-update` add the HIDIVE sign-in check and Crunchyroll's `--offline-lic` option. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
 
 Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -366,7 +366,7 @@ If AniDL reports a missing login for video or audio, follow the named sign-in me
 
 ### Preview experimental Android phone downloads
 
-`--offline-lic` uses the saved Android phone sign-in for both video and audio. Pass it explicitly on the CLI to override `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
+`--offline-lic` uses the saved Android phone sign-in for both video and audio. Pass it explicitly on the CLI to override `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. Use regular streaming for `--novids` or `--keepAllVideos`. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
 
 Replace `SEASON_ID` with the season ID. The preview ends after stream selection and session cleanup, before license requests or media output.
 

@@ -1,6 +1,6 @@
 # Fork changes
 
-This page records the differences this fork maintains on `develop` and `main`, and the changes already incorporated upstream. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+This page records the differences maintained by this fork and the changes already incorporated upstream. The endpoint experiment applies to `endpoints-update` builds. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Active changes
 
@@ -112,7 +112,7 @@ A real `--device` sign-in **(Crunchyroll only)** also excludes token refreshes u
 
 Use `www.crunchyroll.com` for account, subscription benefits, catalog, search, browse and music requests. Use the `cms_web` policy from that origin's `/index/v2` for signed `/cms/v2` requests. Bearer catalog lookups use `/content/v2/cms`. Keep streaming and chapter requests on their designated provider hosts and use the manifest and CDN URLs returned by playback. [Provider URLs](../modules/module.api-urls.ts) · [Crunchyroll implementation](../crunchy.ts)
 
-`--new` uses V2 discover browse. It retains the 50-item request limit and advances by 25 items per page. Use the requested offset to label the page. `--raw` and `--rawoutput` return the provider's `data` and `total` fields. The total and result order come from the V2 catalog. [CLI options](ARGUMENTS.md#--new)
+`--new` uses V2 discover browse. It retains the 50-item request limit and advances by 25 items per page. Use the requested offset to label the page. `--raw` prints the provider's `data` and `total` fields. Add `--rawoutput FILE` to save that response. The total and result order come from the V2 catalog. [CLI options](ARGUMENTS.md#--new)
 
 ### Prefer HTTP/2 for provider requests
 
