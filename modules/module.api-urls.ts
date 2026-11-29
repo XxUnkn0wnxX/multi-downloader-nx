@@ -76,13 +76,13 @@ const api: APIType = {
 	phone_client_secret: '66nlgSSvu44gXrAlDMo7EX__zJsl8VXO',
 
 	// Account and sign-in endpoints
-	auth: `${domain.cr_api}/auth/v1/token`,
+	auth: `${domain.cr_www}/auth/v1/token`,
 	me: `${domain.cr_api}/accounts/v1/me`,
 	profile: `${domain.cr_api}/accounts/v1/me/profile`,
 
 	// Catalog, playback and license endpoints
-	search: `${domain.cr_api}/content/v2/discover/search`,
-	content_cms: `${domain.cr_api}/content/v2/cms`,
+	search: `${domain.cr_www}/content/v2/discover/search`,
+	content_cms: `${domain.cr_www}/content/v2/cms`,
 	content_music: `${domain.cr_api}/content/v2/music`,
 	browse: `${domain.cr_api}/content/v1/browse`,
 	browse_all_series: `${domain.cr_api}/content/v2/discover/browse`,
@@ -91,8 +91,8 @@ const api: APIType = {
 	drm_playready: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/playReady`,
 
 	// CMS bucket and authorization
-	cms_bucket: `${domain.cr_api}/cms/v2`,
-	cms_auth: `${domain.cr_api}/index/v2`,
+	cms_bucket: `${domain.cr_www}/cms/v2`,
+	cms_auth: `${domain.cr_www}/index/v2`,
 
 	// Native request headers
 	crunchyDefUserAgent: 'Crunchyroll/ANDROIDTV/3.76.0_22366 (Android 12; en-US; SHIELD Android TV Build/SR1A.220624.014)',

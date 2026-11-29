@@ -234,11 +234,7 @@ export default class Crunchy implements ServiceClass {
 	private token: Record<string, any>;
 	private req: reqModule.Req;
 	private refreshInFlight?: Promise<RefreshOutcome>;
-	private cmsToken: {
-		cms?: Record<string, string>;
-		cms_beta?: Record<string, string>;
-		cms_web?: Record<string, string>;
-	} = {};
+	private signedCms?: Record<string, string>;
 
 	constructor(
 		private debug = false,
@@ -252,7 +248,7 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	public checkToken(): boolean {
-		return Object.keys(this.cmsToken.cms ?? {}).length > 0;
+		return Object.keys(this.signedCms ?? {}).length > 0;
 	}
 
 	/** Explicit account playback reset; the limit is a client safety bound. */
@@ -774,7 +770,7 @@ export default class Crunchy implements ServiceClass {
 
 	public async logShowRawById(id: string) {
 		// check token
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -804,7 +800,7 @@ export default class Crunchy implements ServiceClass {
 
 	public async logSeasonRawById(id: string) {
 		// check token
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -818,16 +814,16 @@ export default class Crunchy implements ServiceClass {
 		//get episode info
 		const reqEpsListOpts = [
 			api.cms_bucket,
-			this.cmsToken.cms.bucket,
+			this.signedCms.bucket,
 			'/episodes?',
 			new URLSearchParams({
 				force_locale: '',
 				preferred_audio_language: 'ja-JP',
 				locale: this.locale,
 				season_id: id,
-				Policy: this.cmsToken.cms.policy,
-				Signature: this.cmsToken.cms.signature,
-				'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+				Policy: this.signedCms.policy,
+				Signature: this.signedCms.signature,
+				'Key-Pair-Id': this.signedCms.key_pair_id
 			})
 		].join('');
 		const reqEpsList = await this.req.getData(reqEpsListOpts, AuthHeaders);
@@ -853,7 +849,7 @@ export default class Crunchy implements ServiceClass {
 
 	public async logShowListRaw() {
 		// check token
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -1419,7 +1415,7 @@ export default class Crunchy implements ServiceClass {
 		if (!routing) return false;
 		if (this.token.access_token !== routing.video.session.access_token) {
 			this.token = routing.video.session;
-			this.cmsToken = {};
+			this.signedCms = undefined;
 		}
 		return this.refreshToken(true);
 	}
@@ -1575,7 +1571,7 @@ export default class Crunchy implements ServiceClass {
 		profile?: WebAuthProfile
 	): Promise<boolean> {
 		const previousToken = this.token;
-		const previousCMS = this.cmsToken;
+		const previousCMS = this.signedCms;
 		let committed = false;
 		try {
 			const signal = source === 'sign-in window' ? AbortSignal.timeout(30_000) : undefined;
@@ -1587,7 +1583,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			this.token = token;
-			this.cmsToken = {};
+			this.signedCms = undefined;
 			if (!(await this.getProfile(false, signal, !!signal)) || signal?.aborted) {
 				console.error(`Token authentication failed (${source}): profile lookup failed.`);
 				return false;
@@ -1606,14 +1602,14 @@ export default class Crunchy implements ServiceClass {
 		} finally {
 			if (!committed) {
 				this.token = previousToken;
-				this.cmsToken = previousCMS;
+				this.signedCms = previousCMS;
 			}
 		}
 	}
 
 	public async loginWithAndroidPhone(dryRun = false): Promise<boolean> {
 		const previousToken = this.token;
-		const previousCMS = this.cmsToken;
+		const previousCMS = this.signedCms;
 		let committed = false;
 		try {
 			const token = await loginWithPhone(this.authRequest.bind(this), dryRun);
@@ -1623,7 +1619,7 @@ export default class Crunchy implements ServiceClass {
 				return false;
 			}
 			this.token = token;
-			this.cmsToken = {};
+			this.signedCms = undefined;
 			const signal = AbortSignal.timeout(30_000);
 			if (!(await this.getProfile(false, signal, true)) || signal.aborted) {
 				console.error('Could not verify the Crunchyroll profile for this Android phone sign-in.');
@@ -1645,7 +1641,7 @@ export default class Crunchy implements ServiceClass {
 		} finally {
 			if (!committed) {
 				this.token = previousToken;
-				this.cmsToken = previousCMS;
+				this.signedCms = previousCMS;
 			}
 		}
 	}
@@ -1662,7 +1658,7 @@ export default class Crunchy implements ServiceClass {
 			else signal.addEventListener('abort', cancel, { once: true });
 		} else process.once('SIGINT', cancel);
 		const previousToken = this.token;
-		const previousCMS = this.cmsToken;
+		const previousCMS = this.signedCms;
 		let committed = false;
 		let validationTimer: ReturnType<typeof setTimeout> | undefined;
 		let validationStage = 'profile validation';
@@ -1716,7 +1712,7 @@ export default class Crunchy implements ServiceClass {
 				auth_type: 'device',
 				expires: new Date(Date.now() + token.expires_in * 1000)
 			};
-			this.cmsToken = {};
+			this.signedCms = undefined;
 			validationTimer = setTimeout(cancel, 30000);
 			if (!(await this.getProfile(false, controller.signal, true, rememberValidationError)) || controller.signal.aborted) {
 				return failValidation(`profile validation failed${validationError ? ` (${validationError})` : ''}`);
@@ -1741,7 +1737,7 @@ export default class Crunchy implements ServiceClass {
 			// A candidate is committed only after the durable save succeeds.
 			if (!committed) {
 				this.token = previousToken;
-				this.cmsToken = previousCMS;
+				this.signedCms = previousCMS;
 			}
 		}
 	}
@@ -1980,7 +1976,7 @@ export default class Crunchy implements ServiceClass {
 				if (!token) return signInPending ? 'sign-in-pending' : false;
 				const profile = report.profile ?? (await this.savedAuthStatus(token, undefined, !silent));
 				if (profile.failure !== 'account') {
-					if (this.token.access_token !== token.access_token) this.cmsToken = {};
+					if (this.token.access_token !== token.access_token) this.signedCms = undefined;
 					this.token = token;
 				}
 				if (!profile.session) {
@@ -2002,8 +1998,8 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 
-		if (ifNeeded && this.cmsToken.cms) {
-			if (Number.isFinite(new Date(this.cmsToken.cms.expires).getTime()) && Date.now() < new Date(this.cmsToken.cms.expires).getTime()) {
+		if (ifNeeded && this.signedCms) {
+			if (Number.isFinite(new Date(this.signedCms.expires).getTime()) && Date.now() < new Date(this.signedCms.expires).getTime()) {
 				return true;
 			}
 		}
@@ -2023,31 +2019,33 @@ export default class Crunchy implements ServiceClass {
 			else console.error('Authentication CMS token failed!');
 			return false;
 		}
-		this.cmsToken = await cmsTokenReq.res.json();
-		console.info('Your Country: %s\n', this.cmsToken.cms?.bucket.split('/')[1]);
+		const { cms_web } = (await cmsTokenReq.res.json()) as { cms_web?: Record<string, string> };
+		// The CDN policy and bucket must both come from the www CMS entry.
+		this.signedCms = cms_web?.bucket && cms_web.policy && cms_web.signature && cms_web.key_pair_id ? cms_web : undefined;
+		console.info('Your Country: %s\n', this.signedCms?.bucket.split('/')[1]);
 		const valid = this.checkToken();
-		if (!valid && quietErrors) onError?.('CMS response did not include a valid token');
+		if (!valid && quietErrors) onError?.('CMS response did not include a valid web policy');
 		return valid;
 	}
 
 	public async getCmsData() {
 		// check token
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
 		// opts
 		const indexReqOpts = [
 			api.cms_bucket,
-			this.cmsToken.cms.bucket,
+			this.signedCms.bucket,
 			'/index?',
 			new URLSearchParams({
 				force_locale: '',
 				preferred_audio_language: 'ja-JP',
 				locale: this.locale,
-				Policy: this.cmsToken.cms.policy,
-				Signature: this.cmsToken.cms.signature,
-				'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+				Policy: this.signedCms.policy,
+				Signature: this.signedCms.signature,
+				'Key-Pair-Id': this.signedCms.key_pair_id
 			})
 		].join('');
 		const indexReq = await this.req.getData(indexReqOpts, {
@@ -2324,7 +2322,7 @@ export default class Crunchy implements ServiceClass {
 		pad = pad || 0;
 		hideSeriesTitle = hideSeriesTitle !== undefined ? hideSeriesTitle : false;
 		// check token
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -2367,7 +2365,7 @@ export default class Crunchy implements ServiceClass {
 
 	public async logMovieListingById(id: string, pad?: number) {
 		pad = pad || 2;
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -2470,7 +2468,7 @@ export default class Crunchy implements ServiceClass {
 		selection?: Pick<CrunchyMultiDownload, 'dubLang' | 'allDubs'>
 	): Promise<ResponseBase<CrunchyEpMeta[]>> {
 		selection ??= { dubLang: yargs.appArgv(this.cfg.cli).dubLang };
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return { isOk: false, reason: new Error('Authentication required') };
 		}
@@ -2495,16 +2493,16 @@ export default class Crunchy implements ServiceClass {
 		//get episode info CMS
 		const reqEpsCMSListOpts = [
 			api.cms_bucket,
-			this.cmsToken.cms.bucket,
+			this.signedCms.bucket,
 			'/episodes?',
 			new URLSearchParams({
 				force_locale: '',
 				preferred_audio_language: 'ja-JP',
 				locale: this.locale,
 				season_id: id,
-				Policy: this.cmsToken.cms.policy,
-				Signature: this.cmsToken.cms.signature,
-				'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+				Policy: this.signedCms.policy,
+				Signature: this.signedCms.signature,
+				'Key-Pair-Id': this.signedCms.key_pair_id
 			})
 		].join('');
 		const reqEpsCMSList = await this.req.getData(reqEpsCMSListOpts, AuthHeaders);
@@ -2517,8 +2515,7 @@ export default class Crunchy implements ServiceClass {
 
 		//get episode info API
 		const reqEpsListOpts = [
-			domain.cr_api,
-			'/content/v2/cms/seasons/',
+			api.content_cms + '/seasons/',
 			id,
 			'/episodes?',
 			new URLSearchParams({
@@ -3109,7 +3106,7 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	public async getObjectById(e?: string, earlyReturn?: boolean, external_id?: boolean): Promise<ObjectInfo | Partial<CrunchyEpMeta>[] | undefined> {
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return [];
 		}
@@ -3121,7 +3118,7 @@ export default class Crunchy implements ServiceClass {
 			for (const ob of epFilter.values) {
 				const extIdReqOpts = [
 					api.cms_bucket,
-					this.cmsToken.cms.bucket,
+					this.signedCms.bucket,
 					'/channels/crunchyroll/objects',
 					'?',
 					new URLSearchParams({
@@ -3129,9 +3126,9 @@ export default class Crunchy implements ServiceClass {
 						preferred_audio_language: 'ja-JP',
 						locale: this.locale,
 						external_id: ob,
-						Policy: this.cmsToken.cms.policy,
-						Signature: this.cmsToken.cms.signature,
-						'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+						Policy: this.signedCms.policy,
+						Signature: this.signedCms.signature,
+						'Key-Pair-Id': this.signedCms.key_pair_id
 					})
 				].join('');
 
@@ -3211,7 +3208,7 @@ export default class Crunchy implements ServiceClass {
 		if (doEpsFilter.values.length > 0) {
 			const objectReqOpts = [
 				api.cms_bucket,
-				this.cmsToken.cms.bucket,
+				this.signedCms.bucket,
 				'/objects/',
 				doEpsFilter.values.join(','),
 				'?',
@@ -3219,9 +3216,9 @@ export default class Crunchy implements ServiceClass {
 					force_locale: '',
 					preferred_audio_language: 'ja-JP',
 					locale: this.locale,
-					Policy: this.cmsToken.cms.policy,
-					Signature: this.cmsToken.cms.signature,
-					'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+					Policy: this.signedCms.policy,
+					Signature: this.signedCms.signature,
+					'Key-Pair-Id': this.signedCms.key_pair_id
 				})
 			].join('');
 			const objectReq = await this.req.getData(objectReqOpts, AuthHeaders);
@@ -3392,7 +3389,7 @@ export default class Crunchy implements ServiceClass {
 			ordinal: 0
 		};
 		const recoveryBudget = state.budget;
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -5533,7 +5530,7 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	public async parseSeriesById(id: string) {
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -5564,7 +5561,7 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	public async getSeasonDataById(item: SeriesSearchItem, log = false) {
-		if (!this.cmsToken.cms) {
+		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return;
 		}
@@ -5593,16 +5590,16 @@ export default class Crunchy implements ServiceClass {
 			//get episode info CMS
 			const reqEpsCMSListOpts = [
 				api.cms_bucket,
-				this.cmsToken.cms.bucket,
+				this.signedCms.bucket,
 				'/episodes?',
 				new URLSearchParams({
 					force_locale: '',
 					preferred_audio_language: 'ja-JP',
 					locale: this.locale,
 					season_id: id,
-					Policy: this.cmsToken.cms.policy,
-					Signature: this.cmsToken.cms.signature,
-					'Key-Pair-Id': this.cmsToken.cms.key_pair_id
+					Policy: this.signedCms.policy,
+					Signature: this.signedCms.signature,
+					'Key-Pair-Id': this.signedCms.key_pair_id
 				})
 			].join('');
 			const reqEpsCMSList = await this.req.getData(reqEpsCMSListOpts, AuthHeaders);
@@ -5615,8 +5612,7 @@ export default class Crunchy implements ServiceClass {
 
 			//get episode info API
 			const reqEpsListOpts = [
-				domain.cr_api,
-				'/content/v2/cms/seasons/',
+				api.content_cms + '/seasons/',
 				id,
 				'/episodes?',
 				new URLSearchParams({
