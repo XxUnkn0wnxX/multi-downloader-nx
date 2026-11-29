@@ -53,6 +53,7 @@ export type VideoTiming = {
 export type CatalogVideo = {
 	source: VideoSource;
 	family: VideoFamily;
+	offlineResolution?: number;
 	representationId: string;
 	representationKey: string;
 	baseUrlOrdinals: [number, number, number, number];

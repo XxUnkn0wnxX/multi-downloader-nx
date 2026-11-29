@@ -212,6 +212,8 @@ type OfflineLease = {
 	stream: CrunchyPlayStream;
 	close: () => Promise<boolean>;
 };
+// Phone app choices plus the 1080p route observed in the offline research.
+const OFFLINE_RESOLUTIONS = [360, 480, 720, 1080] as const;
 class OfflineAcquisitionError extends Error {
 	constructor(readonly status?: number) {
 		super(status === 429 ? 'Offline acquisition rate limited' : 'Offline acquisition failed or outcome is unknown');
@@ -2950,7 +2952,7 @@ export default class Crunchy implements ServiceClass {
 			};
 			const sourceCount = Math.max(1, new Set((activeVersions ?? []).map((version) => version.guid)).size);
 			const scheduler = new DiscoveryScheduler(
-				sourceCount * (options.vstream === 'android' || options.vstream === 'androidtab' ? 7 : 5),
+				sourceCount * (routing.offline ? OFFLINE_RESOLUTIONS.length * 5 : options.vstream === 'android' || options.vstream === 'androidtab' ? 7 : 5),
 				undefined,
 				controller.signal,
 				(retry, ms, kind) => indicator.waiting(retry, ms, kind, state.ordinal, state.owned || state.resetPerformed ? 2 : 3),
@@ -3061,6 +3063,7 @@ export default class Crunchy implements ServiceClass {
 							headers,
 							manifestHeaders: (url) => this.manifestHeaders(url, routing.video),
 							sources,
+							resolutions: routing.offline ? OFFLINE_RESOLUTIONS : undefined,
 							requested: preferred,
 							ordinal: options.x,
 							ignoreTiming: !!options.noaudio || !!options.bypasssync,
@@ -3075,9 +3078,10 @@ export default class Crunchy implements ServiceClass {
 									}
 								}
 							},
-							acquire: async (source, signal) => {
+							acquire: async (source, signal, resolution) => {
 								if (routing.offline) {
-									const lease = await routing.offline.acquire(source.guid, 1080, signal);
+									if (resolution === undefined) throw new Error('Offline resolution unavailable');
+									const lease = await routing.offline.acquire(source.guid, resolution, signal);
 									offlineLeases.set(JSON.stringify([source.guid, lease.token]), lease);
 									return { token: lease.token, url: lease.manifestUrl };
 								}
@@ -3943,7 +3947,9 @@ export default class Crunchy implements ServiceClass {
 			const videoPlaybackReq: Awaited<ReturnType<typeof fetchPlayback>> = routing.offline
 				? await (async () => {
 					try {
-						offlineLease = await routing.offline!.acquire(currentVersion?.guid ?? currentMediaId, 1080, acquisitionController.signal);
+						const resolution = globalPass ? globalPass.selected.offlineResolution : 1080;
+						if (resolution === undefined) throw new Error('Selected offline resolution unavailable');
+						offlineLease = await routing.offline!.acquire(currentVersion?.guid ?? currentMediaId, resolution, acquisitionController.signal);
 						return { ok: true, res: { json: async () => offlineLease!.stream } };
 					} catch (error) {
 						if (globalPass) globalPass.noRetry = true;
@@ -4315,7 +4321,7 @@ export default class Crunchy implements ServiceClass {
 						if (globalPass?.kind === 'video') {
 							fresh = inspectVideoManifest(vstreamPlaylistBody, globalPass.selected.source, globalPass.selected.family, videoUrl, options.x).find((item) => item.representationKey === globalPass.selected.representationKey);
 							if (!fresh || (!globalPass.ignoreTiming && !timingCompatible(fresh, globalPass.references).compatible)) { globalPass.selectionLost = true; return undefined; }
-							globalPass.selected = fresh;
+							globalPass.selected = { ...fresh, offlineResolution: globalPass.selected.offlineResolution };
 							if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Selected manifest parsed and matched representation ${fresh.representationId}`);
 						}
 						if (globalPass?.kind === 'audio') {

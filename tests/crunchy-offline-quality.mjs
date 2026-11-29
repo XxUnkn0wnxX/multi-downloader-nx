@@ -133,4 +133,61 @@ assert.deepEqual(
 	['EN'],
 	'incompatible other-dub video is excluded'
 );
+
+const resolutions = [360, 480, 720, 1080];
+const openedResolutions = [];
+const closedResolutions = [];
+const multiInput = {
+	sources: [sources[0]],
+	requested: ['EN'],
+	resolutions,
+	ordinal: 1,
+	ignoreTiming: false,
+	debug: false,
+	headers: {},
+	fixedPauseMs: 0,
+	clock: { now: () => 0, wallNow: () => 0, random: () => 0, sleep: async () => {} },
+	async acquire(source, _signal, resolution) {
+		openedResolutions.push(resolution);
+		return { token: `synthetic-${resolution}`, url: `https://www.example.test/static/${source.guid}/${resolution}/clean/dash/manifest.mpd?signature=synthetic` };
+	},
+	async close(_source, token) {
+		closedResolutions.push(token);
+		return true;
+	},
+	req: {
+		async getData(target) {
+			if (/\/[01]\/clean\/dash\//.test(target)) return { ok: false, res: new Response(null, { status: 404 }) };
+			const resolution = Number(target.match(/\/(360|480|720|1080)\/clean\//)[1]);
+			const mpd = videoMpd(`video-${resolution}`, resolution * 10000, 4).replace(
+				'width="1920" height="1080"',
+				`width="${Math.round((resolution * 16) / 9)}" height="${resolution}"`
+			);
+			return { ok: true, res: new Response(mpd) };
+		}
+	}
+};
+const multi = await discoverVideoCandidates(multiInput);
+assert.equal(multi.status, 'ok');
+assert.deepEqual(openedResolutions, resolutions);
+assert.deepEqual(
+	closedResolutions,
+	resolutions.map((resolution) => `synthetic-${resolution}`)
+);
+assert.deepEqual(
+	Array.from(multi.entries, (entry) => entry.offlineResolution),
+	resolutions,
+	'each quality retains its acquisition resolution'
+);
+assert.equal(multi.references.length, 1, 'one timing reference is retained for the requested dub');
+assert.equal(multi.entries.at(-1).offlineResolution, 1080, '-q 0 can choose the highest available quality');
+openedResolutions.length = 0;
+const failedCleanup = await discoverVideoCandidates({
+	...multiInput,
+	async close() {
+		return false;
+	}
+});
+assert.equal(failedCleanup.status, 'unsafe');
+assert.deepEqual(openedResolutions, [360], 'failed cleanup stops further resolution requests');
 output.log('Crunchyroll offline quality contracts passed');

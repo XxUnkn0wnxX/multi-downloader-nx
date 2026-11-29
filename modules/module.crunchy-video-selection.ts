@@ -136,7 +136,8 @@ type ProbeInput = {
 	onSlow?: () => void;
 	onAcquired?: () => void;
 	authorize?: (signal: AbortSignal) => Promise<void>;
-	acquire: (source: VideoSource, signal: AbortSignal) => Promise<PlaybackLease>;
+	resolutions?: readonly number[];
+	acquire: (source: VideoSource, signal: AbortSignal, resolution?: number) => Promise<PlaybackLease>;
 	close: (source: VideoSource, token: string, signal: AbortSignal) => Promise<boolean>;
 	prepareDownload?: (source: VideoSource, signal: AbortSignal) => Promise<{ status: 'ok'; token?: string; url?: string } | { status: 'unavailable' }>;
 	resolve?: (source: VideoSource, lease: PlaybackLease, downloadUrl: string) => string;
@@ -160,12 +161,15 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	}
 	const sources = [...byGuid.values()];
 	if (!sources.length || sources.length > VIDEO_SELECTION_DEFAULTS.maxVersions || !input.requested.length) return { status: 'fallback', reason: 'version metadata unavailable' };
+	const resolutions = input.resolutions ? [...new Set(input.resolutions)] : [undefined];
+	if (!resolutions.length || resolutions.some((resolution) => resolution !== undefined && (!Number.isSafeInteger(resolution) || resolution <= 0)))
+		return { status: 'fallback', reason: 'invalid offline resolutions' };
 
 	let playbackRetry = 0;
 	const scheduler =
 		input.scheduler ??
 		new DiscoveryScheduler(
-			sources.length * (input.prepareDownload ? 7 : 5),
+			sources.length * resolutions.length * (input.prepareDownload ? 7 : 5),
 			input.clock,
 			input.signal,
 			(retry, ms, kind) => input.onWaiting?.(retry, ms, kind, playbackRetry),
@@ -175,7 +179,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 			input.onSlow
 		);
 	const entries: CatalogVideo[] = [];
-	const references: CatalogVideo[] = [];
+	const references = new Map<string, CatalogVideo>();
 	const deadline = async <T>(operation: (signal: AbortSignal) => Promise<T>, cleanup = false, onLate?: (value: T) => Promise<void>): Promise<T> => {
 		await scheduler.dispatch(cleanup);
 		const remaining = cleanup ? VIDEO_SELECTION_DEFAULTS.requestTimeoutMs : scheduler.remaining();
@@ -184,7 +188,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	};
 
 	let replay = 0;
-	for (const source of sources) {
+	for (const { source, resolution } of sources.flatMap((source) => resolutions.map((resolution) => ({ source, resolution })))) {
 		for (;;) {
 			let refusal: PlaybackRefusal | undefined;
 			let refusedAt = 0;
@@ -229,7 +233,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 						if (input.authorize) await input.authorize(signal);
 						signal.throwIfAborted();
 						acquireStarted = true;
-						return input.acquire(source, signal);
+						return input.acquire(source, signal, resolution);
 					},
 					false,
 					async (late) => {
@@ -278,13 +282,20 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 								scheduler.retry(limited.headers);
 							}
 						}
-						const tracks = inspectVideoManifest(body, source, candidate.family, candidate.url, input.ordinal);
+						const tracks = inspectVideoManifest(body, source, candidate.family, candidate.url, input.ordinal).map((track) =>
+							resolution === undefined ? track : { ...track, offlineResolution: resolution }
+						);
 						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} parsed ${tracks.length} tracks`);
 						if (!tracks.length && candidate.family === 'Current') throw new Error('unusable current manifest');
 						entries.push(...tracks);
 						if (candidate.family === 'Current' && input.requested.includes(source.guid)) {
 							const ranked = rankVideoCandidates(tracks, input.requested);
-							if (ranked.length) references.push(ranked[ranked.length - 1]);
+							if (ranked.length) {
+								const current = references.get(source.guid);
+								const candidates = current ? [current, ranked[ranked.length - 1]] : [ranked[ranked.length - 1]];
+								const referencesRanked = rankVideoCandidates(candidates, input.requested);
+								references.set(source.guid, referencesRanked[referencesRanked.length - 1]);
+							}
 						}
 					} catch (error) {
 						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} excluded: ${String(error)}`);
@@ -354,10 +365,11 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	}
 	if (input.signal?.aborted) return { status: 'cancelled' };
 	if (scheduler.remaining() <= 0) return { status: 'rate-limited', reason: 'discovery timed out' };
-	if (references.length !== new Set(input.requested).size) return { status: 'fallback', reason: 'metadata unavailable' };
+	if (references.size !== new Set(input.requested).size) return { status: 'fallback', reason: 'metadata unavailable' };
+	const referenceTracks = [...references.values()];
 	const ranked = rankVideoCandidates([...new Map(entries.map((entry) => [entry.representationKey, entry])).values()], input.requested);
 	const eligible = ranked.filter((item) => {
-		const result = timingCompatible(item, references);
+		const result = timingCompatible(item, referenceTracks);
 		if (!result.compatible && input.debug) console.debug(`[DEBUG] ${item.source.guid} ${item.family} ${item.representationId} timing: ${result.reason}`);
 		return input.ignoreTiming || result.compatible;
 	});
@@ -368,7 +380,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 		(!chosen ||
 			best.height > chosen.height ||
 			(best.height === chosen.height && (best.width > chosen.width || (best.width === chosen.width && best.bandwidth > chosen.bandwidth))));
-	const timing = best && !input.ignoreTiming && better ? timingCompatible(best, references) : undefined;
+	const timing = best && !input.ignoreTiming && better ? timingCompatible(best, referenceTracks) : undefined;
 	const timingFallbackReason =
 		timing && !timing.compatible
 			? timing.reason?.endsWith('frame rate differs')
@@ -377,5 +389,5 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 					? 'timing unknown'
 					: `timing drift ${timing.driftSeconds.toFixed(2)}s`
 			: undefined;
-	return { status: 'ok', entries: eligible, references, timingFallbackReason };
+	return { status: 'ok', entries: eligible, references: referenceTracks, timingFallbackReason };
 }
