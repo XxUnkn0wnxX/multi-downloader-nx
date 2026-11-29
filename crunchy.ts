@@ -203,7 +203,23 @@ type PlaybackAuth = {
 	origin: string;
 	prefix: string;
 };
-type PlaybackRouting = { video: PlaybackAuth; audio: PlaybackAuth };
+type OfflineLease = {
+	contentId: string;
+	token: string;
+	manifestUrl: string;
+	stream: CrunchyPlayStream;
+	close: () => Promise<boolean>;
+};
+type OfflineEligibility =
+	| { kind: 'offline'; owner: PlaybackAuth; acquire: (contentId: string, resolution: number, signal?: AbortSignal) => Promise<OfflineLease> }
+	| { kind: 'streaming'; reason: 'hardsub' | 'device' | 'identity' | 'entitlement' }
+	| { kind: 'unavailable' };
+type PlaybackRouting = {
+	video: PlaybackAuth;
+	audio: PlaybackAuth;
+	checkOffline: (hardsub: string, signal?: AbortSignal) => Promise<OfflineEligibility>;
+	offline?: Extract<OfflineEligibility, { kind: 'offline' }>;
+};
 type PlaybackSelection = Pick<CrunchyDownloadOptions, 'cstream' | 'vstream' | 'astream' | 'novids' | 'noaudio'>;
 
 type GlobalVideoPass = {
@@ -1407,7 +1423,140 @@ export default class Crunchy implements ServiceClass {
 			reportPlaybackAuthError('Crunchyroll video and audio sessions must belong to the same account.');
 			return;
 		}
-		return { video, audio };
+		return { video, audio, checkOffline: (hardsub, signal) => this.checkOfflineEligibility(video, audio, hardsub, signal) };
+	}
+
+	// Eligibility is evaluated lazily: the offline acquisition stage is not active yet.
+	private async checkOfflineEligibility(video: PlaybackAuth, audio: PlaybackAuth, hardsub: string, signal?: AbortSignal): Promise<OfflineEligibility> {
+		if (hardsub !== 'none') return { kind: 'streaming', reason: 'hardsub' };
+		if (video.endpoint !== 'android' || audio.endpoint !== 'android' || video.slot !== 'android' || audio.slot !== 'android') return { kind: 'streaming', reason: 'device' };
+		const validIdentity = (auth: PlaybackAuth) =>
+			auth.session.auth_type === 'android' &&
+			['account_id', 'device_id', 'device_user_agent', 'access_token'].every((key) => typeof auth.session[key] === 'string' && auth.session[key].trim());
+		if (!validIdentity(video) || !validIdentity(audio) || video.session.account_id !== audio.session.account_id || video.session.device_id !== audio.session.device_id)
+			return { kind: 'streaming', reason: 'identity' };
+		if (signal?.aborted) return { kind: 'unavailable' };
+		const account = video.session.account_id;
+		const device = video.session.device_id;
+		try {
+			if (!(await this.verifyPlaybackOwner(video, 'Video', 3, signal)) || signal?.aborted) return { kind: 'unavailable' };
+			if (!validIdentity(video) || video.session.account_id !== account || video.session.device_id !== device) return { kind: 'unavailable' };
+			const readJson = (url: string) =>
+				boundedRequest(
+					async (requestSignal) => {
+						const response = await this.req.getData(url, { ...this.playbackHeaders(video), signal: requestSignal, quietErrors: true, requireHttp2: true });
+						if (!response.ok || !response.res) throw new Error('Offline eligibility request failed');
+						return JSON.parse(await readLimitedManifest(response.res)) as unknown;
+					},
+					undefined,
+					signal
+				);
+			const profile = await readJson(api.me);
+			if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return { kind: 'unavailable' };
+			const externalId = (profile as { external_id?: unknown }).external_id;
+			if (typeof externalId !== 'string' || !externalId.trim()) return { kind: 'unavailable' };
+			const benefits = await readJson(api.subscription_benefits(externalId));
+			if (!benefits || typeof benefits !== 'object' || Array.isArray(benefits) || !Array.isArray((benefits as { items?: unknown }).items)) return { kind: 'unavailable' };
+			const items = (benefits as { items: unknown[] }).items;
+			if (!items.every((item) => item && typeof item === 'object' && !Array.isArray(item) && typeof (item as { benefit?: unknown }).benefit === 'string'))
+				return { kind: 'unavailable' };
+			return items.some((item) => (item as { benefit: string }).benefit === 'offline_viewing')
+				? {
+						kind: 'offline',
+						owner: video,
+						acquire: (contentId, resolution, acquireSignal) => this.acquireOfflineSession(video, account, device, contentId, resolution, acquireSignal)
+					}
+				: { kind: 'streaming', reason: 'entitlement' };
+		} catch {
+			return { kind: 'unavailable' };
+		}
+	}
+
+	// A download lease retains the exact phone owner, content ID, manifest and token.
+	// Callers must await close() and stop if it fails; an uncertain acquisition is never replayed here.
+	private async acquireOfflineSession(
+		owner: PlaybackAuth,
+		expectedAccount: string,
+		expectedDevice: string,
+		contentId: string,
+		resolution: number,
+		signal?: AbortSignal
+	): Promise<OfflineLease> {
+		if (
+			owner.endpoint !== 'android' ||
+			owner.slot !== 'android' ||
+			owner.session.auth_type !== 'android' ||
+			typeof contentId !== 'string' ||
+			!contentId.trim() ||
+			contentId === '.' ||
+			contentId === '..' ||
+			contentId.length > 256 ||
+			!Number.isSafeInteger(resolution) ||
+			resolution <= 0 ||
+			typeof owner.session.account_id !== 'string' ||
+			!owner.session.account_id.trim() ||
+			typeof owner.session.device_id !== 'string' ||
+			!owner.session.device_id.trim() ||
+			owner.session.account_id !== expectedAccount ||
+			owner.session.device_id !== expectedDevice
+		)
+			throw new Error('Invalid offline session request');
+		const accountId = owner.session.account_id;
+		const deviceId = owner.session.device_id;
+		const url = new URL(`/playback/v2/${encodeURIComponent(contentId)}/android/phone/download`, domain.cr_www);
+		url.searchParams.set('resolution', String(resolution));
+		const lease = await boundedRequest(
+			async (requestSignal) => {
+				const result = await this.req.getData(url.toString(), { ...this.playbackHeaders(owner), signal: requestSignal, requireHttp2: true, quietErrors: true });
+				if (!result.ok || !result.res)
+					throw new Error(result.res?.status === 429 ? 'Offline acquisition rate limited' : 'Offline acquisition failed or outcome is unknown');
+				const stream = JSON.parse(await readLimitedManifest(result.res)) as CrunchyPlayStream;
+				if (typeof stream?.token !== 'string' || !/^[A-Za-z0-9._~+\x2f=-]{1,2048}$/.test(stream.token) || stream.token === '.' || stream.token === '..')
+					throw new Error('Offline acquisition returned an unknown session');
+				const token = stream.token;
+				let closure: Promise<boolean> | undefined;
+				const close = () =>
+					(closure ??= (async () => {
+						try {
+							if (owner.session.account_id !== accountId || owner.session.device_id !== deviceId) return false;
+							if (!(await this.refreshPlaybackOwner(owner)) || owner.session.account_id !== accountId || owner.session.device_id !== deviceId) return false;
+							const closed = await boundedRequest((cleanupSignal) =>
+								this.req.getData(this.playbackTokenURL(owner, encodeURIComponent(contentId), token), {
+									...this.playbackHeaders(owner),
+									signal: cleanupSignal,
+									method: 'DELETE',
+									requireHttp2: true,
+									quietErrors: true
+								})
+							);
+							return closed.ok && (closed.res?.status === 200 || closed.res?.status === 204);
+						} catch {
+							return false;
+						}
+					})());
+				return { contentId, token, manifestUrl: stream.url, stream, close };
+			},
+			async (late) => {
+				if (!(await late.close())) console.warn('Failed to close a late offline session');
+			},
+			signal
+		);
+		try {
+			const manifest = new URL(lease.manifestUrl);
+			if (
+				manifest.protocol !== 'https:' ||
+				manifest.username ||
+				manifest.password ||
+				manifest.hash ||
+				![domain.cr_www, domain.cr_playback].includes(manifest.origin) ||
+				!manifest.pathname.endsWith('.mpd')
+			)
+				throw new Error('Invalid offline manifest');
+			return lease;
+		} catch {
+			if (!(await lease.close())) throw new Error('Invalid offline manifest and uncertain session cleanup');
+			throw new Error('Invalid offline manifest');
+		}
 	}
 
 	private async prepareMediaDownload(options: PlaybackSelection): Promise<boolean> {
@@ -2825,6 +2974,7 @@ export default class Crunchy implements ServiceClass {
 					indicator.start();
 					let discovery: Awaited<ReturnType<typeof discoverVideoCandidates>>;
 					let videoAuthRejected = false;
+					const offlineLeases = new Map<string, OfflineLease>();
 					try {
 						discovery = await discoverVideoCandidates({
 							signal: controller.signal,
@@ -2882,6 +3032,11 @@ export default class Crunchy implements ServiceClass {
 								}
 							},
 							acquire: async (source, signal) => {
+								if (routing.offline) {
+									const lease = await routing.offline.acquire(source.guid, 1080, signal);
+									offlineLeases.set(JSON.stringify([source.guid, lease.token]), lease);
+									return { token: lease.token, url: lease.manifestUrl };
+								}
 								const response = await this.req.getData(this.playbackURL(routing.video, source.guid), {
 									...this.playbackHeaders(routing.video),
 									signal,
@@ -2903,7 +3058,7 @@ export default class Crunchy implements ServiceClass {
 								return { token: stream.token, url: stream.url };
 							},
 							prepareDownload:
-								routing.video.slot === 'legacy' && (options.vstream === 'android' || options.vstream === 'androidtab')
+								!routing.offline && routing.video.slot === 'legacy' && (options.vstream === 'android' || options.vstream === 'androidtab')
 									? async (source, signal) => {
 											const response = await this.req.getData(
 												`https://cr-play-service.prd.crunchyrollsvc.com/v3/${source.guid}/${CrunchyVideoPlayStreams[options.vstream]}/download`,
@@ -2930,6 +3085,10 @@ export default class Crunchy implements ServiceClass {
 									: undefined,
 							resolve: (_source, lease, downloadUrl) => this.convertDownloadToPlayback(downloadUrl, lease.url),
 							close: async (source, token, signal) => {
+								if (routing.offline) {
+									const lease = offlineLeases.get(JSON.stringify([source.guid, token]));
+									return lease ? lease.close() : false;
+								}
 								const response = await this.req.getData(this.playbackTokenURL(routing.video, source.guid, token), {
 									...this.playbackHeaders(routing.video),
 									signal,
@@ -3395,6 +3554,10 @@ export default class Crunchy implements ServiceClass {
 		}
 		const routing = resolvedRouting ?? (await this.resolvePlaybackRouting(options));
 		if (!routing) return;
+		if (routing.offline && !options.dryRun) {
+			console.error('Offline protected playback is not integrated yet.');
+			return;
+		}
 
 		if (!options.dryRun && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
 
@@ -3581,6 +3744,7 @@ export default class Crunchy implements ServiceClass {
 			let isDLVideoBypass = videoAuth.slot === 'legacy' && (options.vstream === 'android' || options.vstream === 'androidtab');
 			let isDLAudioBypass = audioAuth.slot === 'legacy' && (options.astream === 'android' || options.astream === 'androidtab');
 			let isDLBypassCapable: boolean = true;
+			let offlineLease: OfflineLease | undefined;
 			let previewVideoToken: string | undefined;
 			let previewAudioToken: string | undefined;
 			let previewDownloadToken: string | undefined;
@@ -3594,6 +3758,7 @@ export default class Crunchy implements ServiceClass {
 			const releaseKey = (token: string, auth: PlaybackAuth) =>
 				JSON.stringify([auth.origin, auth.slot, auth.session.device_id, currentVersion?.guid ?? currentMediaId, token]);
 			const closeGlobalToken = async (token: string, auth = videoAuth): Promise<boolean> => {
+				if (offlineLease && token === offlineLease.token && auth === videoAuth) return offlineLease.close();
 				const key = releaseKey(token, auth);
 				if (attemptedCloses.has(key)) return attemptedCloses.get(key)!;
 				attemptedCloses.set(key, false);
@@ -3725,9 +3890,18 @@ export default class Crunchy implements ServiceClass {
 			try {
 			for (;;) {
 			try {
-			const videoPlaybackReq = await fetchPlayback(
-				this.playbackURL(videoAuth, currentVersion?.guid ?? currentMediaId)
-			);
+			const videoPlaybackReq: Awaited<ReturnType<typeof fetchPlayback>> = routing.offline
+				? await (async () => {
+					try {
+						offlineLease = await routing.offline!.acquire(currentVersion?.guid ?? currentMediaId, 1080, acquisitionController.signal);
+						return { ok: true, res: { json: async () => offlineLease!.stream } };
+					} catch {
+						if (globalPass) globalPass.noRetry = true;
+						dlFailed = true;
+						return { ok: false };
+					}
+				})()
+				: await fetchPlayback(this.playbackURL(videoAuth, currentVersion?.guid ?? currentMediaId));
 			if (!videoPlaybackReq.ok || !videoPlaybackReq.res) {
 				if (videoPlaybackReq.authRejected) {
 					const role = options.novids ? (options.noaudio ? 'Subtitle metadata' : 'Audio') : 'Video';
@@ -3742,6 +3916,7 @@ export default class Crunchy implements ServiceClass {
 				if (globalPass || recoveryBudget) { if (globalPass) globalPass.noRetry = true; return undefined; }
 			} else {
 				videoStream = (await videoPlaybackReq.res.json()) as CrunchyPlayStream;
+				if (routing.offline) videoStream.hardSubs ??= {};
 				previewVideoToken = videoStream.token;
 				if ((globalPass || recoveryBudget) && (!videoStream.token || !videoStream.url)) { if (globalPass) globalPass.cleanupFailed = true; return undefined; }
 				const derivedPlaystreams = {} as CrunchyStreams;
