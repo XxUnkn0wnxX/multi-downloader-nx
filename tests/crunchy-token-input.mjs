@@ -143,11 +143,12 @@ try {
 	await test('rejects conflicting matching etp_rt rows', () => sourceError(conflictPath, 'cookies file', /conflicting/));
 
 	const logs = [];
-	const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
+	const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug', 'log'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
 	const api = {
 		auth: 'auth',
 		profile: 'profile',
 		cms_auth: 'cms',
+		browse_all_series: 'https://example.invalid/content/v2/discover/browse',
 		crunchyAuthHeader: {},
 		crunchyWebAuthHeader: {},
 		crunchyDefHeader: {},
@@ -280,6 +281,54 @@ try {
 		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid', account_id: 'fixture-account' }),
 		cms: jsonResponse({ cms_web: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } })
 	};
+
+	await test('newly added lists all 50 discover items with the existing page step', async () => {
+		const data = Array.from({ length: 50 }, (_, index) => ({ id: `fixture-${index}` }));
+		for (const { page, type, expectedType, start } of [
+			{ page: 1, type: '', expectedType: 'series', start: '0' },
+			{ page: 2, type: 'episode', expectedType: 'episode', start: '25' }
+		]) {
+			logs.length = 0;
+			const query = new URLSearchParams({ sort_by: 'newly_added', type: expectedType, n: '50', start, preferred_audio_language: 'ja-JP', force_locale: '', locale: 'en-US' });
+			const url = `${api.browse_all_series}?${query}`;
+			const { service, calls } = makeService({ [url]: jsonResponse({ data, total: 76 }) });
+			service.token = { access_token: 'test-access' };
+			const displayed = [];
+			service.logObject = async (item, pad) => displayed.push([item.id, pad]);
+			await service.getNewlyAdded(page, type);
+			assert.deepEqual(
+				calls.map((call) => call.url),
+				[url]
+			);
+			assert.deepEqual(
+				displayed,
+				data.map((item) => [item.id, 2])
+			);
+			assert.deepEqual(logs, [
+				['info', 'Newly added:'],
+				['info', `  Total results: 76 (Page: ${page}/4)`]
+			]);
+		}
+	});
+	await test('show-list without --new keeps its existing alphabetical browse request', async () => {
+		logs.length = 0;
+		const item = { id: 'fixture-series' };
+		const url = `${api.browse_all_series}?preferred_audio_language=ja-JP&locale=en-US&ratings=true&sort_by=alphabetical&n=50&start=0`;
+		const { service, calls } = makeService({ [url]: jsonResponse({ data: [item], total: 1 }) }, {});
+		service.token = { access_token: 'test-access' };
+		service.refreshToken = async () => true;
+		parsedArgv = { locale: 'en-US', showListRaw: true };
+		try {
+			await service.cli();
+		} finally {
+			parsedArgv = {};
+		}
+		assert.deepEqual(
+			calls.map((call) => call.url),
+			[url]
+		);
+		assert(logs.some(([kind, line]) => kind === 'log' && line === JSON.stringify(item)));
+	});
 
 	await test('actual loginWithToken sends normalized direct etp_rt and reports success', async () => {
 		logs.length = 0;

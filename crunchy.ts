@@ -2685,16 +2685,18 @@ export default class Crunchy implements ServiceClass {
 				...api.crunchyDefHeader
 			}
 		};
+		const pageStep = 25;
+		const start = page ? (page - 1) * pageStep : 0;
 		const newlyAddedParams = new URLSearchParams({
 			sort_by: 'newly_added',
 			type: type || 'series',
 			n: '50',
-			start: (page ? (page - 1) * 25 : 0).toString(),
+			start: start.toString(),
 			preferred_audio_language: 'ja-JP',
 			force_locale: '',
 			locale: this.locale
 		}).toString();
-		const newlyAddedReq = await this.req.getData(`${api.browse}?${newlyAddedParams}`, newlyAddedReqOpts);
+		const newlyAddedReq = await this.req.getData(`${api.browse_all_series}?${newlyAddedParams}`, newlyAddedReqOpts);
 		if (!newlyAddedReq.ok || !newlyAddedReq.res) {
 			console.error('Get newly added FAILED!');
 			return;
@@ -2714,15 +2716,19 @@ export default class Crunchy implements ServiceClass {
 			return;
 		}
 
-		console.info('Newly added:');
-		for (const i of newlyAddedResults.items) {
-			await this.logObject(i, 2);
+		if (!Array.isArray(newlyAddedResults?.data) || !Number.isFinite(newlyAddedResults.total)) {
+			console.error('Get newly added FAILED!');
+			return;
 		}
-		// calculate pages
-		const itemPad = parseInt(new URL(newlyAddedResults.__href__, api.browse).searchParams.get('start') as string);
-		const pageCur = itemPad > 0 ? Math.ceil(itemPad / 25) + 1 : 1;
-		const pageMax = Math.ceil(newlyAddedResults.total / 25);
-		console.info(`  Total results: ${newlyAddedResults.total} (Page: ${pageCur}/${pageMax})`);
+
+		const { data, total } = newlyAddedResults;
+		console.info('Newly added:');
+		for (const item of data) {
+			await this.logObject(item, 2);
+		}
+		const pageCur = start > 0 ? Math.ceil(start / pageStep) + 1 : 1;
+		const pageMax = Math.ceil(total / pageStep);
+		console.info(`  Total results: ${total} (Page: ${pageCur}/${pageMax})`);
 	}
 
 	public async getSeasonById(

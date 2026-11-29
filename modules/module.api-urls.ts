@@ -29,7 +29,6 @@ export type APIType = {
 	search: string;
 	content_cms: string;
 	content_music: string;
-	browse: string;
 	browse_all_series: string;
 	streaming_sessions: string;
 	drm_widevine: string;
@@ -86,7 +85,6 @@ const api: APIType = {
 	search: `${domain.cr_www}/content/v2/discover/search`,
 	content_cms: `${domain.cr_www}/content/v2/cms`,
 	content_music: `${domain.cr_www}/content/v2/music`,
-	browse: `${domain.cr_www}/content/v1/browse`,
 	browse_all_series: `${domain.cr_www}/content/v2/discover/browse`,
 	streaming_sessions: `${domain.cr_playback}/v1/sessions/streaming`,
 	drm_widevine: `https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/widevine`,
