@@ -2,6 +2,7 @@ import 'dotenv/config';
 import path from 'path';
 import yaml from 'yaml';
 import fs from 'fs';
+import { randomUUID } from 'node:crypto';
 import { lookpath } from 'lookpath';
 import { console } from './log';
 import { GuiState } from '../@types/messageHandler';
@@ -340,13 +341,22 @@ const loadNewHDToken = () => {
 	return token;
 };
 
-const saveNewHDToken = (data: Record<string, unknown>) => {
-	const cfgFolder = path.dirname(tokenFile.hdNew);
+const saveNewHDToken = (data: Record<string, unknown>): boolean => {
+	const file = `${tokenFile.hdNew}.yml`;
+	const staged = `${file}.${randomUUID()}.tmp`;
 	try {
-		fs.mkdirSync(cfgFolder, { recursive: true });
-		fs.writeFileSync(`${tokenFile.hdNew}.yml`, yaml.stringify(data));
-	} catch (e) {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(staged, yaml.stringify(data), { flag: 'wx', mode: 0o600 });
+		fs.renameSync(staged, file);
+		return true;
+	} catch {
+		try {
+			fs.rmSync(staged, { force: true });
+		} catch {
+			// Preserve the saved session and report the write failure.
+		}
 		console.error("Can't save token file to disk!");
+		return false;
 	}
 };
 

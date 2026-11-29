@@ -50,7 +50,24 @@ async function recordArchivedEpisode(episode: NewHidiveEpisodeExtra) {
 
 type HidiveApiResult = Awaited<ReturnType<reqModule.Req['getData']>> & { appKeyInvalid?: boolean };
 type HidiveAuthType = 'refresh' | 'auth' | 'both' | 'other' | 'none';
-type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key';
+type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
+
+const signInRequired = 'HIDIVE account sign-in required. Run anidl --service hidive --auth.';
+
+function hasCredential(value: unknown): value is string {
+	return typeof value === 'string' && value.trim().length > 0;
+}
+
+function accessTokenExpired(token: string): boolean {
+	const parts = token.split('.');
+	if (parts.length !== 3) return false;
+	try {
+		const expiry = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))?.exp;
+		return typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= Date.now() / 1000;
+	} catch {
+		return false;
+	}
+}
 
 function isUnauthorized(result: HidiveApiResult): boolean {
 	return (result.res ?? result.error?.res)?.status === 401;
@@ -74,16 +91,17 @@ export default class Hidive implements ServiceClass {
 	private token: Record<string, any>;
 	private req: reqModule.Req;
 
-	constructor(private debug = false) {
-		this.cfg = yamlCfg.loadCfg();
+	constructor(private debug = false, readOnly = false) {
+		this.cfg = yamlCfg.loadCfg(readOnly);
 		this.token = yamlCfg.loadNewHDToken();
-		this.req = new reqModule.Req();
+		this.req = new reqModule.Req(readOnly);
 	}
 
 	public async cli() {
 		console.info(`\n=== Multi Downloader NX ${displayVersion(packageJson)} ===\n`);
 		const argv = yargs.appArgv(this.cfg.cli);
 		if (argv.debug) this.debug = true;
+		if (argv.checkAuth) return this.checkAuth();
 
 		//below is for quickly testing API calls
 		/*const apiTest = await this.apiReq('/v4/season/18871', '', 'auth', 'GET');
@@ -147,20 +165,30 @@ export default class Hidive implements ServiceClass {
 		method: 'GET' | 'POST' = 'POST',
 		authHeader?: string
 	): Promise<HidiveApiResult> {
-		let result = await this.apiReqOnce(endpoint, body, authType, method, authHeader);
-		if (result.ok || result.appKeyInvalid || !isUnauthorized(result)) return result;
-		console.warn('Token expired, refreshing token and retrying.');
+		const requiresAccount = authType === 'auth' || authType === 'refresh' || authType === 'both';
+		if (requiresAccount && !this.hasAccountSession()) {
+			console.error(signInRequired);
+			return { ok: false };
+		}
+		const request = () => this.apiReqOnce(endpoint, body, authType, method, authHeader);
+		let result: HidiveApiResult = { ok: false };
+		if (!requiresAccount || !accessTokenExpired(this.token.authorisationToken)) {
+			result = await request();
+			if (!requiresAccount || result.ok || result.appKeyInvalid || !isUnauthorized(result)) return result;
+		}
+		console.warn('Refreshing the HIDIVE account session.');
 		const recovery = await this.runRecovery(async () => {
 			const recovered = await this.recoverSession();
 			if (recovered !== 'success') {
 				if (recovered === 'failed') console.error('Failed to refresh token...');
 				return recovered;
 			}
-			result = await this.apiReqOnce(endpoint, body, authType, method, authHeader);
+			result = await request();
 			if (result.appKeyInvalid) return 'invalid-api-key';
 			if (result.ok) return 'success';
 			return isUnauthorized(result) ? 'retry' : 'failed';
 		});
+		if (recovery === 'sign-in-required') console.error(signInRequired);
 		return recovery === 'invalid-api-key' ? { ...result, appKeyInvalid: true } : result;
 	}
 
@@ -174,7 +202,7 @@ export default class Hidive implements ServiceClass {
 			if (result !== 'retry') return result;
 		}
 		console.warn('HIDIVE still returned 401 after two recovery attempts. Stopping.');
-		return 'failed';
+		return 'sign-in-required';
 	}
 
 	private async apiReqOnce(endpoint: string, body: string | object, authType: HidiveAuthType, method: 'GET' | 'POST', authHeader?: string): Promise<HidiveApiResult> {
@@ -204,7 +232,7 @@ export default class Hidive implements ServiceClass {
 		if (authType == 'other') {
 			options.headers['Authorization'] = authHeader;
 		} else if (authType == 'auth') {
-			options.headers['Authorization'] = `Bearer ${this.token.authorisationToken}`;
+			options.headers['Authorization'] = authHeader ?? `Bearer ${this.token.authorisationToken}`;
 			options.useProxy = true;
 		} else if (authType == 'refresh') {
 			options.headers['Authorization'] = `Bearer ${this.token.refreshToken}`;
@@ -215,19 +243,22 @@ export default class Hidive implements ServiceClass {
 		if (this.debug) {
 			console.debug('[DEBUG] HIDIVE API request:', options.method);
 		}
+		const renewsSession = endpoint === '/v2/token/refresh' || endpoint === '/v1/init/';
 		const apiReqOpts: FetchParams = {
 			method: options.method,
 			headers: options.headers as Record<string, string>,
 			body: options.body as string,
 			useProxy: options.useProxy,
 			// The request headers, body and provider error text can contain credentials.
-			quietDebug: true
+			quietDebug: true,
+			...(renewsSession ? { requireHttp2: true, signal: AbortSignal.timeout(15_000) } : {})
 		};
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
 		if (!apiReq.ok || !apiReq.res) {
 			const response = apiReq.res ?? apiReq.error?.res;
 			const appKeyInvalid = await isExplicitApiKeyRejection(response);
 			if (appKeyInvalid) console.error('An AniDL maintainer needs to update hd_new_apiKey.');
+			if (apiReq.error?.name === 'AuthHttp2RequiredError') console.error('HIDIVE session renewal requires HTTPS with HTTP/2.');
 			if (typeof response?.status === 'number' && Number.isInteger(response.status)) console.error(`HTTP status: ${response.status}`);
 			if (appKeyInvalid || response?.status !== 401) console.error('API Request Failed!');
 			return { ok: false, res: apiReq.res, error: apiReq.error, appKeyInvalid };
@@ -236,87 +267,111 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async doAuth(data: AuthData): Promise<AuthResponse> {
-		if (!this.token.refreshToken || !this.token.authorisationToken) {
-			if ((await this.doAnonymousAuth()) === 'invalid-api-key') {
-				return { isOk: false, reason: new Error('Authentication failed') };
-			}
-		}
-		const authReq = await this.apiReq(
+		// Keep the anonymous bearer local to this explicit sign-in.
+		let bearer: string | undefined;
+		const bootstrapped = await this.runRecovery(async () => {
+			const result = await this.apiReqOnce('/v2/login/guest/checkin', '', 'none', 'POST');
+			if (result.appKeyInvalid) return 'invalid-api-key';
+			if (!result.ok || !result.res) return isUnauthorized(result) ? 'retry' : 'failed';
+			const anonymous = await result.res.json().catch(() => undefined);
+			if (!hasCredential(anonymous?.authorisationToken)) return 'failed';
+			bearer = anonymous.authorisationToken;
+			return 'success';
+		});
+		if (bootstrapped !== 'success' || !bearer) return { isOk: false, reason: new Error('Authentication failed') };
+		const authReq = await this.apiReqOnce(
 			'/v2/login',
 			{
 				id: data.username,
 				secret: data.password
 			},
-			'auth'
+			'auth',
+			'POST',
+			`Bearer ${bearer}`
 		);
 		if (!authReq.ok || !authReq.res) {
 			console.error('Authentication failed!');
 			return { isOk: false, reason: new Error('Authentication failed') };
 		}
-		const tokens: Record<string, string> = JSON.parse(await authReq.res.text());
-		for (const token in tokens) {
-			this.token[token] = tokens[token];
+		const tokens = await authReq.res.json().catch(() => undefined);
+		if (!hasCredential(tokens?.refreshToken) || !this.saveSession(tokens, false)) {
+			console.error('Unable to save the HIDIVE account session.');
+			return { isOk: false, reason: new Error('Authentication failed') };
 		}
-		this.token.guest = false;
-		yamlCfg.saveNewHDToken(this.token);
 		console.info('Auth complete!');
 		return { isOk: true, value: undefined };
 	}
 
-	private async guestRecovery(): Promise<RecoveryResult> {
-		const authReq = await this.apiReqOnce('/v2/login/guest/checkin', '', 'none', 'POST');
-		if (!authReq.ok || !authReq.res) {
-			if (authReq.appKeyInvalid) return 'invalid-api-key';
-			console.error('Authentication failed!');
-			return isUnauthorized(authReq) ? 'retry' : 'failed';
-		}
-		const tokens: Record<string, string> = JSON.parse(await authReq.res.text());
-		for (const token in tokens) this.token[token] = tokens[token];
-		this.token.guest = true;
-		yamlCfg.saveNewHDToken(this.token);
-		return 'success';
+	private hasAccountSession(): boolean {
+		return this.token.guest !== true && hasCredential(this.token.authorisationToken) && hasCredential(this.token.refreshToken);
 	}
 
-	public async doAnonymousAuth(): Promise<boolean | 'invalid-api-key'> {
-		const result = await this.runRecovery(() => this.guestRecovery());
-		return result === 'invalid-api-key' ? result : result === 'success';
+	private saveSession(tokens: Record<string, unknown> | undefined, retainPrevious = true): boolean {
+		if (!hasCredential(tokens?.authorisationToken) || ('refreshToken' in tokens && !hasCredential(tokens.refreshToken))) return false;
+		const next = { ...(retainPrevious ? this.token : {}), ...tokens, guest: false };
+		if (!yamlCfg.saveNewHDToken(next)) return false;
+		this.token = next;
+		return true;
+	}
+
+	private requestRefresh() {
+		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST');
+	}
+
+	public async checkAuth(): Promise<boolean> {
+		if (!this.hasAccountSession()) {
+			console.error(signInRequired);
+			return false;
+		}
+		const result = await this.requestRefresh();
+		if (!result.ok || !result.res) {
+			if (isUnauthorized(result) && !result.appKeyInvalid) console.error(signInRequired);
+			else if (!result.appKeyInvalid) console.error('HIDIVE account session could not be verified. Try again later.');
+			return false;
+		}
+		if (!this.saveSession(await result.res.json().catch(() => undefined))) {
+			console.error('HIDIVE account session could not be verified because the refreshed session could not be saved.');
+			return false;
+		}
+		console.info('HIDIVE account session is valid. Refreshed sign-in saved.');
+		return true;
 	}
 
 	private async recoverSession(): Promise<RecoveryResult> {
-		if (!this.token.refreshToken || !this.token.authorisationToken) return this.guestRecovery();
-		const authReq = await this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST');
+		if (!this.hasAccountSession()) return 'sign-in-required';
+		const authReq = await this.requestRefresh();
 		if (!authReq.ok || !authReq.res) {
 			if (authReq.appKeyInvalid) return 'invalid-api-key';
 			if (isUnauthorized(authReq)) return 'retry';
+			if (authReq.error?.name === 'AuthHttp2RequiredError' || (authReq.res ?? authReq.error?.res)?.status === 429) return 'failed';
 			console.error('Token refresh failed, reinitializing session...');
 			return this.initializeRecovery();
 		}
-		const tokens: Record<string, string> = JSON.parse(await authReq.res.text());
-		for (const token in tokens) this.token[token] = tokens[token];
-		yamlCfg.saveNewHDToken(this.token);
-		return 'success';
+		return this.saveSession(await authReq.res.json().catch(() => undefined)) ? 'success' : 'failed';
 	}
 
 	private async initializeRecovery(): Promise<RecoveryResult> {
+		if (!this.hasAccountSession()) return 'sign-in-required';
 		const authReq = await this.apiReqOnce('/v1/init/', '', 'both', 'GET');
 		if (!authReq.ok || !authReq.res) {
 			if (authReq.appKeyInvalid) return 'invalid-api-key';
 			console.error('Failed to initialize session.');
 			return isUnauthorized(authReq) ? 'retry' : 'failed';
 		}
-		const tokens: Record<string, string> = JSON.parse(await authReq.res.text()).authentication;
-		for (const token in tokens) this.token[token] = tokens[token];
-		yamlCfg.saveNewHDToken(this.token);
-		return 'success';
+		const data = await authReq.res.json().catch(() => undefined);
+		return this.saveSession(data?.authentication) ? 'success' : 'failed';
 	}
 
 	public async refreshToken(): Promise<boolean | 'invalid-api-key'> {
 		const result = await this.runRecovery(() => this.recoverSession());
+		if (result === 'sign-in-required') console.error(signInRequired);
 		return result === 'invalid-api-key' ? result : result === 'success';
 	}
 
 	public async initSession(): Promise<boolean> {
-		return (await this.runRecovery(() => this.initializeRecovery())) === 'success';
+		const result = await this.runRecovery(() => this.initializeRecovery());
+		if (result === 'sign-in-required') console.error(signInRequired);
+		return result === 'success';
 	}
 
 	public async doSearch(data: SearchData): Promise<SearchResponse> {
@@ -425,6 +480,24 @@ export default class Hidive implements ServiceClass {
 		return { isOk: true, value: seasonData };
 	}
 
+	private async getEpisodeData(id: number): Promise<NewHidiveEpisode | undefined> {
+		const result = await this.apiReq(`/v4/vod/${id}?includePlaybackDetails=URL`, '', 'auth', 'GET');
+		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidiveEpisode;
+	}
+
+	private async getEpisodePlayback(episode: NewHidiveEpisode): Promise<NewHidivePlayback | undefined> {
+		if (!episode.playerUrlCallback) return;
+		let result = await this.req.getData(episode.playerUrlCallback, { quietDebug: true });
+		if (isUnauthorized(result)) {
+			console.warn('HIDIVE playback authorization expired. Requesting a fresh playback link in 1 second.');
+			await delay(1000);
+			const renewed = await this.getEpisodeData(episode.id);
+			if (renewed?.id !== episode.id || !renewed.playerUrlCallback) return;
+			result = await this.req.getData(renewed.playerUrlCallback, { quietDebug: true });
+		}
+		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidivePlayback;
+	}
+
 	public async listSeries(id: number) {
 		const series = await this.getSeries(id);
 		if (!series.isOk || !series.value) {
@@ -454,11 +527,9 @@ export default class Hidive implements ServiceClass {
 			let subLocales: string[] = [];
 			const sampleEp = season.value.episodes[0];
 			if (sampleEp) {
-				const epReq = await this.apiReq(`/v4/vod/${sampleEp.id}?includePlaybackDetails=URL`, '', 'auth', 'GET');
-				const epData = epReq.ok && epReq.res ? (JSON.parse(await epReq.res.text()) as NewHidiveEpisode) : undefined;
-				const pbReq = epData?.playerUrlCallback ? await this.req.getData(epData.playerUrlCallback) : undefined;
-				if (pbReq?.ok && pbReq.res) {
-					const pbData = JSON.parse(await pbReq.res.text()) as NewHidivePlayback;
+				const epData = await this.getEpisodeData(sampleEp.id);
+				const pbData = epData && (await this.getEpisodePlayback(epData));
+				if (pbData) {
 					subLocales = [
 						...new Set(
 							(pbData.dash?.[0]?.subtitles ?? [])
@@ -513,11 +584,9 @@ export default class Hidive implements ServiceClass {
 		let subLocales: string[] = [];
 		const sampleEp = season.value.episodes[0];
 		if (sampleEp) {
-			const epReq = await this.apiReq(`/v4/vod/${sampleEp.id}?includePlaybackDetails=URL`, '', 'auth', 'GET');
-			const epData = epReq.ok && epReq.res ? (JSON.parse(await epReq.res.text()) as NewHidiveEpisode) : undefined;
-			const pbReq = epData?.playerUrlCallback ? await this.req.getData(epData.playerUrlCallback) : undefined;
-			if (pbReq?.ok && pbReq.res) {
-				const pbData = JSON.parse(await pbReq.res.text()) as NewHidivePlayback;
+			const epData = await this.getEpisodeData(sampleEp.id);
+			const pbData = epData && (await this.getEpisodePlayback(epData));
+			if (pbData) {
 				subLocales = [
 					...new Set(
 						(pbData.dash?.[0]?.subtitles ?? [])
@@ -658,27 +727,22 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async downloadEpisode(selectedEpisode: NewHidiveEpisodeExtra, options: Record<any, any>) {
-		//Get Episode data
-		const episodeDataReq = await this.apiReq(`/v4/vod/${selectedEpisode.id}?includePlaybackDetails=URL`, '', 'auth', 'GET');
-		if (!episodeDataReq.ok || !episodeDataReq.res) {
+		const episodeData = await this.getEpisodeData(selectedEpisode.id);
+		if (!episodeData) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get Episode Data') };
 		}
-		const episodeData = JSON.parse(await episodeDataReq.res.text()) as NewHidiveEpisode;
-
 		if (!episodeData.playerUrlCallback) {
 			console.error('Failed to download episode: You do not have access to this');
 			return { isOk: false, reason: new Error('You do not have access to this') };
 		}
 
 		//Get Playback data
-		const playbackReq = await this.req.getData(episodeData.playerUrlCallback);
-		if (!playbackReq.ok || !playbackReq.res) {
+		const playbackData = await this.getEpisodePlayback(episodeData);
+		if (!playbackData) {
 			console.error('Playback Request Failed');
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
-		const playbackData = JSON.parse(await playbackReq.res.text()) as NewHidivePlayback;
-
 		//Get actual MPD
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url);
 		if (!mpdRequest.ok || !mpdRequest.res) {
@@ -717,14 +781,11 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async downloadSingleEpisode(id: number, options: Record<any, any>) {
-		//Get Episode data
-		const episodeDataReq = await this.apiReq(`/v4/vod/${id}?includePlaybackDetails=URL`, '', 'auth', 'GET');
-		if (!episodeDataReq.ok || !episodeDataReq.res) {
+		const episodeData = await this.getEpisodeData(id);
+		if (!episodeData) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get Episode Data') };
 		}
-		const episodeData = JSON.parse(await episodeDataReq.res.text()) as NewHidiveEpisode;
-
 		if (episodeData.title.includes(' - ') && episodeData.episodeInformation) {
 			episodeData.episodeInformation.episodeNumber = parseFloat(episodeData.title.split(' - ')[0].replace('E', ''));
 			episodeData.title = episodeData.title.split(' - ')[1];
@@ -751,13 +812,11 @@ export default class Hidive implements ServiceClass {
 		}
 
 		//Get Playback data
-		const playbackReq = await this.req.getData(episodeData.playerUrlCallback);
-		if (!playbackReq.ok || !playbackReq.res) {
+		const playbackData = await this.getEpisodePlayback(episodeData);
+		if (!playbackData) {
 			console.error('Playback Request Failed');
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
-		const playbackData = JSON.parse(await playbackReq.res.text()) as NewHidivePlayback;
-
 		//Get actual MPD
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url);
 		if (!mpdRequest.ok || !mpdRequest.res) {
@@ -982,6 +1041,7 @@ export default class Hidive implements ServiceClass {
 				segments: chosenVideoSegments.segments
 			};
 			const videoDownload = await new streamdl({
+				mediaHttp1: true,
 				output: `${tempTsFile}.video.enc.m4s`,
 				timeout: options.timeout,
 				m3u8json: videoJson,
@@ -1079,6 +1139,7 @@ export default class Hidive implements ServiceClass {
 					segments: chosenAudioSegments.segments
 				};
 				const audioDownload = await new streamdl({
+					mediaHttp1: true,
 					output: `${tempTsFile}.audio.enc.m4s`,
 					timeout: options.timeout,
 					m3u8json: audioJson,

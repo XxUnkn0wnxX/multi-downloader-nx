@@ -55,7 +55,7 @@ function fakeFs() {
 	};
 }
 
-function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, archive = sideEffect('archive')) {
+function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, archive = sideEffect('archive'), overrides = {}) {
 	const stubs = {
 		'node:timers/promises': { setTimeout: () => assert.fail('Unexpected HIDIVE recovery delay in the dry-run fixture') },
 		'./package.json': { version: 'test' },
@@ -93,7 +93,8 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'./modules/module.transform-mpd': { parse: async () => mpd },
 		'./modules/cdm': { canDecrypt, getKeysWVD: sideEffect('cdm'), getKeysPRD: sideEffect('cdm') },
 		path,
-		fs: fakeFs()
+		fs: fakeFs(),
+		...overrides
 	};
 	const Constructor = compile(path.join(root, 'hidive.ts'), (id) => {
 		if (Object.hasOwn(stubs, id)) return stubs[id];
@@ -353,6 +354,31 @@ try {
 		assert.equal(effects.archive, 0);
 	});
 
+	await test('HIDIVE reacquires a rejected playback link once and stops on a rate limit', async () => {
+		for (const firstStatus of [401, 429]) {
+			const waits = [];
+			const playerRequests = [];
+			let lookups = 0;
+			const freshCallback = 'https://playback.example/fresh';
+			const service = loadHidive(hidiveManifest, false, {}, undefined, {
+				'node:timers/promises': { setTimeout: async (milliseconds) => waits.push(milliseconds) }
+			});
+			service.apiReq = async () => jsonResponse({ ...episodeData, playerUrlCallback: lookups++ === 0 ? episodeData.playerUrlCallback : freshCallback });
+			service.req = {
+				getData: async (url) => {
+					playerRequests.push(url);
+					if (url === episodeData.playerUrlCallback) return { ok: false, res: { status: firstStatus } };
+					return url === freshCallback ? jsonResponse(playback) : textResponse('<MPD/>');
+				}
+			};
+			const result = await service.downloadEpisode(selectedHidiveEpisode(), hidiveOptions());
+			assert.equal(result.isOk, firstStatus === 401);
+			assert.deepEqual(waits, firstStatus === 401 ? [1000] : []);
+			assert.equal(lookups, firstStatus === 401 ? 2 : 1);
+			assert.deepEqual(playerRequests, firstStatus === 401 ? [episodeData.playerUrlCallback, freshCallback, playback.dash[0].url] : [episodeData.playerUrlCallback]);
+		}
+	});
+
 	await test('HIDIVE no-audio preview works without CDM or binaries', async () => {
 		const result = await loadHidive().downloadMPD(hidiveManifest, [], selectedHidiveEpisode(), hidiveOptions({ noaudio: true, novids: true, dubLang: [] }));
 		assert.equal(result.dryRun, true);
@@ -368,11 +394,43 @@ try {
 		assert.equal(await service.downloadMPD({ cdn: { video: [], audio: [] } }, [], selectedHidiveEpisode(), hidiveOptions()), undefined);
 	});
 
+	await test('HIDIVE check-auth returns the standalone account check result', async () => {
+		const service = loadHidive(undefined, false, { checkAuth: true });
+		for (const result of [true, false]) {
+			service.checkAuth = async () => result;
+			assert.equal(await service.cli(), result);
+		}
+		assert.equal(effects.bin, 0);
+	});
+
 	await test('HIDIVE normal mode proceeds beyond the preview boundary', async () => {
 		const service = loadHidive(hidiveManifest, true);
 		service.cfg.bin = { ffmpeg: '/ffmpeg', mp4decrypt: '/decrypt' };
 		await assert.rejects(service.downloadMPD(hidiveManifest, [], selectedHidiveEpisode(), hidiveOptions({ dryRun: false })), /unexpected path side effect/);
 		assert.equal(effects.path, 1);
+	});
+
+	await test('HIDIVE DASH video and audio opt into HTTP/1.1 for their segment downloads', async () => {
+		const tracks = [];
+		class Downloader {
+			constructor(options) {
+				tracks.push([options.output.endsWith('.video.enc.m4s') ? 'video' : 'audio', options.mediaHttp1]);
+			}
+
+			async download() {
+				return { ok: true };
+			}
+		}
+		const service = loadHidive(hidiveManifest, true, {}, undefined, {
+			'./modules/hls-download': { default: Downloader, __esModule: true },
+			'./modules/module.filename': { default: (name) => [name], __esModule: true },
+			fs: { ...fakeFs(), existsSync: () => true }
+		});
+		service.cfg.bin = { ffmpeg: '/ffmpeg', mp4decrypt: '/decrypt' };
+		const options = hidiveOptions({ dryRun: false, dubLang: ['fra'], dlsubs: ['none'], partsize: 1, fsRetryTime: 0 });
+		const result = await service.downloadMPD(hidiveManifest, [], selectedHidiveEpisode(), options);
+		assert.equal(result.error, false);
+		assert.deepEqual(tracks, [['video', true], ['audio', true]]);
 	});
 
 	await test('HIDIVE episode and single-episode mux failures do not archive completion', async () => {

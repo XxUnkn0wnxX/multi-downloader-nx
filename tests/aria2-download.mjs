@@ -184,6 +184,8 @@ try {
 		[1, 4, 1]
 	);
 	assert(jobs[1].args.includes('--max-concurrent-downloads=2'));
+	assert(jobs[1].args.includes('--max-tries=10'));
+	assert(jobs[1].args.includes('--retry-wait=1'));
 	assert(jobs[1].args.includes('--split=4'));
 	assert(jobs[1].args.includes('--max-connection-per-server=4'));
 	assert(jobs[1].args.includes('--follow-metalink=false'));
@@ -331,6 +333,19 @@ try {
 	const defaultStart = nativeRequests.length;
 	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false })).ok, true);
 	assert(nativeRequests.slice(defaultStart).every(({ mediaHttp1 }) => !mediaHttp1));
+
+	const http1RetryStart = nativeRequests.length;
+	const http1WaitStart = fsWaits.length;
+	failOn = '/0';
+	const failedSegment = await download(path.join(work, 'http1-segment-retries'), { aria2c: undefined, m3u8json: { segments: [{ uri: uri(0) }] } });
+	failOn = undefined;
+	assert.equal(failedSegment.ok, false);
+	assert.equal(failedSegment.parts.completed, 0);
+	const retries = nativeRequests.slice(http1RetryStart);
+	assert.equal(retries.length, 10);
+	assert(retries.every((request) => request.uri === uri(0) && request.mediaHttp1));
+	assert.deepEqual(fsWaits.slice(http1WaitStart), Array(9).fill(1000));
+
 	const cancelled = new AbortController();
 	cancelled.abort();
 	const cancelledFile = path.join(work, 'cancelled-before-start');

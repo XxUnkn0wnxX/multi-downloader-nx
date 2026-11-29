@@ -43,7 +43,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	};
 	const exports = {};
 	const module = { exports };
-	vm.runInNewContext(code, { exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL }, { filename: 'hidive.ts' });
+	vm.runInNewContext(code, { exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL, AbortSignal: globalThis.AbortSignal }, { filename: 'hidive.ts' });
 	return { service: new module.exports.default(true), logs, requests, saves, waits };
 }
 const failure = (status, body = '') => ({ ok: false, res: new Response(body, { status }) });
@@ -146,6 +146,14 @@ for (const body of ['{"message":"invalid_api_key"}', '{"code":"invalid_session",
 	assert.equal(f.requests[2].headers.Authorization, 'Bearer synthetic-renewed');
 }
 {
+	const claim = Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url');
+	const f = fixture(key, [renewed(), success()], { authorisationToken: `fixture.${claim}.signature`, refreshToken: 'synthetic-refresh' });
+	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, true);
+	assert.deepEqual(paths(f), [refresh, season]);
+	assert.equal(f.requests[1].headers.Authorization, 'Bearer synthetic-renewed');
+	assert.deepEqual(f.waits, []);
+}
+{
 	const f = fixture(key, [{ ok: false, error: { message: 'synthetic-password synthetic-api-key' } }]);
 	assert.equal((await f.service.apiReq('/v2/login')).ok, false);
 	assert(!f.logs.includes(notice));
@@ -175,8 +183,6 @@ for (const body of ['{"message":"invalid_api_key"}', '{"code":"invalid_session",
 }
 for (const [method, endpoint, token] of [
 	['refreshToken', refresh, undefined],
-	['refreshToken', guest, {}],
-	['doAnonymousAuth', guest, {}],
 	['initSession', init, undefined]
 ]) {
 	const f = fixture(key, [expired(), expired()], token);
@@ -184,6 +190,7 @@ for (const [method, endpoint, token] of [
 	assert.deepEqual(paths(f), [endpoint, endpoint]);
 	assert.deepEqual(f.waits, [[1000, 1]]);
 	assert.equal(f.saves.length, 0);
+	assert(f.logs.some((line) => line.includes('--service hidive --auth')));
 }
 {
 	const f = fixture(key, [{ ok: false, error: { res: new Response('', { status: 401 }) } }, renewed(), success()]);
@@ -197,6 +204,52 @@ for (const [method, endpoint, token] of [
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, true);
 	assert.deepEqual(paths(f), [season, refresh, init, season]);
 	assert.deepEqual(f.waits, []);
+	assert.deepEqual(f.requests.map((request) => request.requireHttp2 === true), [false, true, true, false]);
 	assert.equal(f.requests[3].headers.Authorization, 'Bearer synthetic-reinitialized');
+}
+for (const token of [{}, { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', guest: true }]) {
+	const f = fixture(key, [], token);
+	assert.equal(await f.service.checkAuth(), false);
+	assert.equal(await f.service.refreshToken(), false);
+	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, false);
+	assert.equal(f.requests.length, 0);
+	assert.equal(f.saves.length, 0);
+	assert(f.logs.every((line) => line.includes('--service hidive --auth')));
+}
+{
+	const f = fixture(key, [renewed()]);
+	assert.equal(await f.service.checkAuth(), true);
+	assert.deepEqual(paths(f), [refresh]);
+	assert.equal(f.requests[0].requireHttp2, true);
+	assert.equal(f.saves[0].authorisationToken, 'synthetic-renewed');
+	assert.equal(f.saves[0].guest, false);
+}
+for (const [result, newSignIn] of [
+	[expired(), true],
+	[failure(401, '{"error":"invalid_api_key"}'), false],
+	[failure(429), false],
+	[success({ refreshToken: 'synthetic-incomplete' }), false],
+	[{ ok: false, error: { name: 'AuthHttp2RequiredError' } }, false]
+]) {
+	const f = fixture(key, [result]);
+	assert.equal(await f.service.checkAuth(), false);
+	assert.deepEqual(paths(f), [refresh]);
+	assert.equal(f.saves.length, 0);
+	assert.equal(f.logs.some((line) => line.includes('--service hidive --auth')), newSignIn);
+}
+{
+	const f = fixture(key, [expired(), { ok: false, error: { name: 'AuthHttp2RequiredError' } }]);
+	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, false);
+	assert.deepEqual(paths(f), [season, refresh]);
+	assert(!f.logs.some((line) => line.includes('--service hidive --auth')));
+}
+for (const authenticated of [false, true]) {
+	const login = authenticated ? renewed() : expired();
+	const f = fixture(key, [success({ authorisationToken: 'synthetic-bootstrap' }), login]);
+	assert.equal((await f.service.doAuth({ username: 'synthetic-user', password: 'synthetic-password' })).isOk, authenticated);
+	assert.deepEqual(paths(f), [guest, '/v2/login']);
+	assert.equal(f.requests[1].headers.Authorization, 'Bearer synthetic-bootstrap');
+	assert.equal(f.saves.length, Number(authenticated));
+	if (authenticated) assert.equal(f.saves[0].guest, false);
 }
 output.log('HIDIVE key diagnostics and session recovery passed');

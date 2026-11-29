@@ -842,11 +842,11 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'check-auth',
-		describe: 'Refresh and check the saved Crunchyroll Android TV, Android phone and web sign-ins',
+		describe: 'Refresh and check the saved sign-ins for this service',
 		docDescribe:
-			'Standalone CLI action. Use `--service crunchy --check-auth` without other options to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.',
+			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` for the saved HIDIVE account. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
 		group: 'util',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
 		type: 'boolean',
 		usage: ''
 	},

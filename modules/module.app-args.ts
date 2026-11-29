@@ -317,19 +317,22 @@ const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
 	}
 };
 
+export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth without other options.';
+
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
 export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' = '--check-status'): 'none' | 'valid' | 'invalid' {
 	if (!argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`))) return 'none';
+	const serviceAllowed = (service: string) => service === 'crunchy' || (flag === '--check-auth' && service === 'hidive');
 	let status = 0,
 		service = 0;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === flag) status++;
 		else if (arg === '--debug' && flag === '--check-status') continue;
-		else if (arg === '--service' && argv[i + 1] === 'crunchy') {
+		else if (arg === '--service' && serviceAllowed(argv[i + 1])) {
 			service++;
 			i++;
-		} else if (arg === '--service=crunchy') service++;
+		} else if (arg.startsWith('--service=') && serviceAllowed(arg.slice('--service='.length))) service++;
 		else return 'invalid';
 	}
 	return status === 1 && service === 1 ? 'valid' : 'invalid';
@@ -344,7 +347,7 @@ const appArgv = (
 	if (argvC) return argvC;
 	const raw = process.argv.slice(2);
 	const authStatus = isGUI ? 'none' : statusInvocation(raw, '--check-auth');
-	if (authStatus === 'invalid') throw new Error('--check-auth requires only --service crunchy');
+	if (authStatus === 'invalid') throw new Error(checkAuthUsage);
 	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error('--check-status requires only --service crunchy and optional --debug');
 	const defaults = authStatus === 'valid' ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
 	const argv = getCommander(defaults, isGUI, !isGUI, currentCliService(isGUI));

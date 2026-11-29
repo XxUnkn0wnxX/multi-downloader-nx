@@ -397,12 +397,15 @@ assert.equal(parser.statusInvocation(['--check-status', '--service', 'hidive']),
 assert.equal(parse([], { 'check-status': true }).checkStatus, undefined);
 assert.equal(parse(['--check-status'], { tsd: true, qall: true }).checkStatus, true);
 assert.equal(parser.statusInvocation(['--service=crunchy', '--check-auth'], '--check-auth'), 'valid');
+assert.equal(parser.statusInvocation(['--service=hidive', '--check-auth'], '--check-auth'), 'valid');
+assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status']), 'invalid');
 for (const extra of ['--check-status', '--device', '--token', '--help', '--debug', '--dry-run', '--update', '--check-auth'])
 	assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-auth', extra], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth=false', '--service', 'crunchy'], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth', '--service', 'adn'], '--check-auth'), 'invalid');
 assert.equal(parse([], { 'check-auth': true }).checkAuth, undefined);
 assert.equal(parse(['--check-auth']).checkAuth, true);
+assert.equal(parse(['--check-auth'], {}, undefined, false, false, 'hidive').checkAuth, true);
 const authDiagnostic = parse(['--check-auth'], { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true });
 assert.equal(authDiagnostic.checkAuth, true);
 assert.equal(authDiagnostic.debug, false);
@@ -537,7 +540,7 @@ for (const [argv, cfg, crunchy] of [
 	assert.equal(text.includes('--bypasssync'), crunchy);
 	assert(!text.includes('--forcevid'));
 	assert.equal(text.includes('--check-status'), crunchy);
-	assert.equal(text.includes('--check-auth'), crunchy);
+	assert.equal(text.includes('--check-auth'), crunchy || argv.includes('hidive'));
 	assert.equal(text.includes('--offline-lic'), crunchy);
 	if (crunchy) assert.match(text.replace(/\s+/g, ' '), /--offline-lic Use experimental Android phone downloads\./);
 	assert.equal(text.includes('--device'), crunchy);
@@ -634,6 +637,7 @@ assert.match(section('--bypasssync'), /`bypasssync: `/);
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
+assert.match(section('--check-auth', 'hidive'), /`--service hidive --check-auth`/);
 assert.match(section('--vstream'), /`vstream: ` or `vs: `/);
 assert.match(section('--astream'), /`astream: ` or `as: `/);
 

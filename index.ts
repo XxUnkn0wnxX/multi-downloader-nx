@@ -40,7 +40,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		process.exitCode = 1;
 		return;
 	}
-	const [{ console }, { appArgv, overrideArguments, statusInvocation }, yamlCfg] = await Promise.all([
+	const [{ console }, { appArgv, overrideArguments, statusInvocation, checkAuthUsage }, yamlCfg] = await Promise.all([
 		import('./modules/log'),
 		import('./modules/module.app-args'),
 		import('./modules/module.cfg-loader')
@@ -49,7 +49,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 	const status = statusInvocation(raw);
 	const authStatus = statusInvocation(raw, '--check-auth');
 	if (status === 'invalid' || authStatus === 'invalid') {
-		console.error(authStatus === 'invalid' ? '--check-auth requires only --service crunchy' : '--check-status requires only --service crunchy and optional --debug');
+		console.error(authStatus === 'invalid' ? checkAuthUsage : '--check-status requires only --service crunchy and optional --debug');
 		process.exitCode = 1;
 		return;
 	}
@@ -62,8 +62,10 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		return;
 	}
 	if (status === 'valid' || authStatus === 'valid') {
-		const { default: Crunchy } = await import('./crunchy');
-		const service = new Crunchy(false, recoveryBudget, true);
+		const service =
+			argv.service === 'hidive'
+				? new (await import('./hidive')).default(false, true)
+				: new (await import('./crunchy')).default(false, recoveryBudget, true);
 		if (!(await service.cli())) process.exitCode = 1;
 		return;
 	}
