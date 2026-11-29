@@ -382,7 +382,9 @@ Replace `SEASON_ID` with the season ID. The preview ends after stream selection 
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
 ```
 
-The usual audio, quality and subtitle options apply. A download with `--offline-lic` requires a Widevine CDM. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
+Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list. If `--qall` is enabled, AniDL prints a notice and continues with the selected dubs because the wider scan makes too many requests.
+
+A download with `--offline-lic` requires a Widevine CDM. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
 
 ### Choose audio and quality
 

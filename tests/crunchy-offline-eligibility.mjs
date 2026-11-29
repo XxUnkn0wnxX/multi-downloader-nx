@@ -37,14 +37,18 @@ let savedSessions = { android: phone, androidtv: tv, web };
 const messages = [];
 const debugMessages = [];
 const recordedWaits = [];
-const languages = [{ code: 'eng', cr_locale: 'en-US' }, { code: 'jpn', cr_locale: 'ja-JP' }];
+const languages = [
+	{ code: 'eng', cr_locale: 'en-US' },
+	{ code: 'jpn', cr_locale: 'ja-JP' },
+	{ code: 'spa', cr_locale: 'es-ES' }
+];
 const deps = {
 	path,
 	'./modules/log': { console: { ...output, info: (message) => messages.push(message), error: (message) => messages.push(message), debug: (message) => debugMessages.push(message) } },
 	'./modules/cdm': { cdm: 'widevine' },
 	'./modules/module.langsData': { languages },
 	'./modules/module.crunchy-video-catalog': {
-		VIDEO_SELECTION_DEFAULTS: { maxVersions: 32, qallDiscoveryTimeoutMs: 180000, qallDiscoveryGapMaxExclusiveMs: 1101 },
+		VIDEO_SELECTION_DEFAULTS: { maxVersions: 32, discoveryBatchSize: 8, discoveryTimeoutMs: 90000, qallDiscoveryTimeoutMs: 180000, qallDiscoveryGapMaxExclusiveMs: 1101 },
 		formatGroupedVideoQualities: () => '',
 		formatVideoCandidate: () => ''
 	},
@@ -278,25 +282,33 @@ output.log('Crunchyroll offline eligibility contracts passed');
 {
 	const handler = Object.create(module.exports.default.prototype);
 	handler.req = {};
-	const episode = ['EN', 'JA'].map((guid, i) => ({ guid, media_guid: 'MEDIA-' + guid, audio_locale: languages[i].cr_locale }));
-	const data = { data: [{ mediaId: 'EN', versions: episode, lang: languages[0] }] };
-	const options = { dryRun: true, noaudio: true, hslang: 'none', qall: true, q: 1, x: 1, discoveryTimmer: 0 };
+	const episode = ['EN', 'JA', 'ES'].map((guid, i) => ({ guid, media_guid: 'MEDIA-' + guid, audio_locale: languages[i].cr_locale }));
+	const options = { dryRun: true, hslang: 'none', q: 1, x: 1, discoveryTimmer: 0 };
+	const offlineBudget = { used: false };
+	const notices = () => messages.filter((message) => message.startsWith('--qall is disabled with --offline-lic')).length;
 	const modes = [
-		{ result: 'ok', offlineLic: false },
-		{ result: 'ok', offlineLic: true },
-		{ result: 'fallback', offlineLic: true },
-		{ result: 'unsafe', offlineLic: true }
+		{ result: 'ok', offlineLic: false, qall: true, requested: ['EN'], scanned: ['EN', 'JA', 'ES'], notice: 0 },
+		{ result: 'ok', offlineLic: true, qall: true, requested: ['EN'], scanned: ['EN'], notice: 1 },
+		{ result: 'ok', offlineLic: true, qall: true, requested: ['JA', 'EN'], scanned: ['EN', 'JA'], notice: 0 },
+		{ result: 'fallback', offlineLic: true, qall: false, requested: ['EN'], scanned: ['EN'], notice: 0 },
+		{ result: 'unsafe', offlineLic: true, qall: false, requested: ['EN'], scanned: ['EN'], notice: 0 }
 	];
-	for (const { result, offlineLic } of modes) {
+	for (const { result, offlineLic, qall, requested, scanned, notice } of modes) {
+		const items = requested.map((guid) => ({ mediaId: guid, versions: episode, lang: languages[episode.findIndex((version) => version.guid === guid)] }));
+		const dubLang = items.map((item) => item.lang.code);
+		const data = { data: items, requiredDubLang: dubLang };
 		const discoveries = [];
 		const passes = [];
+		const selectedAudio = [];
 		handler.resolvePlaybackRouting = async (opts) => {
 			assert.equal(opts.offlineLic, offlineLic);
 			return { video: phoneAuth, audio: phoneAuth, checkOffline: async () => ({ kind: 'offline', owner: phoneAuth }) };
 		};
 		handler.refreshToken = async () => true;
-		handler.downloadMediaList = async (_data, passOptions, pass, _reason, route) => {
+		handler.downloadMediaList = async (passData, passOptions, pass, _reason, route) => {
 			assert.equal(passOptions.dryRun, true);
+			assert.equal(passOptions.qall, !offlineLic && qall);
+			if (pass?.kind === 'audio') selectedAudio.push(...passData.data.map((item) => item.lang.code));
 			passes.push({ kind: pass?.kind, offline: !!route.offline });
 			return { data: [], error: false };
 		};
@@ -305,18 +317,38 @@ output.log('Crunchyroll offline eligibility contracts passed');
 			if (discoveries.length === 1 && result !== 'ok') return { status: result, reason: 'synthetic result' };
 			return {
 				status: 'ok',
-				entries: [{ source: { guid: 'JA', locale: 'ja-JP' }, family: 'Current', height: 1080 }],
+				entries: [{ source: input.sources[0], family: 'Current', height: 1080 }],
 				references: []
 			};
 		};
-		assert.equal(await handler.downloadEpisode(data, { ...options, offlineLic }), result === 'ok');
-		assert.deepEqual(discoveries.map((input) => !!input.resolutions), [offlineLic], 'a preview only uses the selected backend');
+		const beforeNotices = notices();
+		const queueRecovery = offlineLic && qall ? offlineBudget : { used: false };
+		assert.equal(await handler.downloadEpisode(data, { ...options, dubLang, offlineLic, qall, queueRecovery }), result === 'ok');
+		assert.equal(notices() - beforeNotices, notice, 'the fallback notice prints once per command');
+		assert.deepEqual(
+			discoveries.map((input) => !!input.resolutions),
+			[offlineLic],
+			'a preview only uses the selected backend'
+		);
 		for (const input of discoveries) {
-			assert.deepEqual(Array.from(input.sources, (source) => source.guid), ['EN', 'JA'], 'qall retains all video sources');
-			assert.deepEqual(Array.from(input.requested), ['EN'], 'qall retains only the requested audio source');
+			assert.deepEqual(
+				Array.from(input.sources, (source) => source.guid),
+				scanned
+			);
+			assert.deepEqual(Array.from(input.requested), requested);
+			assert.equal(input.qall, (!offlineLic && qall) || requested.length > 1, 'multi-dub pacing applies to both backends');
 			assert.equal(input.fixedPauseMs, 0, 'explicit zero pacing is preserved');
 		}
-		assert.deepEqual(passes, result === 'ok' ? [{ kind: 'video', offline: offlineLic }, { kind: 'audio', offline: offlineLic }] : []);
+		assert.deepEqual(
+			passes,
+			result === 'ok'
+				? [
+						{ kind: 'video', offline: offlineLic },
+						{ kind: 'audio', offline: offlineLic }
+					]
+				: []
+		);
+		assert.deepEqual(selectedAudio, result === 'ok' ? dubLang : [], 'the audio pass retains the selected dub order');
 	}
 	output.log('Preview backend selection and terminal experimental discovery fixture checks passed.');
 }

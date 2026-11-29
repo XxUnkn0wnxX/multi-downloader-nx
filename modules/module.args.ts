@@ -249,7 +249,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		describe: 'Scan all Crunchyroll languages and show all video qualities (slower; may cause rate limits)',
 		docDescribe:
-			'Scan all languages and show every eligible Crunchyroll video quality. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. This sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; switching --qall can change them.',
+			'Scan all languages and show every eligible Crunchyroll video quality in streaming mode. The experimental `--offline-lic` mode ignores `--qall` and prints a notice. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. This sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; switching --qall can change them.',
 		default: { default: false },
 		service: ['crunchy'],
 		type: 'boolean',
@@ -555,7 +555,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'boolean',
 		describe: 'Use experimental Android phone downloads.',
 		docDescribe:
-			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).',
+			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).',
 		default: false,
 		usage: ''
 	},

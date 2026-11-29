@@ -2957,6 +2957,13 @@ export default class Crunchy implements ServiceClass {
 		};
 		options.queueRecovery = state.budget;
 		options.recoveryState = state;
+		if (options.offlineLic && options.qall) {
+			options.qall = false;
+			if (!state.budget.offlineQallNoticeShown) {
+				console.info('--qall is disabled with --offline-lic because full discovery makes too many requests. Scanning the selected dubs.');
+				state.budget.offlineQallNoticeShown = true;
+			}
+		}
 		const versions = data.data?.[0]?.versions;
 		const requested = (data.data ?? []).map((item) => this.resolveSelectedVersion(item, options));
 		if (!options.noaudio) {
