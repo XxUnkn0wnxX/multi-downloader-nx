@@ -7,9 +7,11 @@ Changes specific to this fork are grouped below with their implementation commit
 ### Nightly Rev9 — Crunchyroll sign-in and optional aria2c downloads
 
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
-- **(Crunchyroll only)** `--check-auth` refreshes saved sign-ins and reports the result for each one. Downloads check the sessions needed for the selected streams. [Check saved sign-ins](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
+- `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
+- Crunchyroll account and catalog requests move to `www.crunchyroll.com`. `--new` now uses V2 browse and keeps its 50-item request size and existing page step. [API origins and browse](fork-changes.md#crunchyroll-api-origins-and-browse)
+- `--offline-lic` opts into experimental Android phone downloads with Widevine. The `www` license gateway is primary, with one backup request for eligible gateway failures. [Preview the offline flow](GET-STARTED.md#preview-experimental-android-phone-downloads)
 - The CLI runs one command per service at a time. A second command for the same service exits immediately. Different services can run together, and a new command can reclaim the lock after a crash.
-- Crunchyroll DASH audio and video segments use HTTP/1.1. Account requests require HTTP/2, and playback and manifests continue to prefer it.
+- The built-in downloader uses HTTP/1.1 for Crunchyroll and HIDIVE DASH segments. Crunchyroll account requests and HIDIVE session renewal require HTTP/2. [Provider transport](fork-changes.md#prefer-http2-for-provider-requests)
 - Crunchyroll and HIDIVE can use aria2c for eligible media downloads. `--threads` sets the connection limit per segment and defaults to four. [Install aria2c](GET-STARTED.md#download-tools) · [Connection settings](ARGUMENTS.md#--threads)
 
 ## 2026-11-28

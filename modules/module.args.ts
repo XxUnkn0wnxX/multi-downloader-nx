@@ -140,7 +140,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'search',
 		name: 'new',
 		describe: 'Get last updated series list',
-		docDescribe: true,
+		docDescribe:
+			'List up to 50 recently updated series per request. Consecutive `--page` values start 25 items apart, so their results may overlap. Use `--search-type` to choose another content type.',
 		service: ['crunchy'],
 		compatibilityServices: ['hidive'],
 		type: 'boolean',
@@ -553,7 +554,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		service: ['crunchy'],
 		type: 'boolean',
 		describe: 'Use experimental Android phone downloads.',
-		docDescribe: true,
+		docDescribe:
+			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).',
 		default: false,
 		usage: ''
 	},
@@ -1077,7 +1079,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'raw',
 		describe: 'Print the raw API response for --new',
-		docDescribe: true,
+		docDescribe: 'Print the V2 browse response for `--new`. The results are in `data`, and `total` is the catalog count for the query.',
 		group: 'util',
 		service: ['crunchy'],
 		type: 'boolean',

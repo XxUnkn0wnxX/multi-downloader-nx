@@ -148,7 +148,7 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-From Rev9 onward, run `--service crunchy --check-auth` **(Crunchyroll only)** by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
+From Rev9 onward, run `--service crunchy --check-auth` by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -211,5 +211,27 @@ HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL wi
 </details>
 
 Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PASSWORD:`. Press **Enter** after each.
+
+### Check your saved HIDIVE sign-in
+
+Run the check by itself. A successful check saves the refreshed account session and exits with status 0. If HIDIVE rejects the saved sign-in, run `--service hidive --auth` again. A missing, rejected or unverified session exits with status 1.
+
+<details>
+<summary>🪟 Windows — PowerShell</summary>
+
+```powershell
+.\aniDL.exe --service hidive --check-auth
+```
+
+</details>
+
+<details>
+<summary>💻 Linux and macOS — Terminal</summary>
+
+```sh
+./aniDL --service hidive --check-auth
+```
+
+</details>
 
 [Back to the service overview](README.md#services)

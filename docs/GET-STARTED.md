@@ -364,6 +364,26 @@ AniDL chooses video and audio connections separately. With the defaults, it uses
 
 If AniDL reports a missing login for video or audio, follow the named sign-in method and retry the command. Available quality depends on the episode, account and Crunchyroll's response.
 
+### Preview experimental Android phone downloads
+
+`--offline-lic` uses the saved Android phone sign-in for both video and audio. Pass it explicitly on the CLI to override `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
+
+Replace `SEASON_ID` with the season ID. The preview ends after stream selection and session cleanup, before license requests or media output.
+
+**Windows**
+
+```powershell
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
+```
+
+**Linux and macOS**
+
+```sh
+./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
+```
+
+The usual audio, quality and subtitle options apply. A download with `--offline-lic` requires a Widevine CDM. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
+
 ### Choose audio and quality
 
 By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest compatible video quality. To change that for one download, add an option to your [preview command](#preview-the-episode).

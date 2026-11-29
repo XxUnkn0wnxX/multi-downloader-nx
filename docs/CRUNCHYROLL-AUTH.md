@@ -44,11 +44,13 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 
 ## Android TV approval
 
-1. AniDL requests a code from the device-code endpoint. The response includes a `user_code` to display and a separate `device_code` for polling. The CLI opens and prints `https://crunchyroll.com/activate`. The user enters the displayed code there.
-2. AniDL polls the issuer that supplied the code. It reads `expires_in` in **seconds** and `interval` in **milliseconds**. HTTP 204 means approval is pending. The existing fallback can select a different issuer during initiation. Polling stays with that issuer for the whole attempt.
+1. AniDL requests a code from the device-code endpoint on `www.crunchyroll.com`. The response includes a `user_code` to display and a separate `device_code` for polling. The CLI opens and prints `https://crunchyroll.com/activate`. The user enters the displayed code there.
+2. AniDL polls the same host. It reads `expires_in` in **seconds** and `interval` in **milliseconds**. HTTP 204 means approval is pending.
 3. After approval, AniDL checks the returned tokens, fetches the profile and requests fresh CMS authorization. Only then does it save the TV session. An expired code needs a new activation attempt. A profile or CMS failure after approval points to a later stage.
 
 If the activation page opens but approval never completes, compare the two code fields, the polling issuer, the time units and the provider’s pending response. [Device-code flow](../modules/module.crunchy-device-auth.ts) · [Provider validation and save](../crunchy.ts)
+
+Saved TV sessions refresh through `www.crunchyroll.com`. A successful refresh records the `www` issuer for sessions that were originally issued by the beta host and keeps the saved device identity.
 
 ## Browser cookie inputs
 

@@ -35,6 +35,8 @@ Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `
 
 Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 
+For offline license routing and HIDIVE session recovery, use the matching local fixtures. [Crunchyroll offline license tests](../tests/crunchy-offline-license.mjs) · [HIDIVE sign-in tests](../tests/hidive-key-diagnostics.mjs) · [Provider preview tests](../tests/dry-run.mjs)
+
 To check types, lint and formatting locally, run the same commands as CI.
 
 ```sh
@@ -74,7 +76,7 @@ Crunchyroll reports `invalid_client` for a rejected app client. HIDIVE can repor
 
 ### Provider endpoint research
 
-See the shortlist of provider routes that could be added to AniDL. [Alternative provider endpoints](ALTERNATIVE-ENDPOINTS.md)
+The fork guide documents the active Crunchyroll origins and transport rules. The alternative endpoint reference lists routes under consideration. [Crunchyroll API origins](fork-changes.md#crunchyroll-api-origins-and-browse) · [Alternative provider endpoints](ALTERNATIVE-ENDPOINTS.md)
 
 ## Update the CLI docs
 

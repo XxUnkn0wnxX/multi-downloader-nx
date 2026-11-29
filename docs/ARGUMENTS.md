@@ -405,7 +405,7 @@ Set the local that will be used for the API.
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --new` | `boolean` | `No` | `—` | `—` |
 
-Get last updated series list
+List up to 50 recently updated series per request. Consecutive `--page` values start 25 items apart, so their results may overlap. Use `--search-type` to choose another content type.
 
 ### Downloading
 #### `--absolute`
@@ -590,6 +590,13 @@ Fixes subtitle dialogues that go over the video length (deletes dialogues where 
 | Crunchyroll | `--service crunchy --bypasssync` | `boolean` | `No` | `—` | `false` | `bypasssync: ` |
 
 Bypass video/audio timing checks for selected dubs and all-language --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.
+#### `--offline-lic`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
+
+CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -658,9 +665,9 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
+| Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` without other options to refresh and verify the saved Android TV, Android phone and web sign-ins. Reports which sessions need sign-in and which are temporarily unverified. Exit status is 0 when all three checks confirm valid access and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` for the saved HIDIVE account. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -674,7 +681,7 @@ CLI-only action: use --service crunchy and optional --debug; configuration canno
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --raw` | `boolean` | `No` | `—` | `false` | `raw: ` |
 
-Print the raw API response for --new
+Print the V2 browse response for `--new`. The results are in `data`, and `total` is the catalog count for the query.
 #### `--rawoutput`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -780,6 +787,15 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
 Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+
+### Utilities
+#### `--check-auth`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
+
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` for the saved HIDIVE account. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 
 </details>
 
