@@ -77,8 +77,8 @@ const api: APIType = {
 
 	// Account and sign-in endpoints
 	auth: `${domain.cr_www}/auth/v1/token`,
-	me: `${domain.cr_api}/accounts/v1/me`,
-	profile: `${domain.cr_api}/accounts/v1/me/profile`,
+	me: `${domain.cr_www}/accounts/v1/me`,
+	profile: `${domain.cr_www}/accounts/v1/me/profile`,
 
 	// Catalog, playback and license endpoints
 	search: `${domain.cr_www}/content/v2/discover/search`,
