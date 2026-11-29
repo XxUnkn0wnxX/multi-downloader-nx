@@ -182,6 +182,21 @@ assert.deepEqual(
 assert.equal(multi.references.length, 1, 'one timing reference is retained for the requested dub');
 assert.equal(multi.entries.at(-1).offlineResolution, 1080, '-q 0 can choose the highest available quality');
 openedResolutions.length = 0;
+closedResolutions.length = 0;
+const missingResolution = await discoverVideoCandidates({
+	...multiInput,
+	req: {
+		async getData(target) {
+			if (target.includes('/480/clean/')) return { ok: false, res: new Response(null, { status: 404 }) };
+			return multiInput.req.getData(target);
+		}
+	}
+});
+assert.equal(missingResolution.status, 'ok');
+assert.deepEqual(Array.from(missingResolution.entries, (entry) => entry.offlineResolution), [360, 720, 1080]);
+assert.deepEqual(openedResolutions, resolutions);
+assert.deepEqual(closedResolutions, resolutions.map((resolution) => `synthetic-${resolution}`));
+openedResolutions.length = 0;
 const failedCleanup = await discoverVideoCandidates({
 	...multiInput,
 	async close() {

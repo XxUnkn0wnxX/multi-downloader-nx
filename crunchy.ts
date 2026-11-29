@@ -68,7 +68,7 @@ import {
 	PlaybackSession,
 	PlaybackRecoveryState
 } from './modules/module.crunchy-playback-recovery';
-import { DiscoveryScheduler, retryAfterMs } from './modules/module.crunchy-discovery-scheduler';
+import { defaultDiscoveryClock, DiscoveryScheduler, retryAfterMs } from './modules/module.crunchy-discovery-scheduler';
 import { WorkingIndicator } from './modules/module.working-indicator';
 import { accountBinding, formatLocalRetryTime, formatPlaybackDuration, observePlaybackWait, readPlaybackWait } from './modules/module.crunchy-playback-status';
 import { AndroidObject, CrunchyAndroidObject, CrunchyMVObject } from './@types/crunchyAndroidObject';
@@ -215,19 +215,23 @@ type OfflineLease = {
 // Phone app choices plus the 1080p route observed in the offline research.
 const OFFLINE_RESOLUTIONS = [360, 480, 720, 1080] as const;
 class OfflineAcquisitionError extends Error {
-	constructor(readonly status?: number) {
-		super(status === 429 ? 'Offline acquisition rate limited' : 'Offline acquisition failed or outcome is unknown');
+	constructor(readonly status?: number, readonly authRejected = false) {
+		super(
+			authRejected ? 'Offline acquisition rejected the saved access token' :
+			status === 429 ? 'Offline acquisition rate limited (offline HTTP 429)' :
+			'Offline acquisition failed or outcome is unknown'
+		);
 	}
 }
 type OfflineEligibility =
 	| { kind: 'offline'; owner: PlaybackAuth; acquire: (contentId: string, resolution: number, signal?: AbortSignal) => Promise<OfflineLease> }
 	| { kind: 'streaming'; reason: 'hardsub' | 'device' | 'identity' | 'entitlement' }
-	| { kind: 'unavailable' };
+	| { kind: 'unavailable'; status?: number };
 type PlaybackRouting = {
 	video: PlaybackAuth;
 	audio: PlaybackAuth;
 	checkOffline: (hardsub: string, signal?: AbortSignal) => Promise<OfflineEligibility>;
-	offline?: Extract<OfflineEligibility, { kind: 'offline' }>;
+	offline?: Extract<OfflineEligibility, { kind: 'offline' }> & { controller: AbortController };
 };
 type PlaybackSelection = Pick<CrunchyDownloadOptions, 'cstream' | 'vstream' | 'astream' | 'novids' | 'noaudio' | 'hslang'>;
 
@@ -945,7 +949,7 @@ export default class Crunchy implements ServiceClass {
 		return allShows;
 	}
 
-	public async getFonts(dryRun = false, requiredFonts?: readonly Font[]) {
+	public async getFonts(dryRun = false, requiredFonts?: readonly Font[], cancellation?: AbortSignal) {
 		const catalog = fontsData.fontFamilies;
 		const families = new Map(
 			(requiredFonts ?? (Object.keys(catalog) as Font[])).map((name) => [name, Object.prototype.hasOwnProperty.call(catalog, name) ? catalog[name] : []])
@@ -957,13 +961,16 @@ export default class Crunchy implements ServiceClass {
 		}
 
 		if (!requiredFonts) console.info('Downloading fonts...');
-		const signal = requiredFonts ? AbortSignal.timeout(15_000) : undefined;
+		const timeout = requiredFonts ? AbortSignal.timeout(15_000) : undefined;
+		const signal = cancellation && timeout ? AbortSignal.any([cancellation, timeout]) : cancellation ?? timeout;
 		const unavailable = new Set<string>();
 		for (const file of files) {
+			if (cancellation?.aborted) return;
 			if (await this.cacheSubtitleFont(file, signal)) continue;
 			unavailable.add(file);
 			if (!requiredFonts) console.warn(`Failed to download: ${file}`);
 		}
+		if (cancellation?.aborted) return;
 
 		if (requiredFonts) {
 			const missing = Array.from(families).filter(([, fonts]) => fonts.length === 0 || fonts.some((file) => unavailable.has(file)));
@@ -991,6 +998,7 @@ export default class Crunchy implements ServiceClass {
 			const response = await this.req.getData(fontsData.root + filename, { headers: api.crunchyDefHeader, signal, skipErrorBody: true, quietErrors: Boolean(signal) });
 			if (!response.ok || !response.res) return false;
 			const contents = Buffer.from(await response.res.arrayBuffer());
+			if (signal?.aborted) return false;
 			const format = contents.toString('latin1', 0, 4);
 			if (contents.length < 12 || !['\x00\x01\x00\x00', 'OTTO', 'true', 'ttcf'].includes(format)) return false;
 
@@ -1446,6 +1454,7 @@ export default class Crunchy implements ServiceClass {
 		if (signal?.aborted) return { kind: 'unavailable' };
 		const account = video.session.account_id;
 		const device = video.session.device_id;
+		let status: number | undefined;
 		try {
 			if (!(await this.verifyPlaybackOwner(video, 'Video', 3, signal)) || signal?.aborted) return { kind: 'unavailable' };
 			if (!validIdentity(video) || video.session.account_id !== account || video.session.device_id !== device) return { kind: 'unavailable' };
@@ -1453,7 +1462,10 @@ export default class Crunchy implements ServiceClass {
 				boundedRequest(
 					async (requestSignal) => {
 						const response = await this.req.getData(url, { ...this.playbackHeaders(video), signal: requestSignal, quietErrors: true, requireHttp2: true });
-						if (!response.ok || !response.res) throw new Error('Offline eligibility request failed');
+						if (!response.ok || !response.res) {
+							status = response.res?.status ?? response.error?.res?.status;
+							throw new Error('Offline eligibility request failed');
+						}
 						return JSON.parse(await readLimitedManifest(response.res)) as unknown;
 					},
 					undefined,
@@ -1476,38 +1488,37 @@ export default class Crunchy implements ServiceClass {
 					}
 				: { kind: 'streaming', reason: 'entitlement' };
 		} catch {
-			return { kind: 'unavailable' };
+			return { kind: 'unavailable', status };
 		}
 	}
 
-	private async resolveDownloadRouting(options: PlaybackSelection, checkEligibility = false): Promise<PlaybackRouting | undefined> {
+	private async resolveDownloadRouting(options: PlaybackSelection, useOffline: boolean): Promise<PlaybackRouting | undefined> {
 		const configured = await this.resolvePlaybackRouting(options);
-		if (!configured || !checkEligibility || (options.hslang && options.hslang !== 'none')) return configured;
-		// Keep configured session validation, then bind the download lease to the same account's phone.
-		const checked = await this.checkPlaybackSession('android');
-		if ('clientSettingsNotice' in checked) { reportPlaybackAuthError(checked.clientSettingsNotice); return; }
-		if ('failure' in checked) { playbackAuthError('Video', 'android', checked.failure); return; }
-		const phone = this.playbackAuth('android', checked.session);
-		if (!phone.session.account_id || phone.session.account_id !== configured.video.session.account_id ||
-			phone.session.account_id !== configured.audio.session.account_id) {
-			console.error('Crunchyroll offline downloads require an Android phone session for the active account.');
-			return;
-		}
-		const routing: PlaybackRouting = { video: phone, audio: phone, checkOffline: (hardsub, signal) => this.checkOfflineEligibility(phone, phone, hardsub, signal) };
+		if (!configured || !useOffline || options.hslang !== 'none' || configured.video.endpoint !== 'android' || configured.audio.endpoint !== 'android') return configured;
 		const controller = new AbortController();
 		const onSignal = () => controller.abort();
 		const cli = process.env.isGUI !== 'true';
-		if (cli) { process.on('SIGINT', onSignal); process.on('SIGTERM', onSignal); }
+		if (cli) {
+			process.on('SIGINT', onSignal);
+			process.on('SIGTERM', onSignal);
+		}
 		try {
-			const eligibility = await routing.checkOffline('none', controller.signal);
-			if (eligibility.kind !== 'offline') {
-				console.error(controller.signal.aborted ? 'Offline eligibility check cancelled' : 'Crunchyroll offline downloads require an eligible Android phone session for the active account.');
+			const eligibility = await configured.checkOffline(options.hslang, controller.signal);
+			if (controller.signal.aborted) {
+				console.error('Offline eligibility check cancelled');
 				return;
 			}
-			routing.offline = eligibility;
-			return routing;
+			if (eligibility.kind === 'unavailable') {
+				if (eligibility.status === 429) console.error('Crunchyroll offline eligibility check was rate limited (HTTP 429).');
+				else playbackAuthError('Video', 'android', eligibility.status === 401 ? 'playback-rejected' : 'unavailable');
+				return;
+			}
+			return eligibility.kind === 'offline' ? { ...configured, offline: { ...eligibility, controller } } : configured;
 		} finally {
-			if (cli) { process.removeListener('SIGINT', onSignal); process.removeListener('SIGTERM', onSignal); }
+			if (cli) {
+				process.removeListener('SIGINT', onSignal);
+				process.removeListener('SIGTERM', onSignal);
+			}
 		}
 	}
 
@@ -1547,7 +1558,10 @@ export default class Crunchy implements ServiceClass {
 		const lease = await boundedRequest(
 			async (requestSignal) => {
 				const result = await this.req.getData(url.toString(), { ...this.playbackHeaders(owner), signal: requestSignal, requireHttp2: true, quietErrors: true });
-				if (!result.ok || !result.res) throw new OfflineAcquisitionError(result.res?.status === 429 ? 429 : undefined);
+				if (!result.ok || !result.res) {
+					const response = result.res ?? result.error?.res;
+					throw new OfflineAcquisitionError(response?.status, await playbackCredentialsRejected(response));
+				}
 				const stream = JSON.parse(await readLimitedManifest(result.res)) as CrunchyPlayStream;
 				if (typeof stream?.token !== 'string' || !/^[A-Za-z0-9._~+\x2f=-]{1,2048}$/.test(stream.token) || stream.token === '.' || stream.token === '..')
 					throw new Error('Offline acquisition returned an unknown session');
@@ -2947,12 +2961,41 @@ export default class Crunchy implements ServiceClass {
 		const activeVersions = options.qall ? versions : requested.every(Boolean) ? versions?.filter((version) => selectedLocales.has(version.audio_locale)) : [];
 		const perRequestDiscovery = !!options.qall || selectedLocales.size > 1;
 		const discoveryPause = options.discoveryTimmer;
-		const routing = await this.resolveDownloadRouting(options, true);
+		const eligible =
+			!options.novids && !(options as CrunchyMuxOptions).keepAllVideos && options.hslang === 'none' && !!versions?.length && data.data.every((item) => item.versions?.length);
+		const unique = [...new Map((eligible ? versions ?? [] : []).filter((version) => version.guid && version.media_guid).map((version) => [version.guid, version])).values()];
+		const conflicting = versions?.some((version) =>
+			unique.some((item) => item.guid === version.guid && (item.audio_locale !== version.audio_locale || item.media_guid !== version.media_guid))
+		);
+		const sameEpisode = !conflicting && requested.every((version) => version && unique.some((item) => item.guid === version.guid && item.media_guid === version.media_guid));
+		const sources: VideoSource[] = unique
+			.filter((version) => activeVersions?.some((active) => active.guid === version.guid))
+			.map((version) => ({
+				guid: version.guid,
+				locale: version.audio_locale,
+				languageCode: langsData.languages.find((lang) => lang.cr_locale === version.audio_locale)?.code || ''
+			}));
+		const validSources = sources.every((source) => source.guid && source.locale && source.languageCode);
+		const offlineProbeCount = sources.length * OFFLINE_RESOLUTIONS.length;
+		// Each lease may require the acquisition and three manifests. Cleanup counts only toward batch pacing.
+		const offlinePacingMs = perRequestDiscovery
+			? offlineProbeCount * 4 * (discoveryPause ?? (VIDEO_SELECTION_DEFAULTS.qallDiscoveryGapMaxExclusiveMs - 1))
+			: Math.max(0, Math.ceil(offlineProbeCount * 5 / VIDEO_SELECTION_DEFAULTS.discoveryBatchSize) - 1) * (discoveryPause ?? 0);
+		const discoveryBudgetMs = perRequestDiscovery ? VIDEO_SELECTION_DEFAULTS.qallDiscoveryTimeoutMs : VIDEO_SELECTION_DEFAULTS.discoveryTimeoutMs;
+		const useOffline =
+			eligible &&
+			sameEpisode &&
+			validSources &&
+			sources.length > 0 &&
+			sources.length <= VIDEO_SELECTION_DEFAULTS.maxVersions &&
+			!options.dryRun &&
+			cdm === 'widevine' &&
+			offlinePacingMs < discoveryBudgetMs;
+		const routing = await this.resolveDownloadRouting(options, useOffline);
 		if (!routing) return false;
-		if (routing.offline && !options.dryRun && (!options.novids || !options.noaudio) && cdm !== 'widevine') {
-			console.error('Crunchyroll offline downloads require a Widevine CDM.');
-			return false;
-		}
+		const offlineController = routing.offline?.controller;
+		const offlineCli = !!offlineController && process.env.isGUI !== 'true';
+		const onOfflineSignal = () => offlineController?.abort();
 		const broadDiscoveryWarning = options.qall || !!allDubs || new Set(data.requiredDubLang ?? []).size > 2 || selectedLocales.size > 2;
 		if (broadDiscoveryWarning && !state.budget.qallWarned) {
 			console.warn(
@@ -2962,48 +3005,50 @@ export default class Crunchy implements ServiceClass {
 			);
 			state.budget.qallWarned = true;
 		}
-		if (state.permitClear) {
-			if (!(await this.refreshToken(true, true))) return false;
-			const headers = this.playbackHeaders(routing.video);
-			const controller = new AbortController();
-			const onSignal = () => controller.abort();
-			const cli = process.env.isGUI !== 'true';
-			const indicator = new WorkingIndicator(cli && !this.debug && !this.req.argv?.debug && !!process.stdout.isTTY && !!process.env.TERM && process.env.TERM !== 'dumb');
-			if (cli) {
-				process.on('SIGINT', onSignal);
-				process.on('SIGTERM', onSignal);
-			}
-			indicator.start();
-			let released = false;
-			const release = () => {
-				if (released) return;
-				released = true;
-				indicator.stop();
-				if (cli) {
-					process.removeListener('SIGINT', onSignal);
-					process.removeListener('SIGTERM', onSignal);
-				}
-			};
-			const sourceCount = Math.max(1, new Set((activeVersions ?? []).map((version) => version.guid)).size);
-			const scheduler = new DiscoveryScheduler(
-				sourceCount * (routing.offline ? OFFLINE_RESOLUTIONS.length * 5 : options.vstream === 'android' || options.vstream === 'androidtab' ? 7 : 5),
-				undefined,
-				controller.signal,
-				(retry, ms, kind) => indicator.waiting(retry, ms, kind, state.ordinal, state.owned || state.resetPerformed ? 2 : 3),
-				discoveryPause,
-				undefined,
-				perRequestDiscovery,
-				() => indicator.extraTime()
-			);
-			state.initial = { scheduler, controller, indicator, release };
-			state.preflightChecked = true;
-			if (!(await this.resolvePlaybackCapacity(headers, scheduler, controller.signal, state, indicator))) {
-				release();
-				return false;
-			}
+		if (offlineCli) {
+			process.on('SIGINT', onOfflineSignal);
+			process.on('SIGTERM', onOfflineSignal);
 		}
-
 		try {
+			if (state.permitClear) {
+				if (!(await this.refreshToken(true, true)) || offlineController?.signal.aborted) return false;
+				const headers = this.playbackHeaders(routing.video);
+				const controller = offlineController ?? new AbortController();
+				const onSignal = () => controller.abort();
+				const cli = process.env.isGUI !== 'true';
+				const indicator = new WorkingIndicator(cli && !this.debug && !this.req.argv?.debug && !!process.stdout.isTTY && !!process.env.TERM && process.env.TERM !== 'dumb');
+				if (cli && !offlineCli) {
+					process.on('SIGINT', onSignal);
+					process.on('SIGTERM', onSignal);
+				}
+				indicator.start();
+				let released = false;
+				const release = () => {
+					if (released) return;
+					released = true;
+					indicator.stop();
+					if (cli && !offlineCli) {
+						process.removeListener('SIGINT', onSignal);
+						process.removeListener('SIGTERM', onSignal);
+					}
+				};
+				const sourceCount = Math.max(1, new Set((activeVersions ?? []).map((version) => version.guid)).size);
+				const maxCalls = routing.offline ? offlineProbeCount * 5 : sourceCount * (options.vstream === 'android' || options.vstream === 'androidtab' ? 7 : 5);
+				const scheduler = new DiscoveryScheduler(
+					maxCalls,
+					undefined,
+					controller.signal,
+					(retry, ms, kind) => indicator.waiting(retry, ms, kind, state.ordinal, state.owned || state.resetPerformed ? 2 : 3),
+					discoveryPause,
+					undefined,
+					perRequestDiscovery,
+					() => indicator.extraTime()
+				);
+				state.initial = { scheduler, controller, indicator, release };
+				state.preflightChecked = true;
+				if (!(await this.resolvePlaybackCapacity(headers, scheduler, controller.signal, state, indicator))) return false;
+			}
+
 			let res: Awaited<ReturnType<Crunchy['downloadMediaList']>>;
 			let muxOptions = options;
 			let fallbackCause: string | undefined;
@@ -3012,42 +3057,23 @@ export default class Crunchy implements ServiceClass {
 				langsData.languages.find((lang) => lang.code === requestedCode)?.code ||
 				(versions?.length === 1 ? langsData.languages.find((lang) => lang.cr_locale === versions[0].audio_locale)?.code : undefined) ||
 				'requested';
-			const eligible =
-				!options.novids &&
-				!(options as CrunchyMuxOptions).keepAllVideos &&
-				options.hslang === 'none' &&
-				!!versions?.length &&
-				data.data.every((item) => item.versions?.length);
-			if (eligible && versions) {
-				const unique = [...new Map(versions.filter((version) => version.guid && version.media_guid).map((version) => [version.guid, version])).values()];
-				const conflicting = versions.some((version) =>
-					unique.some((item) => item.guid === version.guid && (item.audio_locale !== version.audio_locale || item.media_guid !== version.media_guid))
-				);
-				const sameEpisode =
-					!conflicting && requested.every((version) => version && unique.some((item) => item.guid === version.guid && item.media_guid === version.media_guid));
-				const sources: VideoSource[] = unique
-					.filter((version) => activeVersions?.some((active) => active.guid === version.guid))
-					.map((version) => ({
-						guid: version.guid,
-						locale: version.audio_locale,
-						languageCode: langsData.languages.find((lang) => lang.cr_locale === version.audio_locale)?.code || ''
-					}));
-				if (!sameEpisode || !sources.every((source) => source.guid && source.locale && source.languageCode)) fallbackCause = 'version metadata unavailable';
-				if (sameEpisode && sources.every((source) => source.guid && source.locale && source.languageCode)) {
-					if (!(await this.refreshToken(true, true))) return false;
+			if (eligible) {
+				if (!sameEpisode || !validSources) fallbackCause = 'version metadata unavailable';
+				if (sameEpisode && validSources) {
+					if (!(await this.refreshToken(true, true)) || offlineController?.signal.aborted) return false;
 					const headers = this.playbackHeaders(routing.video);
 					const preferred = [...new Set(requested.map((version) => version!.guid))];
 					const playbackBinding = accountBinding(routing.video.session.account_id);
 					const observePlayback = (response: Response) =>
 						observePlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), playbackBinding, response);
 					const initial = state.initial;
-					const controller = initial?.controller ?? new AbortController();
+					const controller = initial?.controller ?? offlineController ?? new AbortController();
 					const onSignal = () => controller.abort();
 					const cli = process.env.isGUI !== 'true';
 					const indicator =
 						initial?.indicator ??
 						new WorkingIndicator(cli && !this.debug && !this.req.argv?.debug && !!process.stdout.isTTY && !!process.env.TERM && process.env.TERM !== 'dumb');
-					if (!initial && cli) {
+					if (!initial && cli && !offlineCli) {
 						process.on('SIGINT', onSignal);
 						process.on('SIGTERM', onSignal);
 					}
@@ -3115,9 +3141,17 @@ export default class Crunchy implements ServiceClass {
 							acquire: async (source, signal, resolution) => {
 								if (routing.offline) {
 									if (resolution === undefined) throw new Error('Offline resolution unavailable');
-									const lease = await routing.offline.acquire(source.guid, resolution, signal);
-									offlineLeases.set(JSON.stringify([source.guid, lease.token]), lease);
-									return { token: lease.token, url: lease.manifestUrl };
+									try {
+										const lease = await routing.offline.acquire(source.guid, resolution, signal);
+										offlineLeases.set(JSON.stringify([source.guid, lease.token]), lease);
+										return { token: lease.token, url: lease.manifestUrl };
+									} catch (error) {
+										if (error instanceof OfflineAcquisitionError && error.authRejected) {
+											videoAuthRejected = true;
+											playbackAuthError('Video', routing.video.endpoint, 'playback-rejected');
+										}
+										throw error;
+									}
 								}
 								const response = await this.req.getData(this.playbackURL(routing.video, source.guid), {
 									...this.playbackHeaders(routing.video),
@@ -3185,7 +3219,7 @@ export default class Crunchy implements ServiceClass {
 							state.initial = undefined;
 						} else {
 							indicator.stop();
-							if (cli) {
+							if (cli && !offlineCli) {
 								process.removeListener('SIGINT', onSignal);
 								process.removeListener('SIGTERM', onSignal);
 							}
@@ -3197,7 +3231,7 @@ export default class Crunchy implements ServiceClass {
 						return false;
 					}
 					if (discovery.status === 'unsafe') {
-						if (discovery.reason?.includes('playback HTTP 429') && !state.noticeShown) {
+						if (/(?:playback|offline) HTTP 429/.test(discovery.reason ?? '') && !state.noticeShown) {
 							this.playbackRateNotice(state.resetPerformed, state.permitClear || state.budget.used);
 							state.noticeShown = true;
 						}
@@ -3299,26 +3333,36 @@ export default class Crunchy implements ServiceClass {
 				}
 			}
 			if (!res) {
+				if (offlineController?.signal.aborted) return false;
+				if (offlineCli) {
+					process.removeListener('SIGINT', onOfflineSignal);
+					process.removeListener('SIGTERM', onOfflineSignal);
+				}
 				if (fallbackCause) console.info(`[Notice: falling back to ${fallbackLanguage} video — ${fallbackCause}]`);
-				res = await this.downloadMediaList(data, options, undefined, fallbackCause, routing);
+				res = await this.downloadMediaList(data, options, undefined, fallbackCause, { ...routing, offline: undefined });
 			}
-			if (res === undefined || res.error) {
+			if (offlineController?.signal.aborted || res === undefined || res.error) {
 				return false;
 			} else {
 				if (options.dryRun) return true;
 				if (!options.skipmux) {
 					if (
-						!(await this.muxStreams(res.data, {
-							...muxOptions,
-							allDubs,
-							muxAudioLanguages: data.data.flatMap((item) => (item.lang ? [item.lang] : [])),
-							output: res.fileName
-						}))
+						!(await this.muxStreams(
+							res.data,
+							{
+								...muxOptions,
+								allDubs,
+								muxAudioLanguages: data.data.flatMap((item) => (item.lang ? [item.lang] : [])),
+								output: res.fileName
+							},
+							offlineController?.signal
+						))
 					)
 						return false;
 				} else {
 					console.info('Skipping mux');
 				}
+				if (offlineController?.signal.aborted) return false;
 				if (!isSeries) {
 					await downloaded(
 						{
@@ -3343,6 +3387,10 @@ export default class Crunchy implements ServiceClass {
 		} finally {
 			state.initial?.release();
 			state.initial = undefined;
+			if (offlineCli) {
+				process.removeListener('SIGINT', onOfflineSignal);
+				process.removeListener('SIGTERM', onOfflineSignal);
+			}
 		}
 	}
 
@@ -3634,12 +3682,9 @@ export default class Crunchy implements ServiceClass {
 			console.error('Authentication required!');
 			return;
 		}
-		const routing = resolvedRouting ?? (await this.resolveDownloadRouting(options, true));
+		const routing = resolvedRouting ?? (await this.resolvePlaybackRouting(options));
 		if (!routing) return;
-		if (routing.offline && !options.dryRun && (!options.novids || !options.noaudio) && cdm !== 'widevine') {
-			console.error('Crunchyroll offline downloads require a Widevine CDM.');
-			return;
-		}
+		const offlineSignal = routing.offline?.controller.signal;
 
 		if (!options.dryRun && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
 
@@ -3666,13 +3711,13 @@ export default class Crunchy implements ServiceClass {
 		let queueCleanupFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
 		const verifyOwner = async (owner: PlaybackAuth, role: PlaybackRole): Promise<boolean> => {
-			const valid = await this.verifyPlaybackOwner(owner, role);
+			const valid = await this.verifyPlaybackOwner(owner, role, 3, offlineSignal);
 			if (!valid && globalPass) globalPass.noRetry = true;
 			return valid;
 		};
 
 		for (const mMeta of medias.data) {
-			if (queueCleanupFailed) return undefined;
+			if (queueCleanupFailed || offlineSignal?.aborted) return undefined;
 			if (globalPass && (globalPass.cleanupFailed || globalPass.noRetry)) return undefined;
 			console.info(`Requesting: [${mMeta.mediaId}] ${mediaName}`);
 
@@ -3713,14 +3758,18 @@ export default class Crunchy implements ServiceClass {
 			if (options.chapters) {
 				//Make Chapter Request
 				const chapterRequest = await this.req.getData(`https://static.crunchyroll.com/skip-events/production/${currentMediaId}.json`, {
-					headers: api.crunchyDefHeader
+					headers: api.crunchyDefHeader,
+					signal: offlineSignal
 				});
+				if (offlineSignal?.aborted) return undefined;
 				if (!chapterRequest.ok || !chapterRequest.res) {
 					//Old Chapter Request Fallback
 					console.warn('Chapter request failed, attempting old API');
 					const oldChapterRequest = await this.req.getData(`https://static.crunchyroll.com/datalab-intro-v2/${currentMediaId}.json`, {
-						headers: api.crunchyDefHeader
+						headers: api.crunchyDefHeader,
+						signal: offlineSignal
 					});
+					if (offlineSignal?.aborted) return undefined;
 					if (!oldChapterRequest.ok || !oldChapterRequest.res) {
 						console.warn('Old Chapter API request failed');
 					} else {
@@ -3833,10 +3882,7 @@ export default class Crunchy implements ServiceClass {
 			let terminalPlayback429 = false;
 			const attemptedCloses = new Map<string, boolean>();
 			const initial = state.initial;
-			const acquisitionController = initial?.controller ?? new AbortController();
-			const offlineCli = !!routing.offline && process.env.isGUI !== 'true';
-			const onOfflineSignal = () => acquisitionController.abort();
-			if (offlineCli) { process.on('SIGINT', onOfflineSignal); process.on('SIGTERM', onOfflineSignal); }
+			const acquisitionController = initial?.controller ?? routing.offline?.controller ?? new AbortController();
 			let replay = 0;
 			let acquisitionIndicator: WorkingIndicator | undefined;
 			let acquisitionScheduler: DiscoveryScheduler | undefined;
@@ -3977,21 +4023,23 @@ export default class Crunchy implements ServiceClass {
 			};
 			const onAcquisitionSignal = () => acquisitionController.abort();
 			const acquisitionCli = process.env.isGUI !== 'true';
-			if (!initial && acquisitionCli) { process.on('SIGINT', onAcquisitionSignal); process.on('SIGTERM', onAcquisitionSignal); }
+			if (!initial && acquisitionCli && !routing.offline) { process.on('SIGINT', onAcquisitionSignal); process.on('SIGTERM', onAcquisitionSignal); }
 			try {
 			for (;;) {
 			try {
 			const videoPlaybackReq: Awaited<ReturnType<typeof fetchPlayback>> = routing.offline
 				? await (async () => {
 					try {
-						const resolution = globalPass ? globalPass.selected.offlineResolution : 1080;
+						const resolution = globalPass?.kind === 'audio'
+							? globalPass.references.find((reference) => reference.source.guid === currentVersion?.guid)?.offlineResolution
+							: globalPass?.selected.offlineResolution;
 						if (resolution === undefined) throw new Error('Selected offline resolution unavailable');
 						offlineLease = await routing.offline!.acquire(currentVersion?.guid ?? currentMediaId, resolution, acquisitionController.signal);
 						return { ok: true, res: { json: async () => offlineLease!.stream } };
 					} catch (error) {
 						if (globalPass) globalPass.noRetry = true;
 						dlFailed = true;
-						return { ok: false, status: error instanceof OfflineAcquisitionError ? error.status : undefined };
+						return error instanceof OfflineAcquisitionError ? { ok: false, status: error.status, authRejected: error.authRejected } : { ok: false };
 					}
 				})()
 				: await fetchPlayback(this.playbackURL(videoAuth, currentVersion?.guid ?? currentMediaId));
@@ -4141,7 +4189,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			} finally {
 				if (initial) { initial.release(); state.initial = undefined; }
-				else { acquisitionIndicator!.stop(); if (acquisitionCli) { process.removeListener('SIGINT', onAcquisitionSignal); process.removeListener('SIGTERM', onAcquisitionSignal); } }
+				else { acquisitionIndicator!.stop(); if (acquisitionCli && !routing.offline) { process.removeListener('SIGINT', onAcquisitionSignal); process.removeListener('SIGTERM', onAcquisitionSignal); } }
 			}
 
 			variables.push(
@@ -4336,7 +4384,16 @@ export default class Crunchy implements ServiceClass {
 						return await boundedRequest(async (signal) => {
 							const result = await this.req.getData(url, { ...headers, signal });
 							if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Selected manifest status: ${result.res?.status ?? result.error?.res?.status ?? 'request failed'}`);
-							if (!result.ok || !result.res) { if ((result.res?.status ?? result.error?.res?.status) === 429) globalPass.noRetry = true; return { ok: false }; }
+							if (!result.ok || !result.res) {
+								if ((result.res?.status ?? result.error?.res?.status) === 429) {
+									globalPass.noRetry = true;
+									if (routing.offline && !state.noticeShown) {
+										this.playbackRateNotice(state.resetPerformed, state.permitClear || state.budget.used);
+										state.noticeShown = true;
+									}
+								}
+								return { ok: false };
+							}
 							const body = await readLimitedManifest(result.res);
 							return { ok: true, res: { text: async () => body } };
 						}, undefined, routing.offline ? acquisitionController.signal : undefined);
@@ -4514,12 +4571,9 @@ export default class Crunchy implements ServiceClass {
 							if (routing.offline && (videoAuth.session.account_id !== offlineLease!.accountId || videoAuth.session.device_id !== offlineLease!.deviceId)) {
 								console.error('Offline license owner changed'); return undefined;
 							}
-							const getKeys = routing.offline ? async (pssh: string | undefined, url: string, headers: Record<string, string>) => {
-								const onLicenseSignal = () => acquisitionController.abort();
-								if (acquisitionCli) { process.on('SIGINT', onLicenseSignal); process.on('SIGTERM', onLicenseSignal); }
-								try { return await getOfflineKeysWVD(pssh, url, headers, acquisitionController.signal); }
-								finally { if (acquisitionCli) { process.removeListener('SIGINT', onLicenseSignal); process.removeListener('SIGTERM', onLicenseSignal); } }
-							} : cdm === 'widevine' ? getKeysWVD : getKeysPRD;
+							const getKeys = routing.offline
+								? (pssh: string | undefined, url: string, headers: Record<string, string>) => getOfflineKeysWVD(pssh, url, headers, offlineSignal)
+								: cdm === 'widevine' ? getKeysWVD : getKeysPRD;
 							const license = routing.offline ? `${domain.cr_www}/license/v1/download/license/widevine?specConform=true` : cdm === 'widevine' ? api.drm_widevine : api.drm_playready;
 							const keyHeaders = (token: string, owner: PlaybackAuth) => ({
 								...this.sessionHeaders(owner.session),
@@ -4989,8 +5043,10 @@ export default class Crunchy implements ServiceClass {
 				fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 			}
 
+			if (offlineSignal?.aborted) return undefined;
 			if (options.dryRun) continue;
 			if (globalPass && !(await releaseGlobalSessions())) return undefined;
+			if (offlineSignal?.aborted) return undefined;
 
 			if (compiledChapters.length > 0) {
 				try {
@@ -5039,6 +5095,7 @@ export default class Crunchy implements ServiceClass {
 				) {
 					const subsArr = this.subtitleTracks(pbData.meta, options.CC !== false);
 					for (const subsIndex in subsArr) {
+						if (offlineSignal?.aborted) return undefined;
 						const subsItem = subsArr[subsIndex];
 						const langItem = subsItem.locale;
 						const sxData: Partial<sxItem> = {};
@@ -5071,10 +5128,13 @@ export default class Crunchy implements ServiceClass {
 								subtitleAuthChecked = true;
 							}
 							const subsAssReq = await this.req.getData(subsItem.url, {
-								headers: api.crunchyDefHeader
+								headers: api.crunchyDefHeader,
+								signal: offlineSignal
 							});
+							if (offlineSignal?.aborted) return undefined;
 							if (subsAssReq.ok && subsAssReq.res) {
 								let sBody = await subsAssReq.res.text();
+								if (offlineSignal?.aborted) return undefined;
 
 								if (subsItem.format === 'vtt') {
 									if (!options.noASSConv) {
@@ -5356,15 +5416,18 @@ export default class Crunchy implements ServiceClass {
 				console.info('Subtitles downloading skipped!');
 			}
 
-			await this.sleep(options.waittime);
+			if (offlineSignal) {
+				try { await defaultDiscoveryClock.sleep(options.waittime, offlineSignal); }
+				catch { return undefined; }
+			} else await this.sleep(options.waittime);
 			} finally {
 				if ((routing.offline || recoveryBudget) && !(await releaseGlobalSessions())) { queueCleanupFailed = true; dlFailed = true; }
 				if (!recoveryBudget && (options.dryRun || globalPass || terminalPlayback429)) {
 					if (!(await releaseGlobalSessions())) dlFailed = true;
 				}
-				if (offlineCli) { process.removeListener('SIGINT', onOfflineSignal); process.removeListener('SIGTERM', onOfflineSignal); }
 			}
 		}
+		if (offlineSignal?.aborted) return undefined;
 		return {
 			error: dlFailed,
 			data: files,
@@ -5372,8 +5435,9 @@ export default class Crunchy implements ServiceClass {
 		};
 	}
 
-	public async muxStreams(data: DownloadedMedia[], options: CrunchyMuxOptions): Promise<boolean> {
+	public async muxStreams(data: DownloadedMedia[], options: CrunchyMuxOptions, signal?: AbortSignal): Promise<boolean> {
 		this.cfg.bin = await yamlCfg.loadBinCfg();
+		if (signal?.aborted) return false;
 		if (options.novids || data.filter((a) => a.type === 'Video').length === 0) {
 			if (options.novids && options.noaudio && !options.nocleanup && !options.dryRun && !options.skipmux && !options.subdlfailed) {
 				for (const chapterPath of new Set(data.filter((item) => item.type === 'Chapters').map((item) => item.path))) {
@@ -5403,8 +5467,9 @@ export default class Crunchy implements ServiceClass {
 		}
 		if (!options.dryRun && !options.skipmux && !options.skipSubMux && !options.mp4) {
 			const requiredFonts = subtitles.flatMap((item) => item.fonts);
-			if (requiredFonts.length) await this.getFonts(false, requiredFonts);
+			if (requiredFonts.length) await this.getFonts(false, requiredFonts, signal);
 		}
+		if (signal?.aborted) return false;
 		const hasAudioStreams = data.some((a) => a.type === 'Audio');
 		const merger = new Merger({
 			onlyVid: data
@@ -5463,8 +5528,11 @@ export default class Crunchy implements ServiceClass {
 		if (options.syncTiming && !mixedWithSeparateAudio) {
 			await merger.createDelays();
 		}
+		if (signal?.aborted) return false;
 		const merged = await merger.merge(bin.MKVmerge ? 'mkvmerge' : 'ffmpeg', muxerPath);
-		if (!merged) return false;
+		// The muxer runs synchronously. Give pending cancellation handlers a turn before cleanup.
+		if (signal) await new Promise<void>((resolve) => setImmediate(resolve));
+		if (!merged || signal?.aborted) return false;
 		if (!options.nocleanup) merger.cleanUp();
 		return true;
 	}

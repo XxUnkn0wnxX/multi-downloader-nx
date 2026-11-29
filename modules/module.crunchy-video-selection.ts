@@ -179,6 +179,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 			input.onSlow
 		);
 	const entries: CatalogVideo[] = [];
+	const currentSources = new Set<string>();
 	const references = new Map<string, CatalogVideo>();
 	const deadline = async <T>(operation: (signal: AbortSignal) => Promise<T>, cleanup = false, onLate?: (value: T) => Promise<void>): Promise<T> => {
 		await scheduler.dispatch(cleanup);
@@ -249,7 +250,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				for (const candidate of candidates) {
 					try {
 						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} manifest request: ${candidate.url}`);
-						let body: string;
+						let body: string | undefined;
 						for (;;) {
 							let limited: Response | undefined;
 							try {
@@ -273,6 +274,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 										scheduler.observedRateLimit = true;
 										throw new Error('manifest rate limited');
 									}
+									if (resolution !== undefined && candidate.family === 'Current' && !response.error && response.res?.status === 404) return undefined;
 									if (!response.ok || !response.res) throw new Error('manifest unavailable');
 									return readLimitedManifest(response.res);
 								});
@@ -282,11 +284,13 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 								scheduler.retry(limited.headers);
 							}
 						}
+						if (body === undefined) continue;
 						const tracks = inspectVideoManifest(body, source, candidate.family, candidate.url, input.ordinal).map((track) =>
 							resolution === undefined ? track : { ...track, offlineResolution: resolution }
 						);
 						if (input.debug) console.debug(`[DEBUG] ${source.guid} ${candidate.family} parsed ${tracks.length} tracks`);
 						if (!tracks.length && candidate.family === 'Current') throw new Error('unusable current manifest');
+						if (candidate.family === 'Current') currentSources.add(source.guid);
 						entries.push(...tracks);
 						if (candidate.family === 'Current' && input.requested.includes(source.guid)) {
 							const ranked = rankVideoCandidates(tracks, input.requested);
@@ -365,6 +369,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	}
 	if (input.signal?.aborted) return { status: 'cancelled' };
 	if (scheduler.remaining() <= 0) return { status: 'rate-limited', reason: 'discovery timed out' };
+	if (input.resolutions && currentSources.size !== sources.length) return { status: 'fallback', reason: 'offline manifest unavailable for a video source' };
 	if (references.size !== new Set(input.requested).size) return { status: 'fallback', reason: 'metadata unavailable' };
 	const referenceTracks = [...references.values()];
 	const ranked = rankVideoCandidates([...new Map(entries.map((entry) => [entry.representationKey, entry])).values()], input.requested);

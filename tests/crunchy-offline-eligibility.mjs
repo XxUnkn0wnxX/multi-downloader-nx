@@ -97,25 +97,35 @@ const phoneAuth = routing.video;
 const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 {
 	const handler = Object.create(module.exports.default.prototype);
-	const configured = { video: tvAuth, audio: phoneAuth };
+	let eligibility = { kind: 'offline', owner: phoneAuth, acquire: async () => {} };
+	let configured = { video: phoneAuth, audio: phoneAuth, checkOffline: async () => { eligibilityChecks++; return eligibility; } };
 	let selectedOptions;
-	let phoneChecks = 0;
-	handler.resolvePlaybackRouting = async (options) => { selectedOptions = options; return configured; };
-	handler.checkPlaybackSession = async (slot) => { assert.equal(slot, 'android'); phoneChecks++; return { session: phone }; };
-	handler.playbackAuth = () => phoneAuth;
-	handler.checkOfflineEligibility = async () => ({ kind: 'offline', owner: phoneAuth, acquire: async () => {} });
-	const options = { hslang: 'none', vstream: 'androidtv', astream: 'android', novids: false, noaudio: false };
+	let eligibilityChecks = 0;
+	handler.resolvePlaybackRouting = async (options) => {
+		selectedOptions = options;
+		return configured;
+	};
+	const options = { hslang: 'none', vstream: 'android', astream: 'android', novids: false, noaudio: false };
 	const offline = await handler.resolveDownloadRouting(options, true);
 	assert.equal(selectedOptions, options, 'configured sessions are checked with the original selections');
 	assert.equal(offline.offline.kind, 'offline');
 	assert.equal(offline.video, phoneAuth);
-	assert.equal(phoneChecks, 1);
+	assert.equal(eligibilityChecks, 1);
 	const hardsub = await handler.resolveDownloadRouting({ ...options, hslang: 'en' }, true);
 	assert.equal(hardsub, configured, 'hardsubs retain the configured play route');
-	assert.equal(phoneChecks, 1, 'hardsubs do not start an offline session check');
-	handler.checkPlaybackSession = async () => ({ session: { ...phone, account_id: 'synthetic-other' } });
-	handler.playbackAuth = (_endpoint, session) => ({ ...phoneAuth, session });
-	assert.equal(await handler.resolveDownloadRouting(options, true), undefined, 'another account cannot own the offline lease');
+	assert.equal(await handler.resolveDownloadRouting(options, false), configured, 'requests outside offline discovery keep their configured route');
+	for (const video of [tvAuth, { ...tvAuth, endpoint: 'chrome', slot: 'web' }]) {
+		configured = { ...configured, video, audio: video };
+		assert.equal(await handler.resolveDownloadRouting(options, true), configured);
+	}
+	configured = { ...configured, video: tvAuth, audio: phoneAuth };
+	assert.equal(await handler.resolveDownloadRouting(options, true), configured, 'mixed sessions remain on the configured endpoints');
+	assert.equal(eligibilityChecks, 1, 'ineligible routes never query the phone entitlement');
+	configured = { ...configured, video: phoneAuth, audio: phoneAuth };
+	eligibility = { kind: 'streaming', reason: 'entitlement' };
+	assert.equal(await handler.resolveDownloadRouting(options, true), configured, 'a negative entitlement retains streaming');
+	eligibility = { kind: 'unavailable', status: 429 };
+	assert.equal(await handler.resolveDownloadRouting(options, true), undefined, 'a rate limit stops instead of changing routes');
 }
 const before = calls.length;
 assert.equal((await service.checkOfflineEligibility(tvAuth, phoneAuth, 'none')).reason, 'device');
