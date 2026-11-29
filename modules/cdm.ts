@@ -149,8 +149,8 @@ export async function getKeysWVD(pssh: string | undefined, licenseServer: string
 }
 
 /** Request the binary Widevine download license for one owned download session. */
-export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>): Promise<KeyContainer[]> {
-	if (!pssh || !canDecrypt || !widevine) return [];
+export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, signal?: AbortSignal): Promise<KeyContainer[]> {
+	if (!pssh || !canDecrypt || !widevine || signal?.aborted) return [];
 	const limit = 2 * 1024 * 1024;
 	const chunks: Uint8Array[] = [];
 	let license: Buffer | undefined;
@@ -166,7 +166,7 @@ export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer:
 			quietDebug: true,
 			quietErrors: true,
 			skipErrorBody: true,
-			signal: AbortSignal.timeout(15000)
+			signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
 		});
 		const type = response.res?.headers.get('content-type') ?? '';
 		if (!response.ok || !response.res?.body || !/application\/(?:octet-stream|[^;\s]*protobuf)/i.test(type)) {

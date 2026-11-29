@@ -103,11 +103,12 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	const requests = [];
 	let response = { token: 'synthetic-lease-token', url: 'https://www.example.test/manifest/download/synthetic.mpd?sig=synthetic', audioLocale: 'en-US' };
 	let failure = false;
+	let closeFailure = false;
 	service.refreshPlaybackOwner = async () => true;
 	service.req = {
 		async getData(url, options) {
 			requests.push({ url, method: options.method, authorization: options.headers.Authorization, requireHttp2: options.requireHttp2 });
-			if (options.method === 'DELETE') return { ok: true, res: new Response(null, { status: 204 }) };
+			if (options.method === 'DELETE') return { ok: !closeFailure, res: new Response(null, { status: closeFailure ? 503 : 204 }) };
 			if (failure) return { ok: false, res: new Response(null, { status: 429 }) };
 			return { ok: true, res: Response.json(response) };
 		}
@@ -125,12 +126,35 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	assert.equal(requests.filter((item) => item.method === 'DELETE').length, 1, 'a lease is closed at most once');
 	assert.equal(requests[1].url, 'https://www.example.test/playback/v1/token/synthetic-content/synthetic-lease-token');
 	assert.equal(requests[1].requireHttp2, true);
+	response = { token: 'synthetic-shared-token', url: 'https://www.example.test/manifest/download/synthetic.mpd' };
+	const firstLease = await eligible.acquire('synthetic-first-content', 1080);
+	const secondLease = await eligible.acquire('synthetic-second-content', 1080);
+	assert.equal(await service.closeOwnedOfflineLease(firstLease), true, 'cleanup does not depend on a preview token');
+	assert.equal(await service.closeOwnedOfflineLease(secondLease, secondLease.token), true);
+	assert(requests.some((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-first-content/synthetic-shared-token')));
+	assert(requests.some((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-second-content/synthetic-shared-token')));
+	const mismatchedLease = await eligible.acquire('synthetic-mismatch-content', 1080);
+	assert.equal(await service.closeOwnedOfflineLease(mismatchedLease, 'synthetic-wrong-token'), false);
+	assert(
+		requests.some((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-mismatch-content/synthetic-shared-token')),
+		'the owned lease is closed even when the preview token is inconsistent'
+	);
+	closeFailure = true;
+	const failedLease = await eligible.acquire('synthetic-failed-close', 1080);
+	assert.equal(await service.closeOwnedOfflineLease(failedLease), false);
+	assert.equal(await service.closeOwnedOfflineLease(failedLease), false);
+	assert.equal(
+		requests.filter((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-failed-close/synthetic-shared-token')).length,
+		1,
+		'uncertain cleanup is not retried'
+	);
+	closeFailure = false;
 	response = { token: 'synthetic-invalid-manifest-token', url: 'https://other.example.test/synthetic.mpd' };
 	await assert.rejects(eligible.acquire('synthetic-content', 1080), /Invalid offline manifest/);
 	assert(requests.some((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-invalid-manifest-token')));
 	failure = true;
 	const previousRequests = requests.length;
-	await assert.rejects(eligible.acquire('synthetic-content', 1080), /rate limited/);
+	await assert.rejects(eligible.acquire('synthetic-content', 1080), (error) => error.status === 429 && /rate limited/.test(error.message));
 	assert.equal(requests.length, previousRequests + 1, 'failed acquisitions are not retried');
 	await assert.rejects(eligible.acquire('synthetic-content', 0), /Invalid offline session request/);
 	assert.equal(requests.length, previousRequests + 1);

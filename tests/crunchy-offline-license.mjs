@@ -7,12 +7,13 @@ import output from 'node:console';
 import { URL } from 'node:url';
 import ts from 'typescript';
 
-const { AbortSignal, Response, TextDecoder } = globalThis;
+const { AbortController, AbortSignal, Response, TextDecoder } = globalThis;
 const events = [];
 let body = Buffer.from('synthetic-license');
 let type = 'application/octet-stream';
 let status = 200;
 let parseFailure = false;
+let stalled = false;
 const syntheticKey = { kid: 'synthetic-key-id', key: 'synthetic-key' };
 const fakeWidevine = {
 	createSession(pssh, mode) {
@@ -41,6 +42,7 @@ const deps = {
 		Req: class {
 			async getData(url, options) {
 				events.push({ kind: 'request', url, options });
+				if (stalled) return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('synthetic cancellation')), { once: true }));
 				return { ok: status === 200, res: new Response(body, { status, headers: { 'content-type': type } }) };
 			}
 		}
@@ -95,6 +97,19 @@ parseFailure = false;
 events.length = 0;
 assert.equal((await getOfflineKeysWVD(undefined, url, headers)).length, 0);
 assert.equal(events.length, 0);
+const cancelled = new AbortController();
+cancelled.abort();
+assert.equal((await getOfflineKeysWVD(pssh, url, headers, cancelled.signal)).length, 0);
+assert.equal(events.length, 0, 'a cancelled license does not make a request');
+const controller = new AbortController();
+stalled = true;
+const pending = getOfflineKeysWVD(pssh, url, headers, controller.signal);
+controller.abort();
+assert.equal((await pending).length, 0);
+assert.equal(events.filter((event) => event.kind === 'request').length, 1, 'a cancelled license is not retried');
+assert(!events.some((event) => event.kind === 'parse'));
+stalled = false;
+events.length = 0;
 const streaming = await getKeysWVD(pssh, 'https://license.example.test/streaming', headers);
 assert.equal(streaming[0], syntheticKey);
 assert.equal(events[0].mode, 1, 'streaming continues to use a streaming license challenge');
