@@ -18,7 +18,7 @@ import * as langsData from './modules/module.langsData';
 import * as yamlCfg from './modules/module.cfg-loader';
 import * as yargs from './modules/module.app-args';
 import Merger, { Font, MergerInput, SubtitleInput } from './modules/module.merger';
-import { canDecrypt, getKeysPRD, getKeysWVD, cdm } from './modules/cdm';
+import { canDecrypt, getKeysPRD, getKeysWVD, getOfflineKeysWVD, cdm } from './modules/cdm';
 
 // load req
 import { domain, api } from './modules/module.api-urls';
@@ -205,6 +205,8 @@ type PlaybackAuth = {
 };
 type OfflineLease = {
 	contentId: string;
+	accountId: string;
+	deviceId: string;
 	token: string;
 	manifestUrl: string;
 	stream: CrunchyPlayStream;
@@ -1534,7 +1536,7 @@ export default class Crunchy implements ServiceClass {
 							return false;
 						}
 					})());
-				return { contentId, token, manifestUrl: stream.url, stream, close };
+				return { contentId, accountId, deviceId, token, manifestUrl: stream.url, stream, close };
 			},
 			async (late) => {
 				if (!(await late.close())) console.warn('Failed to close a late offline session');
@@ -4433,16 +4435,25 @@ export default class Crunchy implements ServiceClass {
 							const tokenForAudio = (audioStream ?? videoStream)!.token;
 							const ownerForAudio = audioStream && !isDLAudioBypass ? audioAuth : videoAuth;
 							const contentId = currentVersion?.guid ?? currentMediaId;
+							if (routing.offline && (cdm !== 'widevine' || !offlineLease || offlineLease.contentId !== contentId ||
+								videoAuth !== routing.offline.owner || videoAuth.session.account_id !== offlineLease.accountId ||
+								videoAuth.session.device_id !== offlineLease.deviceId || videoStream?.token !== offlineLease.token ||
+								(needAudio && (ownerForAudio !== videoAuth || tokenForAudio !== offlineLease.token)))) {
+								console.error('Offline license session or Widevine owner is unavailable'); return undefined;
+							}
 							const leases = [[needVideo ? videoStream?.token : undefined, videoAuth], [needAudio ? tokenForAudio : undefined, ownerForAudio]] as const;
 							const kept = new Set<string>();
 							for (const [token, owner] of leases) {
 								if (!token || kept.has(releaseKey(token, owner))) continue;
 								kept.add(releaseKey(token, owner));
 								if (owner.slot !== 'legacy' && !this.sessionIsCurrent(owner.session) && !(await verifyOwner(owner, owner === videoAuth ? 'Video' : 'Audio'))) return undefined;
-								await this.req.getData(`${this.playbackTokenURL(owner, contentId, token)}/keepAlive?playhead=1`, { ...this.playbackHeaders(owner), method: 'PATCH' });
+								if (!routing.offline) await this.req.getData(`${this.playbackTokenURL(owner, contentId, token)}/keepAlive?playhead=1`, { ...this.playbackHeaders(owner), method: 'PATCH' });
 							}
-							const getKeys = cdm === 'widevine' ? getKeysWVD : getKeysPRD;
-							const license = cdm === 'widevine' ? api.drm_widevine : api.drm_playready;
+							if (routing.offline && (videoAuth.session.account_id !== offlineLease!.accountId || videoAuth.session.device_id !== offlineLease!.deviceId)) {
+								console.error('Offline license owner changed'); return undefined;
+							}
+							const getKeys = routing.offline ? getOfflineKeysWVD : cdm === 'widevine' ? getKeysWVD : getKeysPRD;
+							const license = routing.offline ? `${domain.cr_www}/license/v1/download/license/widevine?specConform=true` : cdm === 'widevine' ? api.drm_widevine : api.drm_playready;
 							const keyHeaders = (token: string, owner: PlaybackAuth) => ({
 								...this.sessionHeaders(owner.session),
 								Authorization: `Bearer ${owner.session.access_token}`,
@@ -4454,7 +4465,8 @@ export default class Crunchy implements ServiceClass {
 							});
 							if (needVideo && videoPssh) encryptionKeysVideo = await getKeys(videoPssh, license, keyHeaders(videoStream!.token, videoAuth));
 							if (needAudio && audioPssh) {
-								if (!globalPass && needVideo && tokenForAudio === videoStream?.token && ownerForAudio === videoAuth && audioPssh === videoPssh) encryptionKeysAudio = encryptionKeysVideo;
+								if (routing.offline && (videoAuth.session.account_id !== offlineLease!.accountId || videoAuth.session.device_id !== offlineLease!.deviceId)) { console.error('Offline license owner changed'); return undefined; }
+								if (!routing.offline && !globalPass && needVideo && tokenForAudio === videoStream?.token && ownerForAudio === videoAuth && audioPssh === videoPssh) encryptionKeysAudio = encryptionKeysVideo;
 								else encryptionKeysAudio = await getKeys(audioPssh, license, keyHeaders(tokenForAudio, ownerForAudio));
 							}
 							if ((needVideo && videoPssh && !encryptionKeysVideo?.length) || (needAudio && audioPssh && !encryptionKeysAudio?.length)) { console.error('Failed to get encryption keys'); return undefined; }

@@ -148,6 +148,59 @@ export async function getKeysWVD(pssh: string | undefined, licenseServer: string
 	}
 }
 
+/** Request the binary Widevine download license for one owned download session. */
+export async function getOfflineKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>): Promise<KeyContainer[]> {
+	if (!pssh || !canDecrypt || !widevine) return [];
+	const limit = 2 * 1024 * 1024;
+	const chunks: Uint8Array[] = [];
+	let license: Buffer | undefined;
+	try {
+		const session = widevine.createSession(Buffer.from(pssh, 'base64'), LicenseType.OFFLINE);
+		const headers = Object.fromEntries(Object.entries(authData).filter(([name]) => !['accept', 'content-type'].includes(name.toLowerCase())));
+		const response = await getReq().getData(licenseServer, {
+			method: 'POST',
+			body: session.generateChallenge(),
+			headers: { ...headers, Accept: 'application/octet-stream', 'Content-Type': 'application/octet-stream' },
+			requireHttp2: true,
+			redirect: 'manual',
+			quietDebug: true,
+			quietErrors: true,
+			skipErrorBody: true,
+			signal: AbortSignal.timeout(15000)
+		});
+		const type = response.res?.headers.get('content-type') ?? '';
+		if (!response.ok || !response.res?.body || !/application\/(?:octet-stream|[^;\s]*protobuf)/i.test(type)) {
+			await response.res?.body?.cancel().catch(() => {});
+			return [];
+		}
+		const reader = response.res.body.getReader();
+		let length = 0;
+		try {
+			for (;;) {
+				const part = await reader.read();
+				if (part.done) break;
+				length += part.value.byteLength;
+				if (length > limit) {
+					part.value.fill(0);
+					return [];
+				}
+				chunks.push(part.value);
+			}
+		} finally {
+			await reader.cancel().catch(() => {});
+			reader.releaseLock();
+		}
+		if (!length) return [];
+		license = Buffer.concat(chunks, length);
+		return session.parseLicense(license).filter((item): item is KeyContainer => !!item);
+	} catch {
+		return [];
+	} finally {
+		license?.fill(0);
+		for (const chunk of chunks) chunk.fill(0);
+	}
+}
+
 export async function getKeysPRD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>): Promise<KeyContainer[]> {
 	if (!pssh || !canDecrypt || !playready) return [];
 
