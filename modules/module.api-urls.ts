@@ -154,8 +154,8 @@ api.crunchyWebAuthHeader = {
 	'Accept-Charset': 'UTF-8',
 	'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
 	'User-Agent': api.crunchyWebUserAgent,
-	Origin: domain.cr_api,
-	Referer: `${domain.cr_api}/`
+	Origin: domain.cr_www,
+	Referer: `${domain.cr_www}/`
 };
 
 export { domain, api };
