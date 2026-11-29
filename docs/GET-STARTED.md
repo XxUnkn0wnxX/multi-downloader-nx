@@ -109,14 +109,14 @@ AniDL looks beside the CLI and on `PATH`. For a custom path, set `aria2c` in `co
 
 Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. You run every command on your computer. The [sign-in guide](AUTHENTICATION.md) shows the full steps.
 
-**Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio. On Alpine or headless Linux, choose **Android TV only** or **Web only** below. You can enter a TV activation code on another device or import an existing web cookie.
+**Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL checks both selected sessions, then uses the phone session for unhardsubbed downloads. Hardsubs use the selected playback sessions. TV-only or web-only sign-in cannot supply an unhardsubbed offline download; add a phone sign-in for the same account.
 
 | Your setup | Sign in | Video and audio options **(Crunchyroll only)** |
 | --- | --- | --- |
 | Default video and audio | [Android TV](AUTHENTICATION.md#android-tv) and [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | No extra options needed |
-| Android TV only | [Android TV](AUTHENTICATION.md#android-tv) | `--vstream androidtv --astream androidtv` |
+| Android TV playback | [Android TV](AUTHENTICATION.md#android-tv) | `--vstream androidtv --astream androidtv` |
 | Android phone only | [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | `--vstream android --astream android` |
-| Web only | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream chrome --astream chrome` |
+| Web playback | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream chrome --astream chrome` |
 
 The phone session also supports `androidtab`, and the browser session also supports `firefox`. Available quality depends on the episode, account and service response.
 
@@ -226,12 +226,12 @@ By default, AniDL writes downloads to the `videos` folder beside the application
 
 ### If you signed in with one method
 
-These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with. Replace `SEASON_ID` and the episode number in each command. Run **Preview** first. Once the episode, video and audio look right, check the [download tools](#download-tools) and run **Download**. The download goes to `videos/` by default.
+These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with. The TV and web examples also require a same-account Android phone sign-in for unhardsubbed downloads. Replace `SEASON_ID` and the episode number in each command. Run **Preview** first. Once the episode, video and audio look right, check the [download tools](#download-tools) and run **Download**. The download goes to `videos/` by default.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
 
-**Android TV only** · Preview
+**Android TV endpoints** · Preview
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv --dry-run
@@ -272,7 +272,7 @@ Download
 <details>
 <summary>💻 Linux and macOS — Terminal</summary>
 
-**Android TV only** · Preview
+**Android TV endpoints** · Preview
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --vstream androidtv --astream androidtv --dry-run
@@ -352,9 +352,9 @@ Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then [preview one epi
 
 ## Crunchyroll streams and quality
 
-AniDL chooses video and audio connections separately. With the defaults, it uses **Android TV for video** and **Android phone for audio**. Sign in with both methods on the same account, or use the [single-login commands](#if-you-signed-in-with-one-method).
+AniDL checks the video and audio sessions separately. With the defaults, these are **Android TV for video** and **Android phone for audio**. Sign in with both methods on the same account, or use the [single-login commands](#if-you-signed-in-with-one-method). Unhardsubbed downloads also require the same account's eligible Android phone session.
 
-`--vstream` and `--astream` **(Crunchyroll only)** choose those connections. Choose the login that matches the connection you want to use.
+`--vstream` and `--astream` **(Crunchyroll only)** choose those sessions and the playback connections used for hardsubs.
 
 | Connection | Sign-in command **(Crunchyroll only)** |
 | --- | --- |

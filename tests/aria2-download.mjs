@@ -331,6 +331,15 @@ try {
 	const defaultStart = nativeRequests.length;
 	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false })).ok, true);
 	assert(nativeRequests.slice(defaultStart).every(({ mediaHttp1 }) => !mediaHttp1));
+	const cancelled = new AbortController();
+	cancelled.abort();
+	const cancelledFile = path.join(work, 'cancelled-before-start');
+	const requestsBeforeCancellation = nativeRequests.length;
+	const jobsBeforeCancellation = jobs.length;
+	assert.equal((await download(cancelledFile, { signal: cancelled.signal })).ok, false);
+	assert.equal(nativeRequests.length, requestsBeforeCancellation);
+	assert.equal(jobs.length, jobsBeforeCancellation);
+	assert.equal(fs.existsSync(cancelledFile), false);
 
 	const shortened = path.join(work, 'shortened');
 	fs.writeFileSync(shortened, 'short');

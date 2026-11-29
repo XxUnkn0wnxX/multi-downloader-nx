@@ -10,6 +10,7 @@ type Aria2Options = {
 	retries: number;
 	timeout: number;
 	directory: string;
+	signal?: AbortSignal;
 };
 
 const checkedExecutables = new Map<string, Promise<string[] | undefined>>();
@@ -38,7 +39,8 @@ export function isAria2Url(uri: string): boolean {
 	return !!url && !url.username && !url.password;
 }
 
-export async function downloadAria2Parts(urls: string[], { executable, safeOptions, concurrency, threads, retries, timeout, directory: parent }: Aria2Options): Promise<Buffer[]> {
+export async function downloadAria2Parts(urls: string[], { executable, safeOptions, concurrency, threads, retries, timeout, directory: parent, signal }: Aria2Options): Promise<Buffer[]> {
+	if (signal?.aborted) throw new Error('Media download cancelled.');
 	if (!urls.length || !urls.every(isAria2Url)) throw new Error('Invalid aria2c segment URLs.');
 	const directory = await mkdtemp(join(parent, '.anidl-aria2-'));
 	const files = urls.map((_, index) => `segment-${index}`);
@@ -67,10 +69,29 @@ export async function downloadAria2Parts(urls: string[], { executable, safeOptio
 	try {
 		await new Promise<void>((resolve, reject) => {
 			const child = spawn(executable, args, { env, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-			child.once('error', () => reject(new Error('Could not start aria2c.')));
-			child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`aria2c transfer failed${code === null ? '.' : ` (exit ${code}).`}`))));
+			let forceStop: ReturnType<typeof setTimeout> | undefined;
+			const abort = () => {
+				child.kill('SIGTERM');
+				forceStop = setTimeout(() => child.kill('SIGKILL'), 5000);
+			};
+			const cleanup = () => {
+				signal?.removeEventListener('abort', abort);
+				if (forceStop) clearTimeout(forceStop);
+			};
+			signal?.addEventListener('abort', abort, { once: true });
+			child.once('error', () => {
+				cleanup();
+				reject(new Error('Could not start aria2c.'));
+			});
+			child.once('close', (code) => {
+				cleanup();
+				if (signal?.aborted) reject(new Error('Media download cancelled.'));
+				else if (code === 0) resolve();
+				else reject(new Error(`aria2c transfer failed${code === null ? '.' : ` (exit ${code}).`}`));
+			});
 			child.stdin.on('error', () => {});
-			child.stdin.end(urls.map((uri, index) => `${uri}\n  out=${files[index]}\n`).join(''));
+			if (signal?.aborted) abort();
+			else child.stdin.end(urls.map((uri, index) => `${uri}\n  out=${files[index]}\n`).join(''));
 		});
 		const parts: Buffer[] = [];
 		for (const file of files) {

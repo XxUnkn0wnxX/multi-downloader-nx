@@ -5,11 +5,13 @@ import childProcess from 'child_process';
 import { console } from './log';
 
 export default class Helper {
-	static async question(q: string) {
+	static async question(q: string, signal?: AbortSignal) {
 		const rl = readline.createInterface({ input, output });
-		const a = await rl.question(q);
-		rl.close();
-		return a;
+		try {
+			return await rl.question(q, signal ? { signal } : undefined);
+		} finally {
+			rl.close();
+		}
 	}
 	static formatTime(t: number) {
 		const days = Math.floor(t / 86400);

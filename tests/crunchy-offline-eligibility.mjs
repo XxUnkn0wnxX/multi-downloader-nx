@@ -47,7 +47,7 @@ const code = ts.transpileModule(fs.readFileSync(new URL('../crunchy.ts', import.
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
 }).outputText;
 const module = { exports: {} };
-vm.runInNewContext(code, { module, exports: module.exports, require: (id) => deps[id] ?? {}, AbortController, URL, console: output });
+vm.runInNewContext(code, { module, exports: module.exports, require: (id) => deps[id] ?? {}, AbortController, URL, console: output, process: { env: { isGUI: 'true' } } });
 const service = Object.create(module.exports.default.prototype);
 service.token = phone;
 service.verifyPlaybackOwner = async () => true;
@@ -95,6 +95,28 @@ controller.abort();
 assert.equal((await routing.checkOffline('none', controller.signal)).kind, 'unavailable');
 const phoneAuth = routing.video;
 const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
+{
+	const handler = Object.create(module.exports.default.prototype);
+	const configured = { video: tvAuth, audio: phoneAuth };
+	let selectedOptions;
+	let phoneChecks = 0;
+	handler.resolvePlaybackRouting = async (options) => { selectedOptions = options; return configured; };
+	handler.checkPlaybackSession = async (slot) => { assert.equal(slot, 'android'); phoneChecks++; return { session: phone }; };
+	handler.playbackAuth = () => phoneAuth;
+	handler.checkOfflineEligibility = async () => ({ kind: 'offline', owner: phoneAuth, acquire: async () => {} });
+	const options = { hslang: 'none', vstream: 'androidtv', astream: 'android', novids: false, noaudio: false };
+	const offline = await handler.resolveDownloadRouting(options, true);
+	assert.equal(selectedOptions, options, 'configured sessions are checked with the original selections');
+	assert.equal(offline.offline.kind, 'offline');
+	assert.equal(offline.video, phoneAuth);
+	assert.equal(phoneChecks, 1);
+	const hardsub = await handler.resolveDownloadRouting({ ...options, hslang: 'en' }, true);
+	assert.equal(hardsub, configured, 'hardsubs retain the configured play route');
+	assert.equal(phoneChecks, 1, 'hardsubs do not start an offline session check');
+	handler.checkPlaybackSession = async () => ({ session: { ...phone, account_id: 'synthetic-other' } });
+	handler.playbackAuth = (_endpoint, session) => ({ ...phoneAuth, session });
+	assert.equal(await handler.resolveDownloadRouting(options, true), undefined, 'another account cannot own the offline lease');
+}
 const before = calls.length;
 assert.equal((await service.checkOfflineEligibility(tvAuth, phoneAuth, 'none')).reason, 'device');
 assert.equal((await service.checkOfflineEligibility(phoneAuth, { ...phoneAuth, session: { ...phone, account_id: 'synthetic-other' } }, 'none')).reason, 'identity');

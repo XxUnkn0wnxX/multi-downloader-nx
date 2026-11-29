@@ -53,6 +53,7 @@ export type HLSOptions = {
 	fsRetryTime?: number;
 	override?: 'Y' | 'y' | 'N' | 'n' | 'C' | 'c';
 	callback?: HLSCallback;
+	signal?: AbortSignal;
 };
 
 type Data = {
@@ -80,6 +81,7 @@ type Data = {
 	bytesDownloaded: number;
 	waitTime: number;
 	callback?: HLSCallback;
+	signal?: AbortSignal;
 	override?: string;
 	dateStart: number;
 };
@@ -119,6 +121,7 @@ class hlsDownload {
 			bytesDownloaded: 0,
 			waitTime: options.fsRetryTime ?? 1000 * 5,
 			callback: options.callback,
+			signal: options.signal,
 			override: options.override,
 			dateStart: 0
 		};
@@ -150,6 +153,7 @@ class hlsDownload {
 		this.playlistIdentity = hash.digest('hex');
 	}
 	async download() {
+		if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 		const output = path.resolve(this.data.outputFile);
 		if (activeDownloads.has(output)) {
 			console.error('A download is already writing this media file.');
@@ -164,6 +168,7 @@ class hlsDownload {
 	}
 
 	private async downloadTrack() {
+		if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 		// set output
 		const fn = this.data.outputFile;
 		let resumeBytes: number | undefined;
@@ -210,7 +215,14 @@ class hlsDownload {
 		}
 		// ask before rewrite file
 		if (fsp.existsSync(`${fn}`) && !this.data.isResume) {
-			let rwts = this.data.override ?? (await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ${hasCheckpoint ? '([y]es/[N]o)' : '([y]es/[N]o/[c]ontinue)'}`));
+			let rwts: string;
+			try {
+				rwts = this.data.override ?? (await Helper.question(`[Q] File «${fn}» already exists! Rewrite? ${hasCheckpoint ? '([y]es/[N]o)' : '([y]es/[N]o/[c]ontinue)'}`, this.data.signal));
+			} catch (error) {
+				if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
+				throw error;
+			}
+			if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 			rwts = rwts || 'N';
 			if (['Y', 'y'].includes(rwts[0])) {
 				console.info(`Deleting «${fn}»...`);
@@ -235,6 +247,7 @@ class hlsDownload {
 		const initSeg = segments[0].map;
 		const needsInit = !!initSeg && this.data.offset === 0 && (!this.data.isResume || resumeBytes === 0);
 		const aria2 = await this.aria2Options(segments, needsInit && !this.data.skipInit ? initSeg : undefined);
+		if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 		let committedBytes: number;
 		try {
 			committedBytes = resumeBytes ?? (fsp.existsSync(fn) ? (await fs.stat(fn)).size : 0);
@@ -272,6 +285,7 @@ class hlsDownload {
 		// Give aria2c another wave of work so it can refill slots as segments finish.
 		const batchSize = this.data.threads * (aria2 ? 2 : 1);
 		for (let offset = 0; offset < segments.length; offset += batchSize) {
+			if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 			const end = Math.min(offset + batchSize, segments.length);
 			const downloadedSeg = end + this.data.offset;
 			const totalSeg = this.data.parts.total;
@@ -284,6 +298,7 @@ class hlsDownload {
 					parts = await this.downloadNativeBatch(segments, offset, end);
 				}
 				if (!parts) return { ok: false, parts: this.data.parts };
+				if (this.data.signal?.aborted) return { ok: false, parts: this.data.parts };
 				committedBytes = await this.commitParts(parts, downloadedSeg, committedBytes);
 			} catch (error) {
 				console.error(error instanceof Error ? error.message : 'Media download failed.');
@@ -314,7 +329,7 @@ class hlsDownload {
 					downloadSpeed: data.downloadSpeed
 				});
 		}
-		return this.finishDownload();
+		return this.data.signal?.aborted ? { ok: false, parts: this.data.parts } : this.finishDownload();
 	}
 
 	private async finishDownload() {
@@ -340,7 +355,16 @@ class hlsDownload {
 		if (getReq().argv.proxyAll) return;
 		const safeOptions = await aria2SafeOptions(aria2c);
 		if (safeOptions)
-			return { executable: aria2c, safeOptions, concurrency: threads, threads: aria2Threads, retries, timeout, directory: path.dirname(path.resolve(this.data.outputFile)) };
+			return {
+				executable: aria2c,
+				safeOptions,
+				concurrency: threads,
+				threads: aria2Threads,
+				retries,
+				timeout,
+				directory: path.dirname(path.resolve(this.data.outputFile)),
+				signal: this.data.signal
+			};
 	}
 
 	private async saveCheckpoint(completed: number, bytes: number): Promise<void> {
@@ -437,9 +461,11 @@ class hlsDownload {
 
 	private async downloadNativePart(segment: Segment, index: number): Promise<Buffer | undefined> {
 		for (let attempt = 1; attempt <= this.data.retries; attempt++) {
+			if (this.data.signal?.aborted) return;
 			try {
 				return (await this.downloadPart(segment, index, this.data.offset)).dec;
 			} catch (error: any) {
+				if (this.data.signal?.aborted) return;
 				const part = error.p + 1 + this.data.offset;
 				console.warn(`Retrying part ${part} (${attempt}/${this.data.retries})`);
 				if (attempt < this.data.retries) await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -468,7 +494,8 @@ class hlsDownload {
 				},
 				segOffset,
 				false,
-				this.data.mediaHttp1
+				this.data.mediaHttp1,
+				this.data.signal
 			);
 			if (!part) throw Error();
 			// if (this.data.checkPartLength) {
@@ -490,7 +517,7 @@ class hlsDownload {
 		const kURI = extFn.getURI(key.uri, this.data.baseurl);
 		if (!this.data.keys[kURI]) {
 			try {
-				const rkey = await extFn.getData(segIndex, kURI, {}, segOffset, true);
+				const rkey = await extFn.getData(segIndex, kURI, {}, segOffset, true, false, this.data.signal);
 				return rkey;
 			} catch (error: any) {
 				error.p = segIndex;
@@ -538,7 +565,7 @@ const extFn = {
 		const downloadSpeed = downloadedBytes / (dateElapsed / 1000); //Bytes per second
 		return { percent, time: revParts, downloadSpeed };
 	},
-	getData: async (partIndex: number, uri: string, headers: Record<string, string>, segOffset: number, isKey: boolean, mediaHttp1 = false) => {
+	getData: async (partIndex: number, uri: string, headers: Record<string, string>, segOffset: number, isKey: boolean, mediaHttp1 = false, signal?: AbortSignal) => {
 		// get file if uri is local
 		if (uri.startsWith('file://')) {
 			const buffer = await fs.readFile(url.fileURLToPath(uri));
@@ -548,6 +575,7 @@ const extFn = {
 		const partReq = await getReq().getData(uri, {
 			method: 'GET',
 			mediaHttp1,
+			signal,
 			headers: headers
 		});
 

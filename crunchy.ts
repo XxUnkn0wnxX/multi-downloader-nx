@@ -229,7 +229,7 @@ type PlaybackRouting = {
 	checkOffline: (hardsub: string, signal?: AbortSignal) => Promise<OfflineEligibility>;
 	offline?: Extract<OfflineEligibility, { kind: 'offline' }>;
 };
-type PlaybackSelection = Pick<CrunchyDownloadOptions, 'cstream' | 'vstream' | 'astream' | 'novids' | 'noaudio'>;
+type PlaybackSelection = Pick<CrunchyDownloadOptions, 'cstream' | 'vstream' | 'astream' | 'novids' | 'noaudio' | 'hslang'>;
 
 type GlobalVideoPass = {
 	kind: 'video' | 'audio';
@@ -1435,7 +1435,6 @@ export default class Crunchy implements ServiceClass {
 		return { video, audio, checkOffline: (hardsub, signal) => this.checkOfflineEligibility(video, audio, hardsub, signal) };
 	}
 
-	// Eligibility is evaluated lazily: the offline acquisition stage is not active yet.
 	private async checkOfflineEligibility(video: PlaybackAuth, audio: PlaybackAuth, hardsub: string, signal?: AbortSignal): Promise<OfflineEligibility> {
 		if (hardsub !== 'none') return { kind: 'streaming', reason: 'hardsub' };
 		if (video.endpoint !== 'android' || audio.endpoint !== 'android' || video.slot !== 'android' || audio.slot !== 'android') return { kind: 'streaming', reason: 'device' };
@@ -1478,6 +1477,37 @@ export default class Crunchy implements ServiceClass {
 				: { kind: 'streaming', reason: 'entitlement' };
 		} catch {
 			return { kind: 'unavailable' };
+		}
+	}
+
+	private async resolveDownloadRouting(options: PlaybackSelection, checkEligibility = false): Promise<PlaybackRouting | undefined> {
+		const configured = await this.resolvePlaybackRouting(options);
+		if (!configured || !checkEligibility || (options.hslang && options.hslang !== 'none')) return configured;
+		// Keep configured session validation, then bind the download lease to the same account's phone.
+		const checked = await this.checkPlaybackSession('android');
+		if ('clientSettingsNotice' in checked) { reportPlaybackAuthError(checked.clientSettingsNotice); return; }
+		if ('failure' in checked) { playbackAuthError('Video', 'android', checked.failure); return; }
+		const phone = this.playbackAuth('android', checked.session);
+		if (!phone.session.account_id || phone.session.account_id !== configured.video.session.account_id ||
+			phone.session.account_id !== configured.audio.session.account_id) {
+			console.error('Crunchyroll offline downloads require an Android phone session for the active account.');
+			return;
+		}
+		const routing: PlaybackRouting = { video: phone, audio: phone, checkOffline: (hardsub, signal) => this.checkOfflineEligibility(phone, phone, hardsub, signal) };
+		const controller = new AbortController();
+		const onSignal = () => controller.abort();
+		const cli = process.env.isGUI !== 'true';
+		if (cli) { process.on('SIGINT', onSignal); process.on('SIGTERM', onSignal); }
+		try {
+			const eligibility = await routing.checkOffline('none', controller.signal);
+			if (eligibility.kind !== 'offline') {
+				console.error(controller.signal.aborted ? 'Offline eligibility check cancelled' : 'Crunchyroll offline downloads require an eligible Android phone session for the active account.');
+				return;
+			}
+			routing.offline = eligibility;
+			return routing;
+		} finally {
+			if (cli) { process.removeListener('SIGINT', onSignal); process.removeListener('SIGTERM', onSignal); }
 		}
 	}
 
@@ -2917,8 +2947,12 @@ export default class Crunchy implements ServiceClass {
 		const activeVersions = options.qall ? versions : requested.every(Boolean) ? versions?.filter((version) => selectedLocales.has(version.audio_locale)) : [];
 		const perRequestDiscovery = !!options.qall || selectedLocales.size > 1;
 		const discoveryPause = options.discoveryTimmer;
-		const routing = await this.resolvePlaybackRouting(options);
+		const routing = await this.resolveDownloadRouting(options, true);
 		if (!routing) return false;
+		if (routing.offline && !options.dryRun && (!options.novids || !options.noaudio) && cdm !== 'widevine') {
+			console.error('Crunchyroll offline downloads require a Widevine CDM.');
+			return false;
+		}
 		const broadDiscoveryWarning = options.qall || !!allDubs || new Set(data.requiredDubLang ?? []).size > 2 || selectedLocales.size > 2;
 		if (broadDiscoveryWarning && !state.budget.qallWarned) {
 			console.warn(
@@ -3600,10 +3634,10 @@ export default class Crunchy implements ServiceClass {
 			console.error('Authentication required!');
 			return;
 		}
-		const routing = resolvedRouting ?? (await this.resolvePlaybackRouting(options));
+		const routing = resolvedRouting ?? (await this.resolveDownloadRouting(options, true));
 		if (!routing) return;
-		if (routing.offline && !options.dryRun) {
-			console.error('Offline protected playback is not integrated yet.');
+		if (routing.offline && !options.dryRun && (!options.novids || !options.noaudio) && cdm !== 'widevine') {
+			console.error('Crunchyroll offline downloads require a Widevine CDM.');
 			return;
 		}
 
@@ -3800,6 +3834,9 @@ export default class Crunchy implements ServiceClass {
 			const attemptedCloses = new Map<string, boolean>();
 			const initial = state.initial;
 			const acquisitionController = initial?.controller ?? new AbortController();
+			const offlineCli = !!routing.offline && process.env.isGUI !== 'true';
+			const onOfflineSignal = () => acquisitionController.abort();
+			if (offlineCli) { process.on('SIGINT', onOfflineSignal); process.on('SIGTERM', onOfflineSignal); }
 			let replay = 0;
 			let acquisitionIndicator: WorkingIndicator | undefined;
 			let acquisitionScheduler: DiscoveryScheduler | undefined;
@@ -3887,7 +3924,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			// Disable CBR bypass for Music Videos since it does not work
-			if ((currentVersion ? currentVersion.guid : currentMediaId).startsWith('MV')) {
+			if (!routing.offline && (currentVersion ? currentVersion.guid : currentMediaId).startsWith('MV')) {
 				isDLVideoBypass = false;
 				isDLAudioBypass = false;
 				options.vstream = 'androidtv';
@@ -4293,7 +4330,7 @@ export default class Crunchy implements ServiceClass {
 				}
 				const fetchManifest = async (url: string, auth: PlaybackAuth) => {
 					const headers = this.manifestHeaders(url, auth);
-					if (!globalPass) return this.req.getData(url, headers);
+					if (!globalPass) return this.req.getData(url, { ...headers, signal: routing.offline ? acquisitionController.signal : undefined });
 					try {
 						if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Selected manifest request: ${url}`);
 						return await boundedRequest(async (signal) => {
@@ -4302,7 +4339,7 @@ export default class Crunchy implements ServiceClass {
 							if (!result.ok || !result.res) { if ((result.res?.status ?? result.error?.res?.status) === 429) globalPass.noRetry = true; return { ok: false }; }
 							const body = await readLimitedManifest(result.res);
 							return { ok: true, res: { text: async () => body } };
-						});
+						}, undefined, routing.offline ? acquisitionController.signal : undefined);
 					} catch (error) { if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Manifest request failed: ${String(error)}`); return { ok: false }; }
 				};
 				const vstreamPlaylistsReq = globalPass?.kind === 'audio' && vcurStream.url === acurStream.url ? undefined : await fetchManifest(videoUrl, videoAuth);
@@ -4335,10 +4372,10 @@ export default class Crunchy implements ServiceClass {
 						}
 						const parseLanguage = langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || '');
 						const vstreamPlaylists = globalPass?.kind === 'audio' ? {} : fresh
-							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }))
+							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
 							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0]);
 						const astreamPlaylists = globalPass?.kind === 'video' ? {} : globalPass?.kind === 'audio'
-							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }))
+							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
 							: vcurStream.url !== acurStream.url ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0]) : vstreamPlaylists;
 						const astreamServers = Object.keys(astreamPlaylists);
 						const requestedAudioServer = astreamServers[options.x - 1];
@@ -4503,7 +4540,8 @@ export default class Crunchy implements ServiceClass {
 							console.info('Got decryption keys');
 						}
 
-						if (!(await releaseGlobalSessions())) return undefined;
+						if (!routing.offline && !(await releaseGlobalSessions())) return undefined;
+						if (routing.offline && acquisitionController.signal.aborted) return undefined;
 
 						let [audioDownloaded, videoDownloaded] = [false, false];
 
@@ -4529,6 +4567,7 @@ export default class Crunchy implements ServiceClass {
 							};
 							const videoDownload = await new streamdl({
 								mediaHttp1: true,
+								signal: routing.offline ? acquisitionController.signal : undefined,
 								output: chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd ? `${tempTsFile}.video.enc.m4s` : `${tsFile}.video.m4s`,
 								timeout: options.timeout,
 								m3u8json: videoJson,
@@ -4550,9 +4589,11 @@ export default class Crunchy implements ServiceClass {
 										})
 									: undefined
 							}).download();
+							if (routing.offline && acquisitionController.signal.aborted) return undefined;
 							if (!videoDownload.ok) {
 								console.error(`DL Stats: ${JSON.stringify(videoDownload.parts)}\n`);
 								dlFailed = true;
+								if (routing.offline) return undefined;
 							} else {
 								dlVideoOnce = true;
 								videoDownloaded = true;
@@ -4576,6 +4617,7 @@ export default class Crunchy implements ServiceClass {
 							};
 							const audioDownload = await new streamdl({
 								mediaHttp1: true,
+								signal: routing.offline ? acquisitionController.signal : undefined,
 								output: chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd ? `${tempTsFile}.audio.enc.m4s` : `${tsFile}.audio.m4s`,
 								timeout: options.timeout,
 								m3u8json: audioJson,
@@ -4597,6 +4639,7 @@ export default class Crunchy implements ServiceClass {
 										})
 									: undefined
 							}).download();
+							if (routing.offline && acquisitionController.signal.aborted) return undefined;
 							if (!audioDownload.ok) {
 								console.error(`DL Stats: ${JSON.stringify(audioDownload.parts)}\n`);
 								dlFailed = true;
@@ -4606,6 +4649,8 @@ export default class Crunchy implements ServiceClass {
 						} else if (options.noaudio) {
 							console.info('Skipping audio download...');
 						}
+
+						if (routing.offline && !(await releaseGlobalSessions())) return undefined;
 
 						//Handle Decryption if needed
 						if (
@@ -5317,6 +5362,7 @@ export default class Crunchy implements ServiceClass {
 				if (!recoveryBudget && (options.dryRun || globalPass || terminalPlayback429)) {
 					if (!(await releaseGlobalSessions())) dlFailed = true;
 				}
+				if (offlineCli) { process.removeListener('SIGINT', onOfflineSignal); process.removeListener('SIGTERM', onOfflineSignal); }
 			}
 		}
 		return {

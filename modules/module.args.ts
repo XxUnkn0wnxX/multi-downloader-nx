@@ -357,9 +357,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		alias: 'vs',
 		service: ['crunchy'],
 		type: 'string',
-		describe: 'Select a specific Crunchyroll video playback endpoint by device. Availability and quality depend on the service.',
+		describe: 'Select the Crunchyroll video playback session. Unhardsubbed downloads use an eligible phone session from the same account.',
 		docDescribe:
-			'Select the video endpoint. The endpoint uses its matching saved Crunchyroll session. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the video playback session. Unhardsubbed downloads use an eligible Android phone session from the same account; hardsubs use the selected playback endpoint. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyVideoPlayStreams), 'none'],
 		default: {
 			default: 'androidtv'
@@ -372,9 +372,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		alias: 'as',
 		service: ['crunchy'],
 		type: 'string',
-		describe: 'Select a specific Crunchyroll audio playback endpoint by device. Available renditions and bitrate depend on the service, account, and episode.',
+		describe: 'Select the Crunchyroll audio playback session. Unhardsubbed downloads use an eligible phone session from the same account.',
 		docDescribe:
-			'Select the audio endpoint independently of the video endpoint. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the audio playback session independently of the video session. Selected sessions must belong to the same account. Unhardsubbed downloads use an eligible Android phone session for that account; hardsubs use the selected playback endpoints. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyAudioPlayStreams), 'none'],
 		default: {
 			default: 'android'
