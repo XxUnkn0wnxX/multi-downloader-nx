@@ -17,7 +17,7 @@ You’ll open AniDL, sign in to Crunchyroll and preview one episode before downl
    To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux.
 
 2. Extract the archive into a folder you can find again. Keep the folders together. The `docs/` folder contains the guides and screenshots for offline reading.
-3. Open a terminal in the extracted folder. On Windows, double-click `cmd-here.bat` to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
+3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` in an `endpoints-update` build or `cmd-here.bat` in the standard Nightly release to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
 4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
 
 <details>

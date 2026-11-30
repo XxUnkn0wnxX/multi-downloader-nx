@@ -91,7 +91,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	fs.copyFileSync('./config/cli-defaults.yml', `${buildDir}/config/cli-defaults.yml`);
 	fs.copyFileSync('./config/dir-path.yml', `${buildDir}/config/dir-path.yml`);
 	fs.copyFileSync('./config/gui.yml', `${buildDir}/config/gui.yml`);
-	fs.copyFileSync('./modules/cmd-here.bat', `${buildDir}/cmd-here.bat`);
+	fs.copyFileSync('./modules/powershell-here.bat', `${buildDir}/powershell-here.bat`);
 	copyBundledFonts('./fonts', `${buildDir}/fonts`);
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
 	copyReleaseDocs('.', buildDir);
