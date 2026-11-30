@@ -40,7 +40,7 @@ export function firefoxWebAuthProfile(platform = process.platform, arch = proces
 	if (platform !== 'darwin' && platform !== 'win32' && platform !== 'linux') return;
 	const { name, ua } = platforms[platform];
 	return {
-		deviceType: `Firefox (web) on ${name}`,
+		deviceType: `Firefox on ${name}`,
 		userAgent: `Mozilla/5.0 (${ua}; rv:${version}) Gecko/20100101 Firefox/${version}`
 	};
 }
@@ -249,7 +249,7 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false): P
 		{ grant_type: 'authorization_code', code, code_verifier: verifier },
 		{
 			device_id: deviceId,
-			device_name: `Android Phone (${deviceId.slice(-4)})`,
+			device_name: `Pixel 7 (Android 16, ${deviceId.slice(-4)})`,
 			device_type: 'Android Phone'
 		}
 	);

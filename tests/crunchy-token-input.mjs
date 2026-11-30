@@ -332,13 +332,14 @@ try {
 
 	await test('actual loginWithToken sends normalized direct etp_rt and reports success', async () => {
 		logs.length = 0;
+		const profile = phoneAuth.firefoxWebAuthProfile();
 		const { service, calls } = makeService(successfulResponses);
 		assert.equal(await service.loginWithToken(`etp_rt=${fakeToken}`), true);
 		assert.equal(calls[0].url, 'auth');
 		assert.equal(new URLSearchParams(calls[0].options.body).get('device_id'), generatedDeviceId);
-		assert.equal(new URLSearchParams(calls[0].options.body).get('device_type'), 'Firefox on Windows');
-		assert.equal(calls[0].options.headers['User-Agent'], api.crunchyWebAuthHeader['User-Agent']);
-		assert.equal(saved.at(-1).web_auth_profile, undefined);
+		assert.equal(new URLSearchParams(calls[0].options.body).get('device_type'), profile.deviceType);
+		assert.equal(calls[0].options.headers['User-Agent'], profile.userAgent);
+		same(saved.at(-1).web_auth_profile, { ...profile });
 		assert.match(calls[0].options.headers.Cookie, new RegExp(`etp_rt=${fakeToken}`));
 		assert.equal(calls[1].url, 'profile');
 		assert.equal(calls[2].url, 'cms');
@@ -347,8 +348,12 @@ try {
 	});
 	await test('actual loginWithToken accepts file input and reports source', async () => {
 		logs.length = 0;
+		const profile = phoneAuth.firefoxWebAuthProfile();
 		const { service, calls } = makeService(successfulResponses);
 		assert.equal(await service.loginWithToken(netscapePath), true);
+		assert.equal(new URLSearchParams(calls[0].options.body).get('device_type'), profile.deviceType);
+		assert.equal(calls[0].options.headers['User-Agent'], profile.userAgent);
+		same(saved.at(-1).web_auth_profile, { ...profile });
 		assert.match(calls[0].options.headers.Cookie, new RegExp(`etp_rt=${fakeToken}`));
 		assert(
 			logs.some(([kind, line]) => kind === 'info' && /signed in with a Crunchyroll browser cookie/i.test(line) && /cookies file/i.test(line) && /session saved/i.test(line))
@@ -362,7 +367,7 @@ try {
 			['linux', 'arm64', 'Linux', 'X11; Linux aarch64']
 		]) {
 			same(phoneAuth.firefoxWebAuthProfile(platform, arch), {
-				deviceType: `Firefox (web) on ${name}`,
+				deviceType: `Firefox on ${name}`,
 				userAgent: `Mozilla/5.0 (${ua}; rv:153.0) Gecko/20100101 Firefox/153.0`
 			});
 		}
@@ -601,7 +606,7 @@ try {
 		});
 		assert.equal(result, token);
 		same(sleeps, [500, 500]);
-		same(JSON.parse(calls[1].options.body), { device_code: 'code', device_id: 'uuid', device_name: 'ANDROIDTV (uuid)', device_type: 'ANDROIDTV' });
+		same(JSON.parse(calls[1].options.body), { device_code: 'code', device_id: 'uuid', device_name: 'SHIELD Android TV (Android 12, uuid)', device_type: 'ANDROIDTV' });
 		const firstPrompt = 'If your browser doesn’t open, open this link manually.';
 		const presentationStart = messages.indexOf(firstPrompt);
 		assert(!messages.some((line) => line.startsWith('Opening Crunchyroll activation')));
@@ -946,7 +951,7 @@ try {
 			stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = () => true;
 			assert.equal(await service.loginWithDevice(new AbortController().signal), true);
 			assert.equal(service.token.auth_type, 'device');
-			assert.equal(service.token.device_name, `ANDROIDTV (${generatedDeviceId.slice(-4)})`);
+			assert.equal(service.token.device_name, `SHIELD Android TV (Android 12, ${generatedDeviceId.slice(-4)})`);
 		} finally {
 			deviceHelper.requestDeviceToken = original;
 		}
@@ -1069,7 +1074,7 @@ try {
 			assert.equal(service.token.device_user_agent, deviceHelper.DEVICE_USER_AGENT);
 			const pollBody = JSON.parse(requests[1].options.body);
 			assert.equal(pollBody.device_id, generatedDeviceId);
-			assert.equal(pollBody.device_name, 'ANDROIDTV (cdef)');
+			assert.equal(pollBody.device_name, 'SHIELD Android TV (Android 12, cdef)');
 			assert.equal(service.token.device_id, generatedDeviceId);
 			assert.equal(service.token.device_name, pollBody.device_name);
 			assert.equal(savedDeviceToken.device_id, generatedDeviceId);
@@ -2213,14 +2218,14 @@ try {
 			assert.equal(options.body.get('code'), 'fixture-hidden-code');
 			assert.equal(options.body.get('code_verifier'), fixture.launched.searchParams.get('code_challenge'));
 			assert.equal(options.body.get('device_id'), issuedBrowserId);
-			assert.equal(options.body.get('device_name'), 'Android Phone (b000)');
+			assert.equal(options.body.get('device_name'), 'Pixel 7 (Android 16, b000)');
 			assert.equal(options.body.get('device_type'), 'Android Phone');
 			return { ok: true, res: Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 60, account_id: 'fixture-account' }) };
 		};
 		const token = await fixture.flow.loginWithPhone(exchange);
 		assert.equal(token.auth_type, 'android');
 		assert.equal(token.device_id, issuedBrowserId);
-		assert.equal(token.device_name, 'Android Phone (b000)');
+		assert.equal(token.device_name, 'Pixel 7 (Android 16, b000)');
 		fixture.result = 'cancelled';
 		assert.equal(await fixture.flow.loginWithPhone(exchange), undefined);
 		for (const [result, notice] of [

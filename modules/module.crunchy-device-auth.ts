@@ -1,7 +1,7 @@
 import { crunchyLoginInstruction } from './module.crunchy-cli-auth';
 import { FetchParams } from './module.fetch';
 
-export const getDeviceName = (deviceId: string): string => `ANDROIDTV (${deviceId.slice(-4)})`;
+export const getDeviceName = (deviceId: string): string => `SHIELD Android TV (Android 12, ${deviceId.slice(-4)})`;
 export const DEVICE_TYPE = 'ANDROIDTV';
 export const DEVICE_USER_AGENT = 'Crunchyroll/3.76.0_22366 Android/12; ANDROIDTV; SHIELD Android TV; NVIDIA; NVIDIA';
 

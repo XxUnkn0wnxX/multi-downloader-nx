@@ -1840,7 +1840,7 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 
-		return this.loginWithWebCookie(tokenInput.refreshToken, randomUUID(), tokenInput.source);
+		return this.loginWithWebCookie(tokenInput.refreshToken, randomUUID(), tokenInput.source, firefoxWebAuthProfile());
 	}
 
 	public async loginWithWebWindow(dryRun = false): Promise<boolean> {

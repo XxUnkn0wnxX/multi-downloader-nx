@@ -34,7 +34,7 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 - **Address.** AniDL expects the HTTPS origin `https://sso.crunchyroll.com` and the exact path `/android/oauth-callback`. It rejects embedded usernames or passwords, a fragment, and an OAuth `error` parameter.
 - **Query.** There must be exactly one `code` and one `state`. The decoded code must contain 1–2,048 printable ASCII characters, excluding spaces. The callback is limited to 8,192 bytes.
 - **State.** The URL-decoded value must match the state issued for this attempt. AniDL generates it in the form `{"flow":"SIGN_IN","flowRoot":"EXAMPLE_UUID"}`, with a fresh UUID each time. Query order and unrelated extra fields are allowed.
-- **Device ID.** The window verifies that the authorize redirect used the `device_id` cookie from that attempt’s password response. AniDL uses the same ID in the exchange and names the device `Android Phone (xxxx)`.
+- **Device ID.** The window verifies that the authorize redirect used the `device_id` cookie from that attempt’s password response. AniDL uses the same ID in the exchange and names the device `Pixel 7 (Android 16, xxxx)`.
 - **Exchange.** AniDL sends the code and verifier from the same attempt, validates the returned tokens and account, and checks profile and CMS access before saving. A failed sign-in leaves the saved session intact.
 
 - If the **window does not start**, check the [desktop requirements and ZIP location](AUTHENTICATION.md#android-phone-or-tablet). AniDL verifies the ZIP before extraction and downloads a verified replacement if the ZIP is missing or corrupt.
@@ -54,7 +54,7 @@ Saved TV sessions refresh through `www.crunchyroll.com`. A successful refresh re
 
 ## Browser cookie inputs
 
-Both `--device web` and `--token` **(Crunchyroll only)** use `web_basic_auth_token` and save to the same web session used by Chrome and Firefox streams. The phone client ID and secret apply only to Android phone sign-in and refresh. For a window sign-in failure, check whether the window supplied the cookies, then whether exchange, profile and CMS checks passed. For an import failure, check the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
+Both `--device web` and `--token` **(Crunchyroll only)** use `web_basic_auth_token` and save to the same web session used by Chrome and Firefox streams. New web sign-ins use a platform-specific Firefox label and User-Agent for the token exchange and save that profile for refresh. The phone client ID and secret apply only to Android phone sign-in and refresh. For a window sign-in failure, check whether the window supplied the cookies, then whether exchange, profile and CMS checks passed. For an import failure, check the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
 
 | Input passed to `--token` **(Crunchyroll only)** | Accepted format |
 | --- | --- |
