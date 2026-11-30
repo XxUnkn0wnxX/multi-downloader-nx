@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import output from 'node:console';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -56,6 +56,18 @@ if (directory) {
 		await exited;
 	}
 	try {
+		const root = path.dirname(path.dirname(script));
+		for (const entry of ['module.cfg-loader.ts', 'log.ts']) {
+			const contentDirectory = path.join(home, path.basename(entry, '.ts'));
+			execFileSync(process.execPath, ['--import', 'tsx', path.join(root, 'modules', entry)], {
+				cwd: root,
+				env: { ...process.env, contentDirectory, DOTENV_CONFIG_PATH: path.join(home, '.env') },
+				stdio: 'inherit',
+				timeout: 10_000
+			});
+			assert(fs.existsSync(path.join(contentDirectory, 'logs')), `${entry} initializes logging in the configured directory`);
+		}
+
 		const first = await start('crunchy');
 		const second = await start('crunchy');
 		const claims = await Promise.all([claim(first), claim(second)]);

@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { workingDir } from './module.cfg-loader';
+import { workingDir } from './module.working-dir';
 import log4js from 'log4js';
 import { cliServices } from './module.args';
 import { leadingCliService } from './module.crunchy-cli-auth';

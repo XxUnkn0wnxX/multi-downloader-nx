@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import { workingDir } from './module.working-dir';
 import path from 'path';
 import yaml from 'yaml';
 import fs from 'fs';
@@ -15,17 +15,6 @@ import {
 	withCrunchyDeviceSignIn,
 	withCrunchyRefreshLock
 } from './module.crunchy-session-store';
-
-// new-cfg
-const workingDir = (
-	process as NodeJS.Process & {
-		pkg?: unknown;
-	}
-).pkg
-	? path.dirname(process.execPath)
-	: process.env.contentDirectory
-		? process.env.contentDirectory
-		: path.join(__dirname, '/..');
 
 export { workingDir };
 

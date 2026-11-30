@@ -4005,7 +4005,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	const cfg = compile(
 		'modules/module.cfg-loader.ts',
 		{
-			'dotenv/config': {},
+			'./module.working-dir': { workingDir: '/synthetic' },
 			'./module.crunchy-session-store': mediaDeps['./modules/module.crunchy-session-store'],
 			fs: {
 				existsSync: () => false,

@@ -145,7 +145,7 @@ try {
 	const { loadBinCfg } = compile(
 		'module.cfg-loader.ts',
 		{
-			'dotenv/config': {},
+			'./module.working-dir': { workingDir: work },
 			'./log': { console: output },
 			'./module.crunchy-session-store': {},
 			lookpath: { lookpath: async (candidate) => candidate }

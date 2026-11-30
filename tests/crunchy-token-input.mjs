@@ -1883,7 +1883,7 @@ try {
 		const cfg = compile(
 			path.join(root, 'modules/module.cfg-loader.ts'),
 			(id) => {
-				if (id === 'dotenv/config') return {};
+				if (id === './module.working-dir') return { workingDir: isolated };
 				if (id === 'fs') return fileApi;
 				if (id === './module.crunchy-session-store') return integratedStore;
 				if (id === './log') return { console: fakeConsole };
