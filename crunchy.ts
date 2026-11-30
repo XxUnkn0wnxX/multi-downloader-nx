@@ -1301,7 +1301,8 @@ export default class Crunchy implements ServiceClass {
 		}
 		let allValid = true;
 		let online = true;
-		for (const [slot, label] of slots) {
+		for (const [index, [slot, label]] of slots.entries()) {
+			if (index > 0) console.info('');
 			const session = saved.sessions[slot];
 			const status = await this.verifySavedAuth(slot, session, { online, refresh: true });
 			const command = slot === 'web' ? '--device web' : playbackSignIns[slot].command;

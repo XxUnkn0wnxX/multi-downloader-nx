@@ -2720,7 +2720,21 @@ try {
 				assert.deepEqual(calls, expectedCalls[scenario]);
 				const summary = labels.map((label) => logs.find(([, line]) => line.startsWith(label + ':'))?.[1]);
 				if (scenario === 'http1') assert(summary.every((line) => line.includes('HTTP/2 is required') && !line.includes('Sign in again')));
-				if (scenario === 'valid') assert(summary.every((line) => line.endsWith('Valid (refreshed)')));
+				if (scenario === 'valid') {
+					assert.deepEqual(
+						logs.map(([, line]) => line),
+						[
+							'Refreshing Crunchyroll Android TV session...',
+							'Android TV: Valid (refreshed)',
+							'',
+							'Refreshing Crunchyroll Android phone session...',
+							'Android phone: Valid (refreshed)',
+							'',
+							'Refreshing Crunchyroll web session...',
+							'Browser cookie: Valid (refreshed)'
+						]
+					);
+				}
 				if (scenario === 'rejected') {
 					assert.match(summary[1], /refresh rejected.*Sign in again with .*--device android/);
 					assert.match(summary[2], /Unverified.*retry later/);
