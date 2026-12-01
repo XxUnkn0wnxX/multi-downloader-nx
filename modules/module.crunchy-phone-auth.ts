@@ -249,7 +249,7 @@ export async function loginWithPhone(request: Req['getData'], dryRun = false): P
 		{ grant_type: 'authorization_code', code, code_verifier: verifier },
 		{
 			device_id: deviceId,
-			device_name: `Pixel 7 (Android 16, ${deviceId.slice(-4)})`,
+			device_name: 'Pixel 7 (Android 16)',
 			device_type: 'Android Phone'
 		}
 	);

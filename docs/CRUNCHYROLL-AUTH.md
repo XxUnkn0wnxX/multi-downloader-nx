@@ -34,7 +34,7 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 - **Address.** AniDL expects the HTTPS origin `https://sso.crunchyroll.com` and the exact path `/android/oauth-callback`. It rejects embedded usernames or passwords, a fragment, and an OAuth `error` parameter.
 - **Query.** There must be exactly one `code` and one `state`. The decoded code must contain 1–2,048 printable ASCII characters, excluding spaces. The callback is limited to 8,192 bytes.
 - **State.** The URL-decoded value must match the state issued for this attempt. AniDL generates it in the form `{"flow":"SIGN_IN","flowRoot":"EXAMPLE_UUID"}`, with a fresh UUID each time. Query order and unrelated extra fields are allowed.
-- **Device ID.** The window verifies that the authorize redirect used the `device_id` cookie from that attempt’s password response. AniDL uses the same ID in the exchange and names the device `Pixel 7 (Android 16, xxxx)`.
+- **Device ID.** The window verifies that the authorize redirect used the `device_id` cookie from that attempt’s password response. AniDL uses the same ID in the exchange and names the device `Pixel 7 (Android 16)`.
 - **Exchange.** AniDL sends the code and verifier from the same attempt, validates the returned tokens and account, and checks profile and CMS access before saving. A failed sign-in leaves the saved session intact.
 
 - If the **window does not start**, check the [desktop requirements and ZIP location](AUTHENTICATION.md#android-phone-or-tablet). AniDL verifies the ZIP before extraction and downloads a verified replacement if the ZIP is missing or corrupt.
@@ -45,7 +45,7 @@ https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCOD
 ## Android TV approval
 
 1. AniDL requests a code from the device-code endpoint on `www.crunchyroll.com`. The response includes a `user_code` to display and a separate `device_code` for polling. The CLI opens and prints `https://crunchyroll.com/activate`. The user enters the displayed code there.
-2. AniDL polls the same host. It reads `expires_in` in **seconds** and `interval` in **milliseconds**. HTTP 204 means approval is pending.
+2. AniDL polls the same host with the device name `SHIELD Android TV (Android 12)`. It reads `expires_in` in **seconds** and `interval` in **milliseconds**. HTTP 204 means approval is pending.
 3. After approval, AniDL checks the returned tokens, fetches the profile and requests fresh CMS authorization. Only then does it save the TV session. An expired code needs a new activation attempt. A profile or CMS failure after approval points to a later stage.
 
 If the activation page opens but approval never completes, compare the two code fields, the polling issuer, the time units and the provider’s pending response. [Device-code flow](../modules/module.crunchy-device-auth.ts) · [Provider validation and save](../crunchy.ts)

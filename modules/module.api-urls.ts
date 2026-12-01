@@ -99,7 +99,7 @@ const api: APIType = {
 	cms_auth: `${domain.cr_www}/index/v2`,
 
 	// Native request headers
-	crunchyDefUserAgent: 'Crunchyroll/ANDROIDTV/3.76.0_22366 (Android 12; en-US; SHIELD Android TV Build/SR1A.220624.014)',
+	crunchyDefUserAgent: 'Crunchyroll/ANDROIDTV/3.81.0_22375 (Android 12; en-US; SHIELD Android TV Build/SR1A.220624.014)',
 	crunchyDefHeader: {},
 	crunchyAuthHeader: {},
 	crunchyAuthRefreshHeader: {},

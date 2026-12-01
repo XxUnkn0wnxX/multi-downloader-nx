@@ -1,9 +1,9 @@
 import { crunchyLoginInstruction } from './module.crunchy-cli-auth';
 import { FetchParams } from './module.fetch';
 
-export const getDeviceName = (deviceId: string): string => `SHIELD Android TV (Android 12, ${deviceId.slice(-4)})`;
+export const DEVICE_NAME = 'SHIELD Android TV (Android 12)';
 export const DEVICE_TYPE = 'ANDROIDTV';
-export const DEVICE_USER_AGENT = 'Crunchyroll/3.76.0_22366 Android/12; ANDROIDTV; SHIELD Android TV; NVIDIA; NVIDIA';
+export const DEVICE_USER_AGENT = 'Crunchyroll/3.81.0_22375 Android/12; ANDROIDTV; SHIELD Android TV; NVIDIA; NVIDIA';
 
 type Result = { ok: boolean; res?: Response; headers?: Record<string, string>; error?: { name?: string; message?: string } };
 type DeviceOptions = {
@@ -318,10 +318,7 @@ export async function requestDeviceToken(options: DeviceOptions): Promise<Record
 				reportTimeout();
 				break;
 			}
-			const result = await makeRequest(
-				'token',
-				JSON.stringify({ device_code: data.device_code, device_id: deviceId, device_name: getDeviceName(deviceId), device_type: DEVICE_TYPE })
-			);
+			const result = await makeRequest('token', JSON.stringify({ device_code: data.device_code, device_id: deviceId, device_name: DEVICE_NAME, device_type: DEVICE_TYPE }));
 			if (signal.aborted) break;
 			if (result.res?.status === 204) {
 				errors = 0;

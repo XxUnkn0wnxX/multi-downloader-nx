@@ -4,12 +4,12 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ## Unreleased
 
-### Nightly Rev9 — Crunchyroll sign-in and optional aria2c downloads
+### Nightly Rev10 — Crunchyroll sign-in and optional aria2c downloads
 
 The endpoint migration, offline downloads and HIDIVE session updates below apply to `endpoints-update` builds.
 
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
-- On `endpoints-update`, `--token` and `--device web` use the same platform-specific Firefox profile and the shorter `Firefox on Mac` label or its platform equivalent. New Android phone and TV sign-ins include the model and Android version in the device name. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
+- On `endpoints-update`, `--token` and `--device web` use the same platform-specific Firefox profile and the shorter `Firefox on Mac` label or its platform equivalent. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
 - `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. On `endpoints-update`, a blank line separates the Crunchyroll session checks. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
 - Crunchyroll account and catalog requests move to `www.crunchyroll.com`. `--new` now uses V2 browse and keeps its 50-item request size and existing page step. [API origins and browse](fork-changes.md#crunchyroll-api-origins-and-browse)
 - `--offline-lic` opts into experimental Android phone downloads with Widevine. The `www` license gateway is primary, with one backup request for eligible gateway failures. [Preview the offline flow](GET-STARTED.md#preview-experimental-android-phone-downloads)

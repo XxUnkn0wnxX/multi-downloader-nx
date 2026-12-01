@@ -606,7 +606,7 @@ try {
 		});
 		assert.equal(result, token);
 		same(sleeps, [500, 500]);
-		same(JSON.parse(calls[1].options.body), { device_code: 'code', device_id: 'uuid', device_name: 'SHIELD Android TV (Android 12, uuid)', device_type: 'ANDROIDTV' });
+		same(JSON.parse(calls[1].options.body), { device_code: 'code', device_id: 'uuid', device_name: 'SHIELD Android TV (Android 12)', device_type: 'ANDROIDTV' });
 		const firstPrompt = 'If your browser doesn’t open, open this link manually.';
 		const presentationStart = messages.indexOf(firstPrompt);
 		assert(!messages.some((line) => line.startsWith('Opening Crunchyroll activation')));
@@ -951,7 +951,7 @@ try {
 			stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = () => true;
 			assert.equal(await service.loginWithDevice(new AbortController().signal), true);
 			assert.equal(service.token.auth_type, 'device');
-			assert.equal(service.token.device_name, `SHIELD Android TV (Android 12, ${generatedDeviceId.slice(-4)})`);
+			assert.equal(service.token.device_name, 'SHIELD Android TV (Android 12)');
 		} finally {
 			deviceHelper.requestDeviceToken = original;
 		}
@@ -1074,7 +1074,7 @@ try {
 			assert.equal(service.token.device_user_agent, deviceHelper.DEVICE_USER_AGENT);
 			const pollBody = JSON.parse(requests[1].options.body);
 			assert.equal(pollBody.device_id, generatedDeviceId);
-			assert.equal(pollBody.device_name, 'SHIELD Android TV (Android 12, cdef)');
+			assert.equal(pollBody.device_name, 'SHIELD Android TV (Android 12)');
 			assert.equal(service.token.device_id, generatedDeviceId);
 			assert.equal(service.token.device_name, pollBody.device_name);
 			assert.equal(savedDeviceToken.device_id, generatedDeviceId);
@@ -2218,14 +2218,14 @@ try {
 			assert.equal(options.body.get('code'), 'fixture-hidden-code');
 			assert.equal(options.body.get('code_verifier'), fixture.launched.searchParams.get('code_challenge'));
 			assert.equal(options.body.get('device_id'), issuedBrowserId);
-			assert.equal(options.body.get('device_name'), 'Pixel 7 (Android 16, b000)');
+			assert.equal(options.body.get('device_name'), 'Pixel 7 (Android 16)');
 			assert.equal(options.body.get('device_type'), 'Android Phone');
 			return { ok: true, res: Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 60, account_id: 'fixture-account' }) };
 		};
 		const token = await fixture.flow.loginWithPhone(exchange);
 		assert.equal(token.auth_type, 'android');
 		assert.equal(token.device_id, issuedBrowserId);
-		assert.equal(token.device_name, 'Pixel 7 (Android 16, b000)');
+		assert.equal(token.device_name, 'Pixel 7 (Android 16)');
 		fixture.result = 'cancelled';
 		assert.equal(await fixture.flow.loginWithPhone(exchange), undefined);
 		for (const [result, notice] of [

@@ -98,7 +98,7 @@ import { CrunchySession, CrunchySessionSlot, crunchySessionSlot } from './module
 import {
 	requestDeviceToken,
 	validDeviceToken,
-	getDeviceName,
+	DEVICE_NAME,
 	DEVICE_TYPE,
 	DEVICE_USER_AGENT,
 	deviceAuthAttempt,
@@ -2002,7 +2002,7 @@ export default class Crunchy implements ServiceClass {
 			this.token = {
 				...token,
 				device_id: deviceId,
-				device_name: getDeviceName(deviceId),
+				device_name: DEVICE_NAME,
 				device_type: DEVICE_TYPE,
 				device_user_agent: DEVICE_USER_AGENT,
 				device_auth_origin: 'www',
