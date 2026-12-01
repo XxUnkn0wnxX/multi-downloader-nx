@@ -15,7 +15,7 @@ export { PHONE_RUNTIME_ERROR } from './module.crunchy-phone-runtime';
 const ssoOrigin = 'https://sso.crunchyroll.com';
 const callbackPath = '/android/oauth-callback';
 const inputTimeoutMs = 10 * 60_000;
-const userAgent = 'Crunchyroll/3.130.0 Android/16 okhttp/5.3.2';
+const userAgent = 'Crunchyroll/3.130.2 Android/16 okhttp/5.3.2';
 const browserDevicePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const PHONE_CLIENT_REQUIRED =

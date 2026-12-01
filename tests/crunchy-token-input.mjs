@@ -2211,7 +2211,7 @@ try {
 			assert.equal(fixture.launched.searchParams.get('client_id'), 'fixture-id');
 			assert.equal(fixture.launched.searchParams.has('device_id'), false);
 			assert.equal(options.headers.Authorization, 'Basic ' + Buffer.from('fixture-id:fixture-secret').toString('base64'));
-			assert.equal(options.headers['User-Agent'], 'Crunchyroll/3.130.0 Android/16 okhttp/5.3.2');
+			assert.equal(options.headers['User-Agent'], 'Crunchyroll/3.130.2 Android/16 okhttp/5.3.2');
 			assert.equal(options.redirect, 'manual');
 			assert.equal(options.quietDebug, true);
 			assert.equal(options.body.get('grant_type'), 'authorization_code');
