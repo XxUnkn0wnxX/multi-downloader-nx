@@ -808,7 +808,10 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 						json: async () => ({
 							url: isAudioPlayback || audioOnlyPreview ? audioUrl : videoUrl,
 							token: isAudioPlayback || audioOnlyPreview ? (sameToken ? 'video-token' : 'audio-token') : 'video-token',
-							hardSubs: isVideoPlayback && !audioOnlyPreview && extraOptions.hslang === 'en' ? { en: { url: videoUrl, hlang: 'en' } } : {},
+							hardSubs:
+								(extraOptions.testHardsubsOnAudioOnly ? isAudioPlayback : isVideoPlayback && !audioOnlyPreview) && extraOptions.hslang === 'en'
+									? { en: { url: isAudioPlayback ? audioUrl : videoUrl, hlang: 'en' } }
+									: {},
 							audioLocale: 'en',
 							subtitles: extraOptions.testSubtitleCandidates
 								? {
@@ -1022,6 +1025,16 @@ assert.equal(subtitleOnly.effects.length, 0);
 const hard = await preview(0, false, false, 1, { hslang: 'en' });
 assert.equal(hard.result, true);
 assert.equal(hard.optionalCalls, 0);
+const hardDownload = await preview(0, false, false, 1, { dryRun: false, testNormal: true, testTransfer: true, skipsubs: false, hslang: 'en', configuredSkipOptions: ['hslang'] });
+assert.equal(hardDownload.result, true);
+assert(hardDownload.logs.some(([message]) => message === 'Subtitles downloading disabled for hardsubs streams. (config: hslang=en)'));
+const missingHardVideo = await preview(0, false, false, 1, { hslang: 'en', testHardsubsOnAudioOnly: true });
+assert.equal(missingHardVideo.result, false);
+assert(missingHardVideo.logs.some(([message]) => message === 'Selected stream with %s hardsubs not available'));
+assert(!missingHardVideo.logs.some(([message]) => message === 'Raw video streams not available!'));
+const reusedVideo = await preview(0, false, false, 2, { dryRun: false, testNormal: true, testTransfer: true, dlVideoOnce: true, configuredSkipOptions: ['dlVideoOnce'] });
+assert.equal(reusedVideo.result, true);
+assert.equal(reusedVideo.logs.filter(([message]) => message === 'Already downloaded video, skipping video download... (config: dlVideoOnce=true)').length, 1);
 const serviceControl = Object.create(Crunchy.prototype);
 serviceControl.token = { access_token: 'test' };
 serviceControl.downloadMediaList = async () => ({ error: false, data: [], fileName: 'unused' });
@@ -1176,6 +1189,9 @@ const hlsGlobalAudioPass = await preview(0, false, false, 1, {
 	astream: 'web'
 });
 assert.equal(hlsGlobalAudioPass.error, undefined);
+const failedAudioPass = await preview(0, false, true, 1, { testGlobalAudioPass: true, novids: true, astream: 'web' });
+assert(failedAudioPass.logs.some(([message]) => message === 'Request Audio Stream URLs FAILED!'));
+assert(!failedAudioPass.logs.some(([message]) => message === 'Request Video Stream URLs FAILED!'));
 assert.equal(
 	hlsGlobalAudioPass.result?.error,
 	false,
@@ -2171,6 +2187,10 @@ function assertSimulationStopsBeforeOutput(simulation) {
 }
 
 function assertMixedMuxHandoff(run, dashPlaybackToken, subtitleUserAgent) {
+	assert(
+		!run.logs.some(([message]) => /Skipping (?:video|audio) download|Subtitles downloading skipped/i.test(message)),
+		'internal mixed-format passes never announce a user skip'
+	);
 	assert.equal(run.muxInputs.length, 1);
 	const tracks = Array.from(run.muxInputs[0].data);
 	assert.equal(tracks.length, 3);

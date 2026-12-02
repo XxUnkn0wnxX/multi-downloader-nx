@@ -143,6 +143,10 @@ const clientSettingsNotice = (error: unknown): string | undefined => {
 
 type VideoEndpoint = keyof typeof CrunchyVideoPlayStreams;
 type PlaybackRole = 'Video' | 'Audio' | 'Subtitle metadata';
+
+function skipReason(options: CrunchyDownloadOptions, name: keyof CrunchyDownloadOptions, value?: string): string {
+	return options.configuredSkipOptions?.includes(name) ? `(config: ${name}=${value ?? 'true'})` : `(--${name}${value ? ' ' + value : ''})`;
+}
 type PlaybackAuthFailure = 'invalid' | 'unavailable' | 'account' | 'playback-rejected';
 type PlaybackSessionCheck = { session: CrunchySession } | { failure: PlaybackAuthFailure } | { clientSettingsNotice: string };
 type SavedAuthStatus = {
@@ -3241,6 +3245,22 @@ export default class Crunchy implements ServiceClass {
 			console.info(`Requesting: [${episode.mediaId}] ${title}`);
 		}
 
+		// Report the episode options before internal video and audio passes override them.
+		if (episode && !options.dryRun) {
+			if (options.novids) console.info(`Skipping video download... ${skipReason(options, 'novids')}`);
+			if (options.noaudio) console.info(`Skipping audio download... ${skipReason(options, 'noaudio')}`);
+			if (!options.skipsubs) {
+				if (options.nosubs) {
+					const message = options.dlsubsExplicit ? 'Subtitles will not be downloaded or muxed' : 'Subtitles downloading skipped!';
+					console.info(`${message} ${skipReason(options, 'nosubs')}`);
+				} else if (options.hslang && options.hslang !== 'none') {
+					console.warn(`Subtitles downloading disabled for hardsubs streams. ${skipReason(options, 'hslang', options.hslang)}`);
+				} else if (options.dlsubs?.includes('none') && !options.dlsubs.includes('all')) {
+					console.info(`Subtitles downloading skipped! ${skipReason(options, 'dlsubs', 'none')}`);
+				}
+			}
+		}
+
 		const selectedLocales = new Set<string>(requested.filter((version): version is EpisodeVersion => !!version).map((version) => version.audio_locale));
 		const allDubs = data.allDubs ?? options.allDubs;
 		const activeVersions = options.qall ? versions : requested.every(Boolean) ? versions?.filter((version) => selectedLocales.has(version.audio_locale)) : [];
@@ -3687,7 +3707,6 @@ export default class Crunchy implements ServiceClass {
 							}
 							return { videoResult, pass };
 						};
-						if (options.noaudio && !options.dryRun) console.info('Skipping audio download...');
 						let video = await runVideo(
 							selected,
 							options.q === 0 && discovery.timingFallbackReason
@@ -3817,7 +3836,7 @@ export default class Crunchy implements ServiceClass {
 					)
 						return false;
 				} else {
-					console.info('Skipping mux');
+					console.info(`Skipping mux ${skipReason(options, 'skipmux')}`);
 				}
 				if (offlineController?.signal.aborted) return false;
 				if (!isSeries) {
@@ -4170,8 +4189,6 @@ export default class Crunchy implements ServiceClass {
 		let dlFailed = false;
 		let queueCleanupFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
-		// Only the pass that handles subtitles should report the user's subtitle settings.
-		const reportSubtitleSettings = !options.skipsubs;
 		const previewedSubtitles: { locale: langsData.LanguageItem; isCC: boolean; isSigns: boolean }[] = [];
 		let previewConvertedSubtitle = false;
 		const wantsSubtitle = (locale: string) => options.dlsubs.includes('all') || (!options.dlsubs.includes('none') && options.dlsubs.includes(locale));
@@ -4527,7 +4544,7 @@ export default class Crunchy implements ServiceClass {
 					if (globalPass) globalPass.noRetry = true;
 					return undefined;
 				}
-				if (!routing.offline) console.warn('Request Video Stream URLs FAILED!');
+				if (!routing.offline) console.warn(firstRole === 'Subtitle metadata' ? 'Request Subtitle Metadata FAILED!' : `Request ${firstRole} Stream URLs FAILED!`);
 				const status = videoPlaybackReq.status;
 				if (status === 429) { terminalPlayback429 = true; if (!state.noticeShown) { this.playbackRateNotice(state.resetPerformed, state.permitClear || state.budget.used); state.noticeShown = true; } return undefined; }
 				if (globalPass || recoveryBudget) { if (globalPass) globalPass.noRetry = true; return undefined; }
@@ -4780,11 +4797,11 @@ export default class Crunchy implements ServiceClass {
 					const hardsubAudio = astreams.filter((s) => s.hardsub_lang === options.hslang);
 					astreams = hardsubAudio.length ? hardsubAudio : astreams.filter((s) => s.hardsub_lang === '-');
 					if (astreams.length < 1) {
-						console.warn('No audio streams found, using video audio streams instead');
+						if (!options.noaudio && vstreams.length) console.warn('No audio streams found, using video audio streams instead');
 						astreams = vstreams;
 					}
 					if (vstreams.length < 1) {
-						console.error('Raw video streams not available!');
+						console.error('Selected stream with %s hardsubs not available', langsData.locale2language(options.hslang).language);
 						dlFailed = true;
 					}
 				} else {
@@ -4802,7 +4819,7 @@ export default class Crunchy implements ServiceClass {
 					return s.hardsub_lang == '-';
 				});
 				if (astreams.length < 1) {
-					console.warn('No audio streams found, using video audio streams instead');
+					if (!options.noaudio && vstreams.length) console.warn('No audio streams found, using video audio streams instead');
 					astreams = vstreams;
 				}
 				if (vstreams.length < 1) {
@@ -4811,8 +4828,9 @@ export default class Crunchy implements ServiceClass {
 						console.warn('Try hardsubs stream:', hsLangs.join(', '));
 					}
 					dlFailed = true;
+				} else {
+					console.info('Selecting raw stream');
 				}
-				console.info('Selecting raw stream');
 			}
 
 			let vcurStream: undefined | (typeof vstreams)[0] = undefined;
@@ -5271,11 +5289,9 @@ export default class Crunchy implements ServiceClass {
 						let [audioDownloaded, videoDownloaded] = [false, false];
 
 						// When best selected video quality is already downloaded
-						if (dlVideoOnce && options.dlVideoOnce) {
-							console.info('Already downloaded video, skipping video download...');
-						} else if (options.novids) {
-							if (globalPass?.kind !== 'audio') console.info('Skipping video download...');
-						} else {
+						if (!options.novids && dlVideoOnce && options.dlVideoOnce) {
+							console.info(`Already downloaded video, skipping video download... ${skipReason(options, 'dlVideoOnce')}`);
+						} else if (needVideo) {
 							//Download Video
 							if (!(await verifyOwner(videoAuth, 'Video'))) return undefined;
 							logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
@@ -5367,8 +5383,6 @@ export default class Crunchy implements ServiceClass {
 							} else {
 								audioDownloaded = true;
 							}
-						} else if (options.noaudio && globalPass?.kind !== 'video') {
-							console.info('Skipping audio download...');
 						}
 
 						if (routing.offline && !(await releaseGlobalSessions())) return undefined;
@@ -5614,12 +5628,10 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			if (options.hslang != 'none') {
-				if (reportSubtitleSettings) console.warn('Subtitles downloading disabled for hardsubs streams.');
 				options.skipsubs = true;
 			}
 
 			if (options.nosubs) {
-				if (reportSubtitleSettings && !options.dlsubsExplicit) console.info('Subtitles downloading disabled from nosubs flag.');
 				options.skipsubs = true;
 			}
 
@@ -5946,8 +5958,6 @@ export default class Crunchy implements ServiceClass {
 					console.warn("Can't find urls for subtitles!");
 					options.subdlfailed = true;
 				}
-			} else if (reportSubtitleSettings) {
-				console.info(options.dlsubsExplicit && options.nosubs ? 'Subtitles will not be downloaded or muxed (--nosubs).' : 'Subtitles downloading skipped!');
 			}
 
 			if (offlineSignal) {
@@ -5985,11 +5995,12 @@ export default class Crunchy implements ServiceClass {
 					}
 				}
 			}
-			console.info('Skip muxing since no vids are downloaded');
+			if (options.novids) console.info(`Skip muxing since no vids are downloaded ${skipReason(options, 'novids')}`);
+			else console.warn('No downloaded video available for muxing.');
 			return true;
 		}
 		if (options.subdlfailed && options.skipMuxOnSubFail) {
-			console.info('Skip muxing since some subtitles failed to download');
+			console.info(`Skip muxing since some subtitles failed to download ${skipReason(options, 'skipMuxOnSubFail')}`);
 			return true;
 		}
 		const bin = Merger.checkMerger(this.cfg.bin, options.mp4, options.forceMuxer);
@@ -5999,8 +6010,8 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 		const subtitles = data.filter((item) => item.type === 'Subtitle');
-		if (options.dlsubsExplicit && options.skipSubMux && subtitles.length) {
-			console.info('Downloaded subtitles will not be muxed (--skipSubMux). They will stay as separate files.');
+		if (!options.dryRun && options.skipSubMux && subtitles.length) {
+			console.info(`Downloaded subtitles will not be muxed. They will stay as separate files. ${skipReason(options, 'skipSubMux')}`);
 		}
 		if (!options.dryRun && !options.skipmux && !options.skipSubMux && !options.mp4) {
 			const requiredFonts = subtitles.flatMap((item) => item.fonts);

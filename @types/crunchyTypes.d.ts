@@ -33,6 +33,7 @@ export type CrunchyDownloadOptions = {
 	fsRetryTime: number;
 	dlsubs: string[];
 	dlsubsExplicit?: boolean;
+	configuredSkipOptions?: string[];
 	subdlfailed?: boolean;
 	skipMuxOnSubFail: boolean;
 	skipsubs: boolean;

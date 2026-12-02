@@ -1953,12 +1953,16 @@ function resetGlobal(overrides = {}) {
 		for (const flags of [{ dryRun: true }, { skipSubMux: true }, { skipmux: true }, { mp4: true }]) {
 			assert.equal(await fontService.muxStreams(items, { ...options, ...flags }), true);
 		}
-		const sidecarNotice = 'Downloaded subtitles will not be muxed (--skipSubMux). They will stay as separate files.';
-		assert(!mediaLogs.some(([message]) => message === sidecarNotice), 'implicit subtitle selection keeps the default mux output');
+		const sidecarNotice = 'Downloaded subtitles will not be muxed. They will stay as separate files. (--skipSubMux)';
+		assert.equal(mediaLogs.filter(([message]) => message === sidecarNotice).length, 1, 'only the skipSubMux setting leaves the selected files separate');
 		const sidecarOptions = { ...options, skipSubMux: true, dlsubsExplicit: true };
 		assert.equal(await fontService.muxStreams(items.slice(0, 1), sidecarOptions), true);
-		assert(!mediaLogs.some(([message]) => message === sidecarNotice), 'no sidecar message without downloaded subtitles');
+		assert.equal(mediaLogs.filter(([message]) => message === sidecarNotice).length, 1, 'no sidecar message without downloaded subtitles');
 		assert.equal(await fontService.muxStreams(items, sidecarOptions), true);
+		assert.equal(await fontService.muxStreams(items, { ...options, subdlfailed: true, skipMuxOnSubFail: true, configuredSkipOptions: ['skipMuxOnSubFail'] }), true);
+		assert(mediaLogs.some(([message]) => message === 'Skip muxing since some subtitles failed to download (config: skipMuxOnSubFail=true)'));
+		assert.equal(await fontService.muxStreams(items.slice(1), { ...options, novids: true }), true);
+		assert(mediaLogs.some(([message]) => message === 'Skip muxing since no vids are downloaded (--novids)'));
 		assert(mediaLogs.some(([message]) => message === sidecarNotice));
 		assert.deepEqual(fontRequests, []);
 		assert.equal(await fontService.muxStreams(items, options), true);
@@ -2153,8 +2157,8 @@ function resetGlobal(overrides = {}) {
 			resetGlobal({ subtitleFixture: fixture });
 			assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, nosubs: true, dlsubsExplicit }), true);
 			const messages = mediaLogs.map(([message]) => message);
-			assert.equal(messages.includes('Subtitles will not be downloaded or muxed (--nosubs).'), dlsubsExplicit);
-			assert.equal(messages.includes('Subtitles downloading skipped!'), !dlsubsExplicit);
+			assert.equal(messages.includes('Subtitles will not be downloaded or muxed (--nosubs)'), dlsubsExplicit);
+			assert.equal(messages.includes('Subtitles downloading skipped! (--nosubs)'), !dlsubsExplicit);
 			assert(!mediaRequests.some((request) => request.target.startsWith('https://subtitle.example.test/')));
 		}
 		resetGlobal({ subtitleFixture: fixture });
@@ -2188,9 +2192,13 @@ function resetGlobal(overrides = {}) {
 		assert(muxedSubs[0].signs && !muxedSubs[0].cc);
 		resetGlobal({ subtitleFixture: fixture });
 		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, nosubs: true, dlsubsExplicit: true }), true);
-		assert.equal(mediaLogs.filter(([message]) => message === 'Subtitles will not be downloaded or muxed (--nosubs).').length, 1);
+		assert.equal(mediaLogs.filter(([message]) => message === 'Subtitles will not be downloaded or muxed (--nosubs)').length, 1);
 		assert(!mediaRequests.some(({ target }) => target.startsWith('https://subtitle.example.test/')));
 		assert(!muxCalls[0].data.some((item) => item.type === 'Subtitle'));
+		resetGlobal({ subtitleFixture: fixture });
+		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, dlsubs: ['none'], configuredSkipOptions: ['dlsubs'] }), true);
+		assert.equal(mediaLogs.filter(([message]) => message === 'Subtitles downloading skipped! (config: dlsubs=none)').length, 1);
+		assert(!mediaRequests.some(({ target }) => target.startsWith('https://subtitle.example.test/')));
 	} finally {
 		service.muxStreams = originalMux;
 		languageItems.pop();
@@ -2282,7 +2290,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).includes('Forced video
 assert(!mediaLogs.some((entry) => String(entry[0]).includes('[Notice: falling back')));
 resetGlobal({ mismatch: true });
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, noaudio: true }), true);
-assert.equal(mediaLogs.filter(([message]) => message === 'Skipping audio download...').length, 1, 'a genuine audio skip is reported once');
+assert.equal(mediaLogs.filter(([message]) => message === 'Skipping audio download... (--noaudio)').length, 1, 'a genuine audio skip is reported once');
 assert.equal(downloads.length, 1);
 assert.equal(licenseCalls.length, 1);
 assert(downloads[0].m3u8json.segments[0].uri.includes('/JA/1/'));
@@ -2294,7 +2302,11 @@ assert(!mediaLogs.some((entry) => String(entry[0]).includes('Selected audio:')))
 resetGlobal();
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, novids: true, qall: false }), true);
 assert.equal(downloads.length, 1);
-assert.equal(mediaLogs.filter(([message]) => message === 'Skipping video download...').length, 1, 'a genuine video skip is reported once');
+assert.equal(mediaLogs.filter(([message]) => message === 'Skipping video download... (--novids)').length, 1, 'a genuine video skip is reported once');
+resetGlobal();
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, skipmux: true }), true);
+assert(mediaLogs.some(([message]) => message === 'Skipping mux (--skipmux)'));
+assert.equal(muxCalls.length, 0);
 resetGlobal({ lateMismatch: true });
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions }), false);
 assert.equal(downloads.length, 1);

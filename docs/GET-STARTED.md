@@ -419,7 +419,7 @@ AniDL checks declared video and audio timelines when selecting compatible stream
 
 On Crunchyroll, `--dubLang jpn` selects Japanese audio. Subtitle languages are selected separately with `--dlsubs` and default to `all`. Use `--nosubs` to skip subtitle downloads, even when your config selects languages. Use `--skipSubMux` to download the selected subtitles and keep them as separate files alongside the muxed video.
 
-AniDL prints the episode title once before quality discovery. During a two-pass download, it collects selected subtitles, including signs, after processing the audio.
+AniDL prints the episode title once before quality discovery. During a two-pass download, it collects selected subtitles, including signs, after processing the audio. A skip notice names the option that caused it, such as `(--nosubs)` for a command-line flag or `(config: dlsubs=none)` for a saved setting.
 
 Crunchyroll includes matching closed captions by default. To skip identified captions while keeping your selected regular subtitles and signs, use `--CC false` **(Crunchyroll only)**. Set `CC: false` in the defaults for later commands. Use `--CC true` to include captions for one run.
 

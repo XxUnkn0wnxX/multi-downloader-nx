@@ -38,6 +38,7 @@ export let argvC: {
 	crunchyAuthExplicit?: boolean;
 	tsdExplicit?: boolean;
 	dlsubsExplicit?: boolean;
+	configuredSkipOptions?: string[];
 	skipSubMux: boolean;
 	downloadArchive: boolean;
 	addArchive: boolean;
@@ -264,6 +265,10 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		for (const name of ['token', 'username', 'password', 'silentAuth']) {
 			if (!explicit(name)) delete parsed[name];
 		}
+	}
+	if (parsed.service === 'crunchy') {
+		const skipOptions = ['novids', 'noaudio', 'nosubs', 'dlsubs', 'hslang', 'dlVideoOnce', 'skipmux', 'skipSubMux', 'skipMuxOnSubFail'];
+		parsed.configuredSkipOptions = skipOptions.filter((name) => cfg[name] !== undefined && !explicit(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
 	parsed['offline-lic'] = parsed.offlineLic = !isGUI && parsed.service === 'crunchy' && explicit('offlineLic') && parsed.offlineLic === true;

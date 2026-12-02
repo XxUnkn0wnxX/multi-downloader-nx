@@ -740,6 +740,10 @@ assert.equal(parse([], { tsd: false }).tsd, false);
 assert.equal(parse(['--tsd'], { tsd: false }).tsd, true);
 assert.equal(parse([]).dlsubsExplicit, false, 'built-in dlsubs fallback is not explicit');
 assert.equal(parse([], { dlsubs: ['all'] }).dlsubsExplicit, true, 'configured dlsubs matching the built-in fallback is explicit');
+const skipDefaults = { dlsubs: ['none'], skipSubMux: true, dlVideoOnce: true };
+assert.deepEqual(Array.from(parse([], skipDefaults).configuredSkipOptions).sort(), Object.keys(skipDefaults).sort());
+assert.deepEqual(Array.from(parse(['--dlsubs', 'all', '--skipSubMux'], skipDefaults).configuredSkipOptions), ['dlVideoOnce']);
+assert.deepEqual(Array.from(parse([], skipDefaults, { dlsubs: ['en'] }).configuredSkipOptions).sort(), ['dlVideoOnce', 'skipSubMux']);
 assert.equal(parse(['--dlsubs', 'jpn']).dlsubsExplicit, true, 'CLI dlsubs is explicit');
 for (const args of [
 	['--nosubs', '--dlsubs', 'all'],
