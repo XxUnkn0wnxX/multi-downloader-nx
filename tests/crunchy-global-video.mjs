@@ -1387,6 +1387,9 @@ const mediaDeps = {
 	'./modules/module.api-urls': {
 		api: {
 			crunchyDefHeader: {},
+			content_cms: 'https://api.example.test/content/v2/cms',
+			cms_bucket: 'https://api.example.test/cms/v2',
+			content_music: 'https://api.example.test/content/v2/music',
 			drm_widevine: 'https://license.example.test/streaming',
 			drm_widevine_offline: 'https://www.example.test/license/v1/download/license/widevine',
 			drm_widevine_offline_backup: 'https://license.example.test/v1/download/license/widevine',
@@ -1616,7 +1619,7 @@ service.req = {
 				)
 			};
 		}
-		const playback = /\/v3\/(EN|JA2|JA)\/video\/play\?queue=0$/.exec(target);
+		const playback = /\/v3\/(EN|JA2|JA|MOVIE0001)\/video\/play\?queue=0$/.exec(target);
 		if (playback) {
 			const source = playback[1];
 			const subtitleFixture = control.subtitleFixture?.byDub?.[source] ?? control.subtitleFixture;
@@ -1690,7 +1693,7 @@ service.req = {
 			};
 		if (target === 'https://cdn.example.test/chunk.m3u8?sig=ok')
 			return { ok: true, res: new Response('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttps://cdn.example.test/english.ts\n#EXT-X-ENDLIST\n') };
-		const manifestRequest = /\/manifest\/(EN|JA2|JA)\/static\/(?:majin\/)?(?:EN|JA2|JA)\/(?:([01])\/)?clean\/(?:cenc\/)?dash\//.exec(target);
+		const manifestRequest = /\/manifest\/(EN|JA2|JA|MOVIE0001)\/static\/(?:majin\/)?\1\/(?:([01])\/)?clean\/(?:cenc\/)?dash\//.exec(target);
 		if (manifestRequest && control.rateDiscovery && tokenCounter === 1) return { ok: false, res: new Response('', { status: 429 }) };
 		if (manifestRequest && manifestRequest[2] && control.legacyMissing) return { ok: false, res: new Response('', { status: 404 }) };
 		if (manifestRequest && control.rateFresh && manifestRequest[1] === 'JA' && manifestRequest[2] === '1' && tokenCounter >= 3)
@@ -1898,6 +1901,131 @@ function resetGlobal(overrides = {}) {
 		},
 		overrides
 	);
+}
+// Standalone episode and movie IDs reach the same download pipeline from the bearer catalog.
+{
+	const original = { req: service.req, logObject: service.logObject, cliArgs };
+	const episode = {
+		id: 'EPISODE01',
+		title: 'Fixture episode',
+		type: 'episode',
+		streams_link: '/synthetic/episode',
+		episode_metadata: { episode: '1', season_id: 'SEASON001', duration_ms: 4000, is_dubbed: true, versions }
+	};
+	const movie = {
+		id: 'MOVIE0001',
+		title: 'Fixture movie',
+		type: 'movie',
+		__links__: { streams: { href: '/synthetic/movie' } },
+		movie_metadata: { duration_ms: 4000, is_dubbed: true }
+	};
+	const listing = { id: 'LISTING01', title: 'Fixture listing', type: 'movie_listing', movie_listing_metadata: { first_movie_id: movie.id } };
+	const music = { id: 'MV1234567', title: 'Fixture music video', type: 'musicVideo', streams_link: '/synthetic/music', durationMs: 4000 };
+	const records = [episode, movie, listing];
+	const query = new URLSearchParams({ force_locale: '', preferred_audio_language: 'ja-JP', locale: 'en-US' });
+	const catalogCalls = [];
+	let bearerResponse;
+	let signedResponse;
+	const json = (body) => ({ ok: true, res: Response.json(body) });
+	try {
+		service.logObject = async () => {};
+		service.locale = 'en-US';
+		service.req = {
+			...original.req,
+			async getData(target, options) {
+				const url = new URL(target);
+				if (url.pathname.startsWith('/content/v2/cms/objects/')) {
+					catalogCalls.push('bearer');
+					assert.equal(options.headers.Authorization, 'Bearer synthetic');
+					assert.equal(String(url.searchParams), String(query));
+					return bearerResponse(url.pathname.split('/').at(-1).split(','));
+				}
+				if (url.pathname.endsWith('/channels/crunchyroll/objects')) {
+					catalogCalls.push('external');
+					assert.equal(url.searchParams.get('external_id'), 'SYN.42');
+					assert.equal(url.searchParams.get('Policy'), 'p');
+					return json({ items: [{ id: movie.id }] });
+				}
+				if (url.pathname.startsWith('/cms/v2/') && url.pathname.includes('/objects/')) {
+					catalogCalls.push('signed');
+					assert.equal(url.searchParams.get('Policy'), 'p');
+					assert.equal(url.searchParams.get('Signature'), 's');
+					assert.equal(url.searchParams.get('Key-Pair-Id'), 'k');
+					return signedResponse(url.pathname.split('/').at(-1).split(','));
+				}
+				if (url.pathname.endsWith('/music_videos/' + music.id)) {
+					catalogCalls.push('music');
+					return json({ total: 1, data: [music] });
+				}
+				return original.req.getData(target, options);
+			}
+		};
+		bearerResponse = (ids) => json({ total: ids.length, data: records.filter(({ id }) => ids.includes(id)) });
+		signedResponse = (ids) => json({ total: ids.length, items: records.filter(({ id }) => ids.includes(id)) });
+
+		const raw = await service.getObjectById(episode.id, true);
+		assert.equal(raw.total, 1);
+		assert.equal(raw.data[0].episode_metadata.duration_ms, 4000);
+		assert.deepEqual(catalogCalls.splice(0), ['bearer']);
+		for (const dryRun of [true, false]) {
+			resetGlobal({ strictLicense: true });
+			cliArgs = { ...mediaOptions, e: records.map(({ id }) => id).join(','), locale: 'en-US', dubLang: ['eng'], dryRun, qall: false };
+			assert.equal(await service.cli(), true);
+			assert.deepEqual(catalogCalls.splice(0), ['bearer']);
+			assert(mediaRequests.some(({ target }) => target.includes('/EN/video/play')));
+			assert(mediaRequests.some(({ target }) => target.includes('/MOVIE0001/video/play')));
+			assert.deepEqual(
+				licenseCalls.map(({ headers }) => headers['x-cr-content-id']),
+				dryRun ? [] : ['EN', 'EN', 'MOVIE0001'],
+				'the movie shares its playback lease and license across both tracks'
+			);
+			assert.equal(downloads.length, dryRun ? 0 : 4);
+			assert.equal(decrypterCalls.length, dryRun ? 0 : 4);
+			assert.equal(muxCalls.length, dryRun ? 0 : 2);
+			if (dryRun) {
+				assert.equal(fileWrites.size, 0);
+				assert.equal(archiveWrites.length, 0);
+			}
+			assert.equal(activeTokens.size, 0);
+		}
+
+		const external = await service.getObjectById('SYN.42', false, true);
+		assert.equal(external[0].data[0].mediaId, 'M:MOVIE0001');
+		assert.deepEqual(catalogCalls.splice(0), ['external', 'bearer']);
+		const withMusic = await service.getObjectById([music.id, episode.id].join(','));
+		assert.deepEqual(
+			Array.from(withMusic, ({ data }) => data[0].mediaId),
+			['E:EPISODE01', 'V:MV1234567']
+		);
+		assert.deepEqual(catalogCalls.splice(0), ['music', 'bearer']);
+
+		for (const incomplete of [
+			() => json({ total: 0, data: [] }),
+			() => json({ total: 2, data: [episode, { ...movie, id: 'OTHER0001' }] }),
+			() => json({ total: 1, data: [episode] }),
+			() => json({ total: 2, data: [episode, { ...movie, movie_metadata: undefined }] }),
+			() => ({ ok: true, res: new Response('not JSON') }),
+			() => ({ ok: false, res: new Response(null, { status: 404 }) })
+		]) {
+			bearerResponse = incomplete;
+			const fallback = await service.getObjectById([episode.id, movie.id].join(','));
+			assert.deepEqual(
+				Array.from(fallback, ({ data }) => data[0].mediaId),
+				['E:EPISODE01', 'M:MOVIE0001']
+			);
+			assert.deepEqual(catalogCalls.splice(0), ['bearer', 'signed']);
+		}
+		for (const status of [401, 403, 429]) {
+			bearerResponse = () => ({ ok: false, res: new Response(null, { status }) });
+			assert.equal((await service.getObjectById(movie.id)).length, 0);
+			assert.deepEqual(catalogCalls.splice(0), ['bearer']);
+		}
+	} finally {
+		service.req = original.req;
+		service.logObject = original.logObject;
+		cliArgs = original.cliArgs;
+		resetGlobal();
+	}
 }
 // Failed or missing mux results must not trigger source cleanup; valid output may clean up.
 {

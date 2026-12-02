@@ -112,6 +112,8 @@ A real `--device` sign-in **(Crunchyroll only)** also excludes token refreshes u
 
 Use `www.crunchyroll.com` for account, subscription benefits, catalog, search, browse and music requests. Use the `cms_web` policy from that origin's `/index/v2` for signed `/cms/v2` requests. Bearer catalog lookups use `/content/v2/cms`. Keep streaming and chapter requests on their designated provider hosts and use the manifest and CDN URLs returned by playback. [Provider URLs](../modules/module.api-urls.ts) · [Crunchyroll implementation](../crunchy.ts)
 
+Standalone episode and movie IDs use the bearer `/content/v2/cms/objects/{ids}` lookup. A batch with missing or unusable records falls back to one signed lookup for the entire batch. External IDs still resolve through the signed catalog before fetching their object records. Music videos, season lists, and movie listings each keep their dedicated routes.
+
 `--new` uses V2 discover browse. It retains the 50-item request limit and advances by 25 items per page. Use the requested offset to label the page. `--raw` prints the provider's `data` and `total` fields. Add `--rawoutput FILE` to save that response. The total and result order come from the V2 catalog. [CLI options](ARGUMENTS.md#--new)
 
 ### Prefer HTTP/2 for provider requests

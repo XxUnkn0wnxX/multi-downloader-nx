@@ -3972,39 +3972,59 @@ export default class Crunchy implements ServiceClass {
 
 		// Media ID handling
 		if (doEpsFilter.values.length > 0) {
-			const objectReqOpts = [
-				api.cms_bucket,
-				this.signedCms.bucket,
-				'/objects/',
-				doEpsFilter.values.join(','),
-				'?',
-				new URLSearchParams({
-					force_locale: '',
-					preferred_audio_language: 'ja-JP',
-					locale: this.locale,
-					Policy: this.signedCms.policy,
-					Signature: this.signedCms.signature,
-					'Key-Pair-Id': this.signedCms.key_pair_id
-				})
-			].join('');
-			const objectReq = await this.req.getData(objectReqOpts, AuthHeaders);
-			if (!objectReq.ok || !objectReq.res) {
-				console.error('Objects Request FAILED!');
-				if (objectReq.error && objectReq.error.res && objectReq.error.res.body) {
-					const objectInfo = await objectReq.error.res.json();
-					console.info('Body:', JSON.stringify(objectInfo, null, '\t'));
-					objectInfo.error = true;
-					return objectInfo;
-				}
+			const ids = doEpsFilter.values.map(encodeURIComponent).join(',');
+			const query = new URLSearchParams({ force_locale: '', preferred_audio_language: 'ja-JP', locale: this.locale });
+			const bearer = await this.req.getData(`${api.content_cms}/objects/${ids}?${query}`, {
+				...AuthHeaders,
+				redirect: 'manual',
+				quietErrors: true,
+				skipErrorBody: true
+			});
+			const status = bearer.res?.status ?? bearer.error?.res?.status;
+			if (status === 401 || status === 403 || status === 429) {
+				console.error(`Objects Request FAILED! HTTP ${status}`);
 				return [];
 			}
-			const objectInfoAndroid = (await objectReq.res.json()) as CrunchyAndroidObject;
 
-			objectInfo = {
-				total: objectInfo.total + objectInfoAndroid.total,
-				data: [...objectInfo.data, ...objectInfoAndroid.items],
-				meta: {}
-			};
+			const body: { data?: AndroidObject[]; total?: number } | undefined = bearer.ok ? await bearer.res?.json().catch(() => undefined) : undefined;
+			const requested = new Set(doEpsFilter.values);
+			const rows = body?.data;
+			const complete =
+				Array.isArray(rows) &&
+				rows.length === requested.size &&
+				rows.every((row) => {
+					if (!row || typeof row.type !== 'string' || !requested.has(row.id)) return false;
+					const link = row.streams_link || row.__links__?.streams?.href;
+					if (row.type === 'episode') return !!row.episode_metadata && typeof link === 'string' && !!link;
+					if (row.type === 'movie') return !!(row.movie_metadata || row.movie_listing_metadata) && typeof link === 'string' && !!link;
+					return true;
+				}) &&
+				new Set(rows.map((row) => row.id)).size === requested.size;
+
+			if (complete) {
+				objectInfo.total += body?.total ?? rows.length;
+				objectInfo.data.push(...rows);
+			} else {
+				// Retry the whole batch so the existing catalog controls ordering and missing IDs.
+				if (this.debug) console.debug('Using signed objects fallback for an incomplete or unavailable bearer response.');
+				query.set('Policy', this.signedCms.policy);
+				query.set('Signature', this.signedCms.signature);
+				query.set('Key-Pair-Id', this.signedCms.key_pair_id);
+				const signed = await this.req.getData(`${api.cms_bucket}${this.signedCms.bucket}/objects/${ids}?${query}`, AuthHeaders);
+				if (!signed.ok || !signed.res) {
+					console.error('Objects Request FAILED!');
+					if (signed.error?.res?.body) {
+						const error = await signed.error.res.json();
+						console.info('Body:', JSON.stringify(error, null, '\t'));
+						error.error = true;
+						return error;
+					}
+					return [];
+				}
+				const legacy = (await signed.res.json()) as CrunchyAndroidObject;
+				objectInfo.total += legacy.total;
+				objectInfo.data.push(...legacy.items);
+			}
 		}
 
 		if (earlyReturn) {
@@ -4068,18 +4088,10 @@ export default class Crunchy implements ServiceClass {
 				epMeta.episodeNumber = 'Movie';
 				epMeta.episodeTitle = item.title;
 			}
-			if (item.streams_link) {
-				epMeta.data[0].playback = item.streams_link;
-				if (!item.playback) {
-					item.playback = item.streams_link;
-				}
-				selectedMedia.push(epMeta);
-				item.isSelected = true;
-			} else if (item.__links__) {
-				epMeta.data[0].playback = item.__links__.streams.href;
-				if (!item.playback) {
-					item.playback = item.__links__.streams.href;
-				}
+			const streamLink = item.streams_link || item.__links__?.streams?.href;
+			if (epMeta.data[0] && streamLink) {
+				epMeta.data[0].playback = streamLink;
+				if (!item.playback) item.playback = streamLink;
 				selectedMedia.push(epMeta);
 				item.isSelected = true;
 			}
