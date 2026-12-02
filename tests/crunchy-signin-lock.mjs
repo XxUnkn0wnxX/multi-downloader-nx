@@ -373,11 +373,15 @@ try {
 		Object.defineProperty(process, 'platform', platform);
 	}
 
-	const rmdir = fs.rmdirSync;
+	const mkdtemp = fs.mkdtempSync;
 	try {
-		fs.rmdirSync = (directory, ...args) => {
-			if (directory === `${tokenFile}.staging.lock`) throw Object.assign(new Error('staging cleanup is busy'), { code: 'EBUSY' });
-			return rmdir(directory, ...args);
+		fs.mkdtempSync = (prefix, ...args) => {
+			// Model a concurrent writer removing the shared empty staging directory immediately before mkdtemp on macOS.
+			if (path.dirname(prefix) === `${tokenFile}.staging.lock`) {
+				fs.rmdirSync(path.dirname(prefix));
+				throw Object.assign(new Error('staging directory disappeared'), { code: 'EINVAL' });
+			}
+			return mkdtemp(prefix, ...args);
 		};
 		assert.equal(
 			await store.withCrunchyDeviceSignIn(tokenFile, async () => {
@@ -387,7 +391,7 @@ try {
 			true
 		);
 	} finally {
-		fs.rmdirSync = rmdir;
+		fs.mkdtempSync = mkdtemp;
 	}
 	assert.equal(fs.existsSync(`${tokenFile}.signin.lock`), false);
 

@@ -232,7 +232,7 @@ Build the final output map after existing timing analysis, independently of acqu
 
 ### Download archive
 
-Archive replay checks only the selected service and exits with a short notice if it has no entries. Completed episodes are stored under the Crunchyroll season or series, the HIDIVE season, or the ADN show. All services share `config/archive.json` and take turns updating it. Replaying the collection skips its recorded episodes. Older HIDIVE or ADN entries can contain an episode ID in place of a collection ID. AniDL leaves those entries available for manual review. [CLI reference](ARGUMENTS.md#--downloadarchive)
+Archive replay checks only the selected service and exits with a short notice if it has no entries. Completed episodes are stored under the Crunchyroll season or series, the HIDIVE season, or the ADN show. All services share `config/archive.json` and take turns updating it. Each writer stages its own lock candidate beside the common lock, so one finishing command can safely clean up while another service starts. Replaying the collection skips its recorded episodes. Older HIDIVE or ADN entries can contain an episode ID in place of a collection ID. AniDL leaves those entries available for manual review. [CLI reference](ARGUMENTS.md#--downloadarchive)
 
 ### Preserve inputs when muxing fails
 

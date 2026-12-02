@@ -220,23 +220,12 @@ function publishOwnerLock(staging: string, lock: string, windowsLegacy: boolean)
 
 export function acquireOwnerLock(file: string, lock: string, legacyWriteLock = false): { owner: string } | 'busy' | undefined {
 	const owner = `${process.pid}-${randomUUID()}`;
-	const stagingRoot = `${file}.staging.lock`;
 	const windowsLegacy = process.platform === 'win32' && legacyWriteLock;
 	let staging: string | undefined;
 	try {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
-		if (windowsLegacy) {
-			staging = fs.mkdtempSync(`${path.resolve(lock)}.candidate-`);
-		} else {
-			fs.mkdirSync(stagingRoot, { recursive: true });
-			try {
-				staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-				fs.mkdirSync(stagingRoot, { recursive: true });
-				staging = fs.mkdtempSync(path.join(stagingRoot, 'owner-'));
-			}
-		}
+		// A sibling candidate stays on the same filesystem and has no shared staging directory another writer can remove.
+		staging = fs.mkdtempSync(`${path.resolve(lock)}.candidate-`);
 		fs.writeFileSync(path.join(staging, owner), '', { flag: 'wx', mode: 0o600 });
 		try {
 			publishOwnerLock(staging, lock, windowsLegacy);
@@ -262,7 +251,6 @@ export function acquireOwnerLock(file: string, lock: string, legacyWriteLock = f
 	} finally {
 		try {
 			if (staging) fs.rmSync(staging, { recursive: true, force: true });
-			if (!windowsLegacy) removeEmptyLockDirectory(stagingRoot);
 		} catch {
 			/* Temporary staging does not affect the published lock. */
 		}
