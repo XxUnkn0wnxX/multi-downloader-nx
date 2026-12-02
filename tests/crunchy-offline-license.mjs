@@ -66,6 +66,7 @@ const url = 'https://www.example.test/license/v1/download/license/widevine?specC
 const backup = 'https://license.example.test/v1/download/license/widevine?specConform=true';
 const headers = {
 	Authorization: 'Bearer synthetic-account-token',
+	'User-Agent': 'FixturePhone/1',
 	'x-cr-content-id': 'synthetic-content',
 	'x-cr-video-token': 'synthetic-download-token',
 	'content-type': 'application/octet-stream'
@@ -80,6 +81,8 @@ assert.equal(request.url, url);
 assert.equal(request.options.method, 'POST');
 assert.equal(request.options.requireHttp2, true);
 assert.equal(request.options.redirect, 'manual');
+assert.equal(request.options.headers['User-Agent'], headers['User-Agent']);
+assert.equal(request.options.headers.Authorization, headers.Authorization);
 assert.equal(request.options.headers['x-cr-content-id'], 'synthetic-content');
 assert.equal(request.options.headers['x-cr-video-token'], 'synthetic-download-token');
 assert.equal(request.options.headers.Accept, 'application/octet-stream');

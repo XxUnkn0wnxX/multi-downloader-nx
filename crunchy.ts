@@ -103,6 +103,7 @@ import {
 	PHONE_RUNTIME_ERROR,
 	PHONE_WEBVIEW_FAILED,
 	readCrunchyWebCookies,
+	phoneUserAgent,
 	refreshPhoneToken,
 	type WebAuthProfile,
 	WEB_COOKIES_MISSING,
@@ -1315,9 +1316,15 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	private sessionHeaders(token: CrunchySession): Record<string, string> {
-		if (token.auth_type === 'android') return { 'User-Agent': token.device_user_agent, Accept: 'application/json' };
+		if (token.auth_type === 'android') return { 'User-Agent': phoneUserAgent(token), Accept: 'application/json' };
 		if (token.auth_type === 'web') return { Accept: 'application/json', 'User-Agent': savedWebAuthProfile(token).userAgent };
-		return token.auth_type === 'device' ? { ...api.crunchyDefHeader, 'User-Agent': this.deviceUserAgent(token) } : api.crunchyDefHeader;
+		if (token.auth_type === 'device') {
+			const headers: Record<string, string> = { ...api.crunchyDefHeader, 'User-Agent': this.deviceUserAgent(token) };
+			// Legacy sign-in can store its own Cookie in the shared defaults.
+			delete headers.Cookie;
+			return headers;
+		}
+		return api.crunchyDefHeader;
 	}
 
 	private async savedAuthStatus(session: CrunchySession, parentSignal?: AbortSignal, showProfile = false, headers = this.sessionHeaders(session)): Promise<SavedAuthStatus> {
@@ -1867,11 +1874,15 @@ export default class Crunchy implements ServiceClass {
 		return webAuthProfile('firefox', platform).userAgent;
 	}
 
+	private mediaUserAgent(owner: PlaybackAuth): string | undefined {
+		return owner.slot === 'legacy' ? undefined : this.sessionHeaders(owner.session)['User-Agent'];
+	}
+
 	private manifestHeaders(url: string, auth: PlaybackAuth): FetchParams {
 		const origin = new URL(url).origin;
-		return origin === domain.cr_www || origin === domain.cr_playback
-			? this.playbackHeaders(auth)
-			: { ...(auth.session.auth_type === 'web' ? { headers: this.publicUserAgentHeaders(auth.session) } : {}), quietDebug: true, redirect: 'manual' };
+		if (origin === domain.cr_www || origin === domain.cr_playback) return this.playbackHeaders(auth);
+		const userAgent = this.mediaUserAgent(auth);
+		return { ...(userAgent ? { headers: { 'User-Agent': userAgent } } : {}), quietDebug: true, redirect: 'manual' };
 	}
 
 	private async closeOwnedOfflineLease(lease: OfflineLease, previewToken?: string): Promise<boolean> {
@@ -2366,6 +2377,10 @@ export default class Crunchy implements ServiceClass {
 					const saved = yamlCfg.loadCRSessions(true).sessions[slot];
 					if (!saved && options.requireSaved) return;
 					if (saved && ((previous.account_id && saved.account_id !== previous.account_id) || saved.device_id !== previous.device_id)) return;
+					if (saved && slot === 'web' && savedWebAuthProfile(previous).userAgent !== savedWebAuthProfile(saved).userAgent) {
+						console.error('Saved web browser profile changed during refresh.');
+						return;
+					}
 					const current = saved ?? previous;
 					if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
 						return current;
@@ -5022,7 +5037,7 @@ export default class Crunchy implements ServiceClass {
 							const transfer = await new streamdl({
 								output, timeout: options.timeout, m3u8json: playlist, threads: options.partsize,
 								aria2c: this.cfg.bin.aria2c, aria2Threads: options.threads, fsRetryTime: options.fsRetryTime * 1000,
-								override: options.force, signal: offlineSignal, userAgent: track.owner.session.auth_type === 'web' ? savedWebAuthProfile(track.owner.session).userAgent : undefined,
+								override: options.force, signal: offlineSignal, userAgent: this.mediaUserAgent(track.owner),
 								callback: options.callbackMaker ? options.callbackMaker({ fileName: path.isAbsolute(outFile) ? outFile.slice(this.cfg.dir.content.length) : outFile, image: medias.image, parent: { title: medias.seasonTitle }, title: medias.episodeTitle, language }) : undefined
 							}).download();
 							if (!transfer.ok) { console.error(`HLS ${track.kind} transfer failed.`); return undefined; }
@@ -5065,8 +5080,8 @@ export default class Crunchy implements ServiceClass {
 							if (!compatible && !globalPass.ignoreTiming) { console.error('Requested audio timing is no longer compatible with selected video'); return undefined; }
 							if (!compatible && globalPass.bypassSync && !globalPass.forceWarning) { console.warn('Forced video timing differs or is unknown; audio and video may be out of sync.'); globalPass.forceWarning = true; }
 						}
-						const videoUserAgent = videoAuth.session.auth_type === 'web' ? savedWebAuthProfile(videoAuth.session).userAgent : undefined;
-						const audioUserAgent = audioManifestOwner.session.auth_type === 'web' ? savedWebAuthProfile(audioManifestOwner.session).userAgent : undefined;
+						const videoUserAgent = this.mediaUserAgent(videoAuth);
+						const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
 						const parseLanguage = langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || '');
 						const vstreamPlaylists = globalPass?.kind === 'audio' ? {} : fresh
 							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { userAgent: videoUserAgent, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
@@ -5500,7 +5515,7 @@ export default class Crunchy implements ServiceClass {
 									if (sharedManifest) addHlsAudioPreview(master, selectedQuality);
 									else addHlsAudioPreview();
 								} else if (audioFormat === 'DASH') {
-									const audioUserAgent = audioManifestOwner.session.auth_type === 'web' ? savedWebAuthProfile(audioManifestOwner.session).userAgent : undefined;
+									const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
 									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
 									dashAudioFirst = audio.audios[audio.selected]?.segments[0];

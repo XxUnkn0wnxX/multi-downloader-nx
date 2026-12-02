@@ -394,8 +394,16 @@ const japaneseCaptionUrl = 'https://subtitle.example.test/japanese-caption.vtt?s
 const subtitleBody = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic audio signs\n';
 const licenseOrigin = 'https://license.example.test';
 let licenseStatus = 200;
+let distinctFixtureLicenseKeys = false;
+let distinctFixtureLicenseIndex = 0;
 const parseFixtureLicense = (body) => {
-	assert.equal(body.toString(), 'fixture-license-response');
+	const payload = body.toString();
+	assert(payload.startsWith('fixture-license-response'));
+	if (distinctFixtureLicenseKeys) {
+		const role = payload.endsWith(':audio') ? 'audio' : 'video';
+		return [{ kid: `fixture-${role}-kid`, key: `fixture-${role}-key` }];
+	}
+	assert.equal(payload, 'fixture-license-response');
 	return [{ kid: 'fixture-kid', key: 'fixture-key' }];
 };
 // Exercise the production POST and response handling, with in-memory devices and transport.
@@ -422,8 +430,11 @@ const fixtureCdm = compile(
 					assert.equal(body.toString(), `fixture-${backend}-challenge`);
 					assert.equal(method, 'POST');
 					assert.equal(url, `${licenseOrigin}/${backend}`);
-					timeline.push({ kind: 'license', backend, url, headers });
-					return { ok: licenseStatus === 200, res: new globalThis.Response('fixture-license-response', { status: licenseStatus }) };
+					const role = headers['x-cr-video-token'] === 'audio-token' || distinctFixtureLicenseIndex > 0 ? 'audio' : 'video';
+					distinctFixtureLicenseIndex++;
+					const responseBody = distinctFixtureLicenseKeys ? `fixture-license-response:${role}` : 'fixture-license-response';
+					timeline.push({ kind: 'license', backend, url, headers, responseBody });
+					return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
 				}
 			}
 		}
@@ -666,6 +677,8 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	decryptFailureRole = extraOptions.testDecryptFailureRole ?? '';
 	extraTransferFailureRole = extraOptions.testTransferFailureRole ?? '';
 	licenseStatus = extraOptions.testLicenseStatus ?? 200;
+	distinctFixtureLicenseKeys = !!extraOptions.testDistinctRoleKeys;
+	distinctFixtureLicenseIndex = 0;
 	deps['./modules/cdm'].canDecrypt = !!extraOptions.testNormal;
 	deps['./modules/cdm'].cdm = extraOptions.testPlayReady ? 'playready' : 'widevine';
 	optionalDebug = false;
@@ -732,7 +745,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 					: 'opaque audio body';
 	const audioBody = extraOptions.testFairPlayAt === 'audio-master' ? audioBodyBase.replace('#EXTM3U\n', `#EXTM3U\n#EXT-X-SESSION-KEY:${fairPlayKey}\n`) : audioBodyBase;
 	const requests = [];
-	let oldSessionActive = true;
+	let oldSessionActive = !extraOptions.testSpareCapacity;
 	const service = Object.create(Crunchy.prototype);
 	service.cfg = {
 		bin: extraOptions.testNormal ? { ffmpeg: 'fake', ...(extraOptions.testShaka ? { shaka: 'fake-shaka' } : { mp4decrypt: 'fake' }) } : {},
@@ -891,6 +904,24 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 		timeline: [...timeline]
 	};
 }
+
+function assertPublicManifestUserAgent(run, matches, expectedUserAgent, expectedCount = 1) {
+	const requests = run.requests.filter(([target]) => matches(target));
+	assert.equal(requests.length, expectedCount, 'expected public manifest request count');
+	for (const [, , options] of requests) {
+		assert.deepEqual({ ...(options.headers ?? {}) }, expectedUserAgent ? { 'User-Agent': expectedUserAgent } : {});
+		assert(!options.headers?.Authorization, 'public CDN requests never carry a bearer token');
+	}
+}
+
+function typedUserAgent(endpoint, browser = 'firefox') {
+	return endpoint === 'androidtv' ? 'SyntheticAndroidTV/1' : endpoint === 'web' ? webProfiles.webAuthProfile(browser, 'darwin').userAgent : 'SyntheticAndroidPhone/1';
+}
+
+function typedBearer(endpoint) {
+	return endpoint === 'androidtv' ? 'Bearer synthetic-tv-access-token' : endpoint === 'web' ? 'Bearer synthetic-web-access-token' : 'Bearer synthetic-phone-access-token';
+}
+
 const plainPreview = await preview(0, false, false, 1, { tsd: false, browser: 'chrome' });
 assert.equal(plainPreview.result, true);
 assert(!plainPreview.requests.some(([target]) => target.includes('/sessions')));
@@ -901,6 +932,7 @@ assert.equal(chromeAudioPlay[2].headers['User-Agent'], chromeUserAgent);
 const genericVideoPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=0$/.test(target));
 assert(genericVideoPlay, 'video playback keeps using the original generic fixture session');
 assert.equal(genericVideoPlay[2].headers.Authorization, 'Bearer test');
+assertPublicManifestUserAgent(plainPreview, (target) => target.includes('/v2/manifest/ID0/static/'), undefined);
 const chromeAudioDelete = plainPreview.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));
 assert(chromeAudioDelete, 'the audio playback token is deleted through its owning Chrome session');
 assert.equal(chromeAudioDelete[2].headers.Authorization, 'Bearer synthetic-web-access-token');
@@ -1026,6 +1058,8 @@ assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('adaptive_web
 assert(!webFlagsGroup.requests.some(([target]) => /license|widevine|\.m4s/i.test(target)), 'dry-run reads selected playlist metadata but no media or license content');
 assert.equal(webFlagsGroup.requests.filter(([target]) => target === 'https://cdn.example.test/video-high.m3u8?sig=synthetic').length, 1);
 assert.equal(webFlagsGroup.requests.filter(([target]) => target === 'https://audio.example.test/group-high.m3u8?sig=synthetic').length, 1);
+for (const childUrl of ['https://cdn.example.test/video-high.m3u8?sig=synthetic', 'https://audio.example.test/group-high.m3u8?sig=synthetic'])
+	assertPublicManifestUserAgent(webFlagsGroup, (target) => target === childUrl, firefoxUserAgent);
 
 const webCstreamGroup = await preview(0, false, false, 1, { testHlsGroup: true, browser: 'firefox', vstream: 'androidtv', astream: 'web', cstream: 'web', tsd: false });
 assert.equal(webCstreamGroup.result, true);
@@ -1062,6 +1096,9 @@ assert.equal(
 );
 const mixedDeletes = mixedFirefoxDash.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
 assert.deepEqual(mixedDeletes.map(([, , options]) => options.headers.Authorization).sort(), ['Bearer synthetic-web-access-token', 'Bearer test'].sort());
+assertPublicManifestUserAgent(mixedFirefoxDash, (target) => target === 'https://example.test/video.m3u8', firefoxUserAgent);
+assertPublicManifestUserAgent(mixedFirefoxDash, (target) => target === 'https://cdn.example.test/chunk.m3u8?sig=123', firefoxUserAgent);
+assertPublicManifestUserAgent(mixedFirefoxDash, (target) => target === 'https://audio.example.test/audio.mpd', undefined);
 assert(!mixedFirefoxDash.requests.some(([target]) => /license|widevine|\.m4s/i.test(target)), 'mixed dry-run avoids media and license requests');
 
 const reverseMixed = await preview(0, false, false, 1, { testAudioHls: true, browser: 'firefox', vstream: 'androidtv', astream: 'web', tsd: false });
@@ -1083,6 +1120,8 @@ assert.equal(
 );
 const reverseDeletes = reverseMixed.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
 assert.deepEqual(reverseDeletes.map(([, , options]) => options.headers.Authorization).sort(), ['Bearer synthetic-web-access-token', 'Bearer test'].sort());
+assertPublicManifestUserAgent(reverseMixed, (target) => target.includes('/v2/manifest/ID0/static/'), undefined);
+assertPublicManifestUserAgent(reverseMixed, (target) => target === 'https://audio.example.test/audio.m3u8', firefoxUserAgent);
 assert(!reverseMixed.requests.some(([target]) => /license|widevine|\.m4s/i.test(target)), 'reverse mixed dry-run avoids media and license requests');
 
 const androidPhoneAndFirefox = await preview(0, false, false, 1, {
@@ -1171,12 +1210,72 @@ for (const { endpoint, browser } of dashRouteCases) {
 	assert.equal(playback[0][2].headers.Authorization, `Bearer ${expectedToken}`);
 	const expectedUa = endpoint === 'androidtv' ? 'SyntheticAndroidTV/1' : endpoint === 'web' ? webProfiles.webAuthProfile(browser, 'darwin').userAgent : 'SyntheticAndroidPhone/1';
 	assert.equal(playback[0][2].headers['User-Agent'], expectedUa);
+	assertPublicManifestUserAgent(dashPreview, (target) => /\.mpd(?:\?|$)/i.test(target), expectedUa);
 	assert(dashPreview.logs.some((entry) => entry.join(' ').includes(`adaptive_${endpoint}_dash_drm`)));
 	const dashDeletes = dashPreview.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
 	assert.equal(dashDeletes.length, 1, `${endpoint}/${browser} releases its one playback token`);
 	assert.equal(dashDeletes[0][2].headers.Authorization, `Bearer ${expectedToken}`);
 	assert.equal(dashDeletes[0][2].headers['User-Agent'], expectedUa);
 	assert(!dashPreview.requests.some(([target]) => /license|widevine|\.m4s|chunk\.m3u8/i.test(target)));
+}
+
+for (const videoEndpoint of ['androidtv', 'android', 'androidtab', 'web']) {
+	for (const audioEndpoint of ['androidtv', 'android', 'androidtab', 'web']) {
+		const browsers = videoEndpoint === 'web' || audioEndpoint === 'web' ? ['firefox', 'chrome'] : ['firefox'];
+		for (const browser of browsers) {
+			const pair = await preview(0, false, false, 1, {
+				testTypedRoutes: true,
+				testNormal: true,
+				testTransfer: true,
+				testDistinctRoleKeys: true,
+				browser,
+				vstream: videoEndpoint,
+				astream: audioEndpoint,
+				dryRun: false,
+				tsd: false
+			});
+			assert.equal(pair.error, undefined, `${videoEndpoint} video / ${audioEndpoint} audio completes normal transfer`);
+			assert.equal(pair.result, true);
+			assert.equal(pair.downloaderInputs.length, 2);
+			assert.equal(pair.decrypterCalls.length, 2);
+			assert.deepEqual(
+				pair.decrypterCalls.map(({ role }) => role),
+				['video', 'audio']
+			);
+			const videoUa = typedUserAgent(videoEndpoint, browser);
+			const audioUa = typedUserAgent(audioEndpoint, browser);
+			assert.deepEqual(
+				pair.downloaderInputs.map(({ output, userAgent }) => [output.includes('.audio.') ? 'audio' : 'video', userAgent]),
+				[
+					['video', videoUa],
+					['audio', audioUa]
+				]
+			);
+			for (const role of ['video', 'audio']) {
+				const call = pair.decrypterCalls.find((item) => item.role === role);
+				const ownKey = `fixture-${role}-kid:fixture-${role}-key`;
+				const otherRole = role === 'video' ? 'audio' : 'video';
+				assert(call.command.includes(`--key ${ownKey}`), `${videoEndpoint}/${audioEndpoint} ${role} decrypts with its own license key`);
+				assert(!call.command.includes(`fixture-${otherRole}-key`), `${videoEndpoint}/${audioEndpoint} ${role} does not receive the other track key`);
+				const transfer = pair.timeline.find((event) => event.kind === 'transfer' && event.role === role);
+				const decryptIndex = pair.timeline.findIndex((event) => event.kind === 'decrypt' && event.role === role);
+				assert(transfer?.ok && pair.timeline.findIndex((event) => event === transfer) < decryptIndex);
+			}
+			const licenses = pair.timeline.filter(({ kind }) => kind === 'license');
+			assert.equal(licenses.length, 2, 'both encrypted roles submit synthetic licenses');
+			for (const role of ['video', 'audio']) {
+				const license = licenses.find((event) => event.responseBody.endsWith(`:${role}`));
+				const ownerEndpoint = role === 'video' ? videoEndpoint : audioEndpoint;
+				assert(license);
+				assert.equal(license.headers['x-cr-content-id'], 'ID0');
+				assert.equal(license.headers['x-cr-video-token'], videoEndpoint === audioEndpoint ? 'video-token' : `${role}-token`);
+				assert.equal(license.headers.Authorization, typedBearer(ownerEndpoint));
+				assert.equal(license.headers['User-Agent'], typedUserAgent(ownerEndpoint, browser));
+			}
+			assertPublicManifestUserAgent(pair, (target) => target.includes('/v2/manifest/ID0/static/'), videoUa);
+			if (videoEndpoint !== audioEndpoint) assertPublicManifestUserAgent(pair, (target) => target === 'https://audio.example.test/audio.mpd', audioUa);
+		}
+	}
 }
 
 for (const endpoint of ['androidtv', 'android', 'androidtab', 'web']) {
@@ -1192,6 +1291,8 @@ for (const endpoint of ['androidtv', 'android', 'androidtab', 'web']) {
 	assert.equal(sharedDeletes.length, 1);
 	const owner = endpoint === 'androidtv' ? 'synthetic-tv-access-token' : endpoint === 'web' ? 'synthetic-web-access-token' : 'synthetic-phone-access-token';
 	assert.equal(sharedDeletes[0][2].headers.Authorization, `Bearer ${owner}`);
+	const ownerUa = endpoint === 'androidtv' ? 'SyntheticAndroidTV/1' : endpoint === 'web' ? webProfiles.webAuthProfile(browser, 'darwin').userAgent : 'SyntheticAndroidPhone/1';
+	assertPublicManifestUserAgent(sharedDash, (target) => /\.mpd(?:\?|$)/i.test(target), ownerUa);
 }
 
 const firefoxOpaqueHls = await preview(0, false, false, 1, {
@@ -1375,6 +1476,12 @@ assert.equal(sharedHlsDownload.downloaderInputs[0].m3u8json.segments[0].uri, 'ht
 assert.equal(sharedHlsDownload.downloaderInputs[1].m3u8json.segments[0].uri, 'https://audio.example.test/group-high.ts?sig=synthetic');
 assert.equal(sharedHlsDownload.downloaderInputs[0].m3u8json.segments[0].key.uri, 'https://cdn.example.test/keys/synthetic.bin');
 assert.equal(sharedHlsDownload.downloaderInputs[1].m3u8json.segments[0].key, undefined, 'clear HLS audio is preserved beside identity AES-128 video');
+assert.deepEqual(
+	sharedHlsDownload.downloaderInputs.map(({ userAgent }) => userAgent),
+	['SyntheticAndroidTV/1', 'SyntheticAndroidTV/1']
+);
+assertPublicManifestUserAgent(sharedHlsDownload, (target) => target === 'https://cdn.example.test/video-high.m3u8?sig=synthetic', 'SyntheticAndroidTV/1');
+assertPublicManifestUserAgent(sharedHlsDownload, (target) => target === 'https://audio.example.test/group-high.m3u8?sig=synthetic', 'SyntheticAndroidTV/1');
 assert.equal(sharedHlsDownload.keyInputs.length, 0);
 assert.equal(sharedHlsDownload.muxInputs.length, 1);
 assert.equal(sharedHlsDownload.muxInputs[0].data[0].type, 'Video');
@@ -1587,6 +1694,16 @@ const mixedDashAudio = hlsVideoDashAudio.downloaderInputs.find((input) => /\.aud
 assert.match(mixedDashAudio?.m3u8json.segments[0].uri ?? '', /&quality=high$/);
 assert(hlsVideoDashAudioPreview.logs.some((entry) => entry.join(' ').includes('https://cdn.example.test/video-low.m3u8?sig=synthetic')));
 assert(hlsVideoDashAudio.downloaderInputs.some((input) => input.m3u8json.segments[0].uri === 'https://cdn.example.test/video-low.ts?sig=synthetic'));
+assert.deepEqual(
+	hlsVideoDashAudio.downloaderInputs.map(({ output, userAgent }) => [output.includes('.audio.') ? 'audio' : 'video', userAgent]),
+	[
+		['video', firefoxUserAgent],
+		['audio', 'SyntheticAndroidTV/1']
+	]
+);
+assertPublicManifestUserAgent(hlsVideoDashAudio, (target) => target === 'https://example.test/video.m3u8', firefoxUserAgent);
+assertPublicManifestUserAgent(hlsVideoDashAudio, (target) => target === 'https://cdn.example.test/video-low.m3u8?sig=synthetic', firefoxUserAgent);
+assertPublicManifestUserAgent(hlsVideoDashAudio, (target) => target === 'https://audio.example.test/audio.mpd', 'SyntheticAndroidTV/1', 2);
 assertMixedMuxHandoff(hlsVideoDashAudio, 'audio-token', firefoxUserAgent);
 assert.equal(hlsVideoDashAudio.timeline.find(({ kind }) => kind === 'license').backend, 'widevine');
 assert(hlsVideoDashAudio.timeline.filter((event) => event.kind === 'DELETE').length >= 2, 'mixed tracks close their independently owned sessions');
@@ -1733,7 +1850,174 @@ const previewedDashSegment = dashVideoHlsAudioPreview.logs.find(([label]) => lab
 const transferredDashVideo = dashVideoHlsAudio.downloaderInputs.find((input) => /\.video(?:\.enc)?\.m4s$/.test(input.output));
 assert.equal(previewedDashSegment, transferredDashVideo.m3u8json.segments[0].uri);
 assert(dashVideoHlsAudio.downloaderInputs.some((input) => input.m3u8json.segments[0].uri === 'https://audio.example.test/rendition.ts?sig=synthetic'));
+assert.deepEqual(
+	dashVideoHlsAudio.downloaderInputs.map(({ output, userAgent }) => [output.includes('.audio.') ? 'audio' : 'video', userAgent]),
+	[
+		['video', 'SyntheticAndroidTV/1'],
+		['audio', firefoxUserAgent]
+	]
+);
+assertPublicManifestUserAgent(dashVideoHlsAudio, (target) => target.includes('/v2/manifest/ID0/static/'), 'SyntheticAndroidTV/1', 2);
+assertPublicManifestUserAgent(dashVideoHlsAudio, (target) => target === 'https://audio.example.test/audio.m3u8', firefoxUserAgent);
+assertPublicManifestUserAgent(dashVideoHlsAudio, (target) => target === 'https://audio.example.test/rendition.m3u8?sig=synthetic', firefoxUserAgent);
 assertMixedMuxHandoff(dashVideoHlsAudio, 'video-token', firefoxUserAgent);
+
+const webVideoPhoneAudio = await preview(0, false, false, 1, {
+	testTypedRoutes: true,
+	testNormal: true,
+	testTransfer: true,
+	testDistinctRoleKeys: true,
+	testHls: true,
+	testDashAudio: true,
+	browser: 'firefox',
+	vstream: 'web',
+	astream: 'android',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'dash',
+	dryRun: false,
+	tsd: false
+});
+assert.equal(webVideoPhoneAudio.result, true);
+assert.equal(webVideoPhoneAudio.downloaderInputs.length, 2);
+assert.deepEqual(
+	webVideoPhoneAudio.downloaderInputs.map(({ output, userAgent }) => [output.includes('.audio.') ? 'audio' : 'video', userAgent]),
+	[
+		['video', firefoxUserAgent],
+		['audio', 'SyntheticAndroidPhone/1']
+	]
+);
+assertPublicManifestUserAgent(webVideoPhoneAudio, (target) => target === 'https://example.test/video.m3u8', firefoxUserAgent);
+assertPublicManifestUserAgent(webVideoPhoneAudio, (target) => target === 'https://cdn.example.test/chunk.m3u8?sig=123', firefoxUserAgent);
+assertPublicManifestUserAgent(webVideoPhoneAudio, (target) => target === 'https://audio.example.test/audio.mpd', 'SyntheticAndroidPhone/1', 2);
+const phoneAudioLicense = webVideoPhoneAudio.timeline.find((event) => event.kind === 'license');
+assert(phoneAudioLicense?.responseBody.endsWith(':audio'));
+assert.equal(phoneAudioLicense.headers.Authorization, 'Bearer synthetic-phone-access-token');
+assert.equal(phoneAudioLicense.headers['User-Agent'], 'SyntheticAndroidPhone/1');
+assert.equal(phoneAudioLicense.headers['x-cr-content-id'], 'ID0');
+assert.equal(phoneAudioLicense.headers['x-cr-video-token'], 'audio-token');
+assert(webVideoPhoneAudio.decrypterCalls.find(({ role }) => role === 'audio')?.command.includes('--key fixture-audio-kid:fixture-audio-key'));
+
+const phoneVideoWebAudio = await preview(0, false, false, 1, {
+	testTypedRoutes: true,
+	testNormal: true,
+	testTransfer: true,
+	testDistinctRoleKeys: true,
+	testAudioHlsGroup: true,
+	browser: 'firefox',
+	vstream: 'android',
+	astream: 'web',
+	videoManifestFormat: 'dash',
+	audioManifestFormat: 'hls-group',
+	dryRun: false,
+	tsd: false
+});
+assert.equal(phoneVideoWebAudio.result, true);
+assert.equal(phoneVideoWebAudio.downloaderInputs.length, 2);
+assert.deepEqual(
+	phoneVideoWebAudio.downloaderInputs.map(({ output, userAgent }) => [output.includes('.audio.') ? 'audio' : 'video', userAgent]),
+	[
+		['video', 'SyntheticAndroidPhone/1'],
+		['audio', firefoxUserAgent]
+	]
+);
+assertPublicManifestUserAgent(phoneVideoWebAudio, (target) => target.includes('/v2/manifest/ID0/static/'), 'SyntheticAndroidPhone/1', 2);
+assertPublicManifestUserAgent(phoneVideoWebAudio, (target) => target === 'https://audio.example.test/audio.m3u8', firefoxUserAgent);
+assertPublicManifestUserAgent(phoneVideoWebAudio, (target) => target === 'https://audio.example.test/rendition.m3u8?sig=synthetic', firefoxUserAgent);
+const phoneVideoLicense = phoneVideoWebAudio.timeline.find((event) => event.kind === 'license');
+assert(phoneVideoLicense?.responseBody.endsWith(':video'));
+assert.equal(phoneVideoLicense.headers.Authorization, 'Bearer synthetic-phone-access-token');
+assert.equal(phoneVideoLicense.headers['User-Agent'], 'SyntheticAndroidPhone/1');
+assert.equal(phoneVideoLicense.headers['x-cr-content-id'], 'ID0');
+assert.equal(phoneVideoLicense.headers['x-cr-video-token'], 'video-token');
+assert(phoneVideoWebAudio.decrypterCalls.find(({ role }) => role === 'video')?.command.includes('--key fixture-video-kid:fixture-video-key'));
+
+const resetMixedOwnership = await preview(0, false, false, 1, {
+	testTypedRoutes: true,
+	testNormal: true,
+	testTransfer: true,
+	testDistinctRoleKeys: true,
+	browser: 'firefox',
+	vstream: 'web',
+	astream: 'android',
+	dryRun: false,
+	tsd: true,
+	videoManifestFormat: 'dash',
+	audioManifestFormat: 'dash'
+});
+assert.equal(resetMixedOwnership.result, true);
+const accountSnapshots = resetMixedOwnership.requests.filter(([target, method]) => target === 'https://example.test/sessions' && method !== 'DELETE');
+assert.equal(accountSnapshots.length, 2, 'preflight takes one session snapshot and rechecks it after the account-wide reset');
+const accountStatusRequests = resetMixedOwnership.requests.filter(
+	([target]) => target === 'https://example.test/me' || target.includes('/subs/v1/subscriptions/') || target === 'https://example.test/sessions'
+);
+assert.equal(accountStatusRequests.length, 4, 'account status, benefits, snapshot, and recheck all use the selected actor');
+const accountResetDelete = resetMixedOwnership.requests.filter(([target, method]) => method === 'DELETE' && target.endsWith('/old/old-token'));
+assert.equal(accountResetDelete.length, 1, 'the preflight snapshot session is deleted once');
+for (const [, , options] of [...accountStatusRequests, ...accountResetDelete]) {
+	assert.equal(options.headers.Authorization, 'Bearer synthetic-web-access-token');
+	assert.equal(options.headers['User-Agent'], firefoxUserAgent, 'account-wide status, snapshot, reset, and recheck stay with the selected web actor');
+}
+const snapshotIndexes = resetMixedOwnership.requests.flatMap(([target, method], index) => (target === 'https://example.test/sessions' && method !== 'DELETE' ? [index] : []));
+const resetIndex = resetMixedOwnership.requests.findIndex(([target, method]) => method === 'DELETE' && target.endsWith('/old/old-token'));
+assert(snapshotIndexes[0] < resetIndex && resetIndex < snapshotIndexes[1], 'the account-wide snapshot is rechecked after its DELETE');
+const webVideoCleanup = resetMixedOwnership.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/video-token'));
+const phoneAudioCleanup = resetMixedOwnership.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));
+assert(webVideoCleanup && phoneAudioCleanup, 'video and audio playback tokens retain their own cleanup operations');
+assert.equal(webVideoCleanup[2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(webVideoCleanup[2].headers['User-Agent'], firefoxUserAgent);
+assert.equal(phoneAudioCleanup[2].headers.Authorization, 'Bearer synthetic-phone-access-token');
+assert.equal(phoneAudioCleanup[2].headers['User-Agent'], 'SyntheticAndroidPhone/1');
+
+async function assertTsdActorOwnership(videoEndpoint, audioEndpoint, spareCapacity) {
+	const run = await preview(0, false, false, 1, {
+		testTypedRoutes: true,
+		testNormal: true,
+		testTransfer: true,
+		testDistinctRoleKeys: true,
+		testSpareCapacity: spareCapacity,
+		browser: 'firefox',
+		vstream: videoEndpoint,
+		astream: audioEndpoint,
+		dryRun: false,
+		tsd: true,
+		videoManifestFormat: 'dash',
+		audioManifestFormat: 'dash'
+	});
+	assert.equal(run.result, true, `${videoEndpoint} video / ${audioEndpoint} audio completes with TSD`);
+	const actorBearer = typedBearer(videoEndpoint);
+	const actorUserAgent = typedUserAgent(videoEndpoint);
+	const audioBearer = typedBearer(audioEndpoint);
+	const audioUserAgent = typedUserAgent(audioEndpoint);
+	const snapshots = run.requests.filter(([target, method]) => target === 'https://example.test/sessions' && method !== 'DELETE');
+	assert.equal(snapshots.length, spareCapacity ? 1 : 2, 'capacity reset rechecks only when it deletes the at-capacity snapshot');
+	const resetDeletes = run.requests.filter(([target, method]) => method === 'DELETE' && target.endsWith('/old/old-token'));
+	assert.equal(resetDeletes.length, spareCapacity ? 0 : 1, spareCapacity ? 'a spare slot skips account reset' : 'an at-capacity account snapshot is reset');
+	const statusRequests = run.requests.filter(
+		([target]) => target === 'https://example.test/me' || target.includes('/subs/v1/subscriptions/') || target === 'https://example.test/sessions'
+	);
+	assert.equal(statusRequests.length, spareCapacity ? 3 : 4);
+	for (const [, , options] of [...statusRequests, ...resetDeletes]) {
+		assert.equal(options.headers.Authorization, actorBearer);
+		assert.equal(options.headers['User-Agent'], actorUserAgent, 'capacity reads and reset use the video actor selected for the account');
+	}
+	const videoCleanup = run.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/video-token'));
+	const audioCleanup = run.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));
+	assert(videoCleanup && audioCleanup);
+	assert.equal(videoCleanup[2].headers.Authorization, actorBearer);
+	assert.equal(videoCleanup[2].headers['User-Agent'], actorUserAgent);
+	assert.equal(audioCleanup[2].headers.Authorization, audioBearer);
+	assert.equal(audioCleanup[2].headers['User-Agent'], audioUserAgent);
+}
+
+for (const [videoEndpoint, audioEndpoint, spareCapacity] of [
+	['web', 'android', true],
+	['android', 'web', false],
+	['android', 'web', true],
+	['androidtv', 'web', false],
+	['androidtv', 'web', true]
+]) {
+	await assertTsdActorOwnership(videoEndpoint, audioEndpoint, spareCapacity);
+}
 
 function assertFairPlayAfterSelection(run, role, playlistUrl) {
 	const lines = run.logs.map((entry) => entry.join(' '));
@@ -1800,6 +2084,7 @@ function assertMixedMuxHandoff(run, dashPlaybackToken, subtitleUserAgent) {
 	assert.equal(license[0].headers['x-cr-content-id'], 'ID0');
 	assert.equal(license[0].headers['x-cr-video-token'], dashPlaybackToken);
 	assert.equal(license[0].headers.Authorization, 'Bearer synthetic-tv-access-token');
+	assert.equal(license[0].headers['User-Agent'], 'SyntheticAndroidTV/1', 'license request uses the DASH track owner User-Agent');
 	const licensedTrack = dashPlaybackToken === 'audio-token' ? 1 : 0;
 	assert(run.timeline.indexOf(license[0]) < transferIndices[licensedTrack]);
 	assert(transferIndices[1] < subtitleIndex && subtitleIndex < muxIndex && muxIndex < archiveIndex);

@@ -83,7 +83,7 @@ const deps = {
 	'./modules/module.cfg-loader': { workingDir: '/synthetic', loadCRSessions: () => ({ sessions: savedSessions }) },
 	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet', web: 'web' } },
 	'./modules/module.crunchy-cli-auth': { crunchyLoginInstruction: (command) => command },
-	'./modules/module.crunchy-phone-auth': { savedWebAuthProfile: () => ({ browser: 'chrome' }) },
+	'./modules/module.crunchy-phone-auth': { phoneUserAgent: (session) => session.device_user_agent, savedWebAuthProfile: () => ({ browser: 'chrome' }) },
 	'./modules/module.crunchy-session-store': {
 		crunchySessionSlot: (session) => ({ android: 'android', device: 'androidtv', web: 'web' })[session.auth_type] ?? 'legacy'
 	},

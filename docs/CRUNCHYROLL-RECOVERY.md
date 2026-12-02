@@ -74,6 +74,8 @@ These commands download episode 1 with a capacity check. Replace `SEASON_ID` wit
 
 </details>
 
+During an episode, account-capacity checks use the selected video session, or the audio session for an audio-only run. Standalone `--tsd` uses the active saved login. Account checks, the reset and its verification use that same login. Ordinary playback cleanup uses the session that acquired each track.
+
 If a complete, validated account snapshot shows the capacity is full, AniDL may close the sessions in that snapshot and verify capacity again before continuing. A command can perform at most one account-wide clear, including when processing several episodes or archive entries.
 
 With capacity available, AniDL continues without clearing sessions. When it cannot establish the initial capacity, it continues without clearing. After an intervention, failed or uncertain cleanup or an unknown or still-full verification stops that attempt. If the one-clear allowance has already been used and capacity is full, AniDL waits for a slot instead of clearing again.

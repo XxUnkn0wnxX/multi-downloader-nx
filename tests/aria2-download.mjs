@@ -310,7 +310,7 @@ try {
 	const interrupted = path.join(work, 'encrypted-interrupted');
 	const uninterrupted = path.join(work, 'encrypted-uninterrupted');
 	failOn = '/aes1';
-	const encryptedOptions = { threads: 1, retries: 1, m3u8json: aesPlaylist };
+	const encryptedOptions = { threads: 1, retries: 1, m3u8json: aesPlaylist, userAgent: suppliedUserAgent };
 	assert.equal((await download(interrupted, encryptedOptions)).ok, false);
 	assert.equal(receipt(interrupted).completed, 1);
 	failOn = undefined;
@@ -319,6 +319,11 @@ try {
 	assert.equal(fs.readFileSync(interrupted, 'utf8'), 'aes0 authenticated test bytesaes1 authenticated test bytes');
 	assert.deepEqual(fs.readFileSync(interrupted), fs.readFileSync(uninterrupted));
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/key' && !mediaHttp1));
+	assert(
+		nativeRequests
+			.filter(({ uri: requestUri }) => new URL(requestUri).pathname === '/key')
+			.every(({ headers }) => headers['User-Agent'] === suppliedUserAgent && !headers.Authorization)
+	);
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/aes0' && mediaHttp1));
 	const parsedAes = parseHlsTransferPlaylist(
 		'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1234\n#EXT-X-KEY:METHOD=AES-128,URI="key"\n#EXTINF:4,\naes0\n#EXTINF:4,\naes1\n#EXT-X-ENDLIST\n',

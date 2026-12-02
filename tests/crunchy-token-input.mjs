@@ -86,6 +86,7 @@ try {
 		savedWebAuthProfile: phoneAuth.savedWebAuthProfile,
 		loginWithPhone: async () => undefined,
 		readCrunchyWebCookies: async () => undefined,
+		phoneUserAgent: phoneAuth.phoneUserAgent,
 		refreshPhoneToken: phoneAuth.refreshPhoneToken,
 		PHONE_RUNTIME_ERROR: phoneAuth.PHONE_RUNTIME_ERROR,
 		PHONE_CLIENT_REQUIRED: phoneAuth.PHONE_CLIENT_REQUIRED,
@@ -2960,6 +2961,8 @@ try {
 		cfg.saveCRTokenAtomic = (token) => (saved.push(token), true);
 		const current = new Date(Date.now() + 60_000).toISOString();
 		const slots = ['androidtv', 'android', 'web'];
+		const browser = phoneAuth.webAuthProfile('chrome', 'darwin');
+		const agents = { androidtv: 'FixtureTV/2', android: 'FixturePhone/3', web: browser.userAgent };
 		const labels = ['Android TV', 'Android phone', 'Browser cookie'];
 		const sessions = Object.fromEntries(
 			slots.map((slot, index) => [
@@ -2969,6 +2972,7 @@ try {
 					account_id: 'fixture-account',
 					device_id: slot,
 					device_type: slot,
+					...(slot === 'web' ? { web_auth_profile: browser } : { device_user_agent: agents[slot] }),
 					device_name: slot,
 					access_token: 'old-' + slot,
 					refresh_token: 'refresh-' + slot,
@@ -2996,6 +3000,7 @@ try {
 					if (url === 'profile') {
 						const slot = options.headers.Authorization.replace('Bearer new-', '');
 						assert(slots.includes(slot));
+						assert.equal(options.headers['User-Agent'], agents[slot]);
 						calls.push('profile:' + slot);
 						assert.equal(options.skipErrorBody, true);
 						return { ok: true, res: Response.json({ username: 'fixture-private-profile', account_id: 'fixture-account' }) };
@@ -3003,6 +3008,7 @@ try {
 					assert.equal(options.method, 'POST');
 					const slot = new URLSearchParams(options.body).get('device_id');
 					assert(slots.includes(slot));
+					assert.equal(options.headers['User-Agent'], agents[slot]);
 					calls.push('refresh:' + slot);
 					if (scenario === 'http1') return { ok: false, error: Object.assign(new Error('HTTP/2 is required'), { name: 'AuthHttp2RequiredError' }) };
 					let status = 200;
@@ -3062,8 +3068,21 @@ try {
 				if (scenario === 'unreadable') assert(summary.every((line) => line.endsWith('Unverified (cannot read saved sign-ins)')));
 				assert.equal(service.token, sessions.web);
 				assert.equal(saved.length - savedBefore, scenario === 'valid' ? 3 : scenario === 'rejected' ? 1 : 0);
+				for (const refreshed of saved.slice(savedBefore)) {
+					assert.equal(refreshed.web_auth_profile?.userAgent ?? refreshed.device_user_agent, agents[refreshed.device_id]);
+				}
 				assert.equal(logs.filter(([, line]) => line.startsWith('Refreshing Crunchyroll ')).length, calls.filter((call) => call.startsWith('refresh:')).length);
 				assert(!logs.some(([, line]) => /fixture-private|old-(?:android|web)|refresh-(?:android|web)/.test(line)));
+				if (scenario === 'valid') {
+					calls.length = 0;
+					for (const slot of slots) {
+						const owner = { slot, endpoint: slot, session: { ...sessions[slot], expires: 0 } };
+						assert.equal(await service.verifyPlaybackOwner(owner, 'Video'), true);
+						assert.equal(owner.session.access_token, 'new-' + slot);
+						assert.equal(service.playbackHeaders(owner).headers['User-Agent'], agents[slot]);
+					}
+					assert.deepEqual(calls, expectedCalls.valid, 'automatic track refresh and profile checks use the same three distinct identities');
+				}
 			}
 		} finally {
 			cfg.loadCRSessions = originalLoad;
@@ -3508,6 +3527,27 @@ try {
 			await assert.rejects(pending, /fixture interrupted/);
 		} finally {
 			Object.assign(cfg, { loadCRSessions, saveRefreshedCRToken, withCRTokenRefreshLock });
+		}
+	});
+	await test('an in-flight web track cannot adopt a different browser from the same account and device', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLoad = cfg.loadCRSessions;
+		const { service, calls } = makeService({});
+		const web = { auth_type: 'web', account_id: 'fixture-account', device_id: 'fixture-web-device', access_token: 'expired', refresh_token: 'old', expires: 0 };
+		const session = { ...web, web_auth_profile: phoneAuth.webAuthProfile('chrome', 'win32') };
+		const owner = { slot: 'web', endpoint: 'web', session };
+		const rotated = { ...session, access_token: 'fresh', refresh_token: 'rotated', expires: Date.now() + 300000 };
+		try {
+			cfg.loadCRSessions = () => ({ sessions: { web: { ...rotated, web_auth_profile: phoneAuth.webAuthProfile('firefox', 'win32') } } });
+			assert.equal(await service.refreshPlaybackOwner(owner), false);
+			assert.equal(owner.session, session);
+			cfg.loadCRSessions = () => ({ sessions: { web: rotated } });
+			assert.equal(await service.refreshPlaybackOwner(owner), true);
+			assert.equal(owner.session.access_token, rotated.access_token);
+			assert.equal(owner.session.web_auth_profile.userAgent, session.web_auth_profile.userAgent);
+			assert.equal(calls.length, 0);
+		} finally {
+			cfg.loadCRSessions = originalLoad;
 		}
 	});
 	await test('cancelled discovery retains a rotated credential and skips further requests', async () => {
@@ -4273,7 +4313,7 @@ try {
 		service.signedCms = {};
 		service.cfg.bin = { ffmpeg: 'ffmpeg' };
 		api.basic_auth_token = Buffer.from('client:secret').toString('base64');
-		api.crunchyDefHeader = { 'User-Agent': 'legacy agent' };
+		api.crunchyDefHeader = { 'User-Agent': 'legacy agent', Cookie: 'legacy=fixture-only' };
 		let persisted;
 		stubs['./modules/module.cfg-loader'].saveCRTokenAtomic = (token) => {
 			persisted = { ...token };
@@ -4313,6 +4353,11 @@ try {
 		assert.equal(playback.options.requireHttp2, undefined);
 		assert(playback.url.includes('/play?queue=0'));
 		assert.equal(playback.options.headers['User-Agent'], deviceUA);
+		assert(
+			calls.every(({ options }) => options.headers.Cookie === undefined),
+			'TV refresh, account checks and playback omit legacy cookies'
+		);
+		assert.equal(api.crunchyDefHeader.Cookie, 'legacy=fixture-only');
 	});
 	await test('legacy native and web refresh keep their endpoints and user agents', async () => {
 		const previous = { ...api };

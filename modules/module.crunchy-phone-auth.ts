@@ -16,7 +16,6 @@ export { PHONE_RUNTIME_ERROR } from './module.crunchy-phone-runtime';
 const ssoOrigin = 'https://sso.crunchyroll.com';
 const callbackPath = '/android/oauth-callback';
 const inputTimeoutMs = 10 * 60_000;
-const userAgent = 'Crunchyroll/3.130.2 Android/16 okhttp/5.3.2';
 const browserDevicePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const PHONE_CLIENT_REQUIRED =
@@ -34,6 +33,10 @@ export type WebAuthProfile = { browser: WebBrowser | 'safari'; platform: WebPlat
 export const WEB_PROFILE_INVALID = 'Unrecognized saved Crunchyroll web profile. Check its deviceType and User-Agent, or sign in again with --device web.';
 const browserNames = { firefox: 'Firefox', chrome: 'Chrome', safari: 'Safari' };
 const platformNames = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+
+export function phoneUserAgent(session: CrunchySession): string {
+	return typeof session.device_user_agent === 'string' && session.device_user_agent ? session.device_user_agent : 'Crunchyroll/3.130.2 Android/16 okhttp/5.3.2';
+}
 
 export function webAuthProfile(browser: WebBrowser, platform = process.platform, arch = process.arch): WebAuthProfile {
 	if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error(`Cannot create a ${browser} web profile on ${platform}.`);
@@ -170,6 +173,7 @@ async function exchangePhoneToken(
 	onRejected?: () => void,
 	onResponse?: FetchParams['onResponse']
 ): Promise<CrunchySession | undefined> {
+	const userAgent = phoneUserAgent(device);
 	const form = new URLSearchParams({
 		...fields,
 		scope: 'offline_access',

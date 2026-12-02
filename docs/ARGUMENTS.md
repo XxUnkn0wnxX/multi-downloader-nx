@@ -519,7 +519,7 @@ Select the audio endpoint independently of the video endpoint. Use `web` for the
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --tsd` | `boolean` | `No` | `—` | `false` | `tsd: ` |
 
-Before each episode, assess account playback capacity and clear the validated session list only when full and the command clear allowance is available. Finish all planned deletions and fresh verification before resuming below the API-derived account limit. Explicit standalone --tsd force-clears listed sessions and requires verified zero. For qualifying playback refusals, actual TSD intervention uses bounded recovery instead of ordinary retry tiers for that unresolved acquisition group; otherwise ordinary recovery remains available. This does not log out and may not clear a rate limit. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).
+Before each episode, check account capacity with the selected video session, or the audio session for audio-only work. Clear the validated session list only when full and the command clear allowance is available. Finish all planned deletions and fresh verification before resuming below the API-derived account limit. Explicit standalone --tsd uses the active login to clear listed sessions and requires verified zero. For qualifying playback refusals, actual TSD intervention uses bounded recovery instead of ordinary retry tiers for that unresolved acquisition group; otherwise ordinary recovery remains available. This does not log out and may not clear a rate limit. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).
 #### `--hslang`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |

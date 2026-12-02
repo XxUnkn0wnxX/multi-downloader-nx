@@ -3378,6 +3378,33 @@ for (const [reason, tsd] of [
 	assert(!mediaLogs.some((line) => String(line[0]).startsWith('Closed ')));
 	service.refreshToken = savedRefresh;
 	service.token = { access_token: 'synthetic', refresh_token: 'synthetic-refresh' };
+	const initialToken = service.token;
+	const stubbedHeaders = service.deviceHeaders;
+	delete service.deviceHeaders;
+	const browser = mediaDeps['./modules/module.crunchy-phone-auth'].webAuthProfile('chrome', 'darwin');
+	for (const [identity, agent] of [
+		[{ auth_type: 'device', device_user_agent: 'FixtureTV/1' }, 'FixtureTV/1'],
+		[{ auth_type: 'android', device_user_agent: 'FixturePhone/1' }, 'FixturePhone/1'],
+		[{ auth_type: 'web', web_auth_profile: browser }, browser.userAgent]
+	]) {
+		service.token = { ...initialToken, ...identity, access_token: 'fixture-' + identity.auth_type };
+		const requests = [];
+		service.req = {
+			argv: {},
+			getData: async (_url, options) => {
+				requests.push(options.method ?? 'GET');
+				assert.equal(options.headers.Authorization, 'Bearer ' + service.token.access_token);
+				assert.equal(options.headers['User-Agent'], agent);
+				if (options.method === 'DELETE') return { ok: true, res: { status: 204 } };
+				return { ok: true, res: { json: async () => ({ items: requests.length === 1 ? [{ contentId: 'fixture-content', token: 'fixture-token' }] : [] }) } };
+			}
+		};
+		process.exitCode = undefined;
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(requests, ['GET', 'DELETE', 'GET']);
+	}
+	service.token = initialToken;
+	service.deviceHeaders = stubbedHeaders;
 	for (const [remaining, failure, expected] of [
 		[0, false, true],
 		[1, false, false],
@@ -4703,6 +4730,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					assert.equal(call.headers['x-cr-content-id'], lease.guid);
 					assert.equal(call.headers['x-cr-video-token'], lease.token);
 					assert.equal(call.headers.Authorization, 'Bearer fake-phone-bearer');
+					assert.equal(call.headers['User-Agent'], phone.device_user_agent);
+					assert.equal(downloads[i].userAgent, phone.device_user_agent);
 					assert.equal(call.url, 'https://www.example.test/license/v1/download/license/widevine');
 					assert.equal(call.backup, 'https://license.example.test/v1/download/license/widevine');
 					assert.ok(call.signal);
