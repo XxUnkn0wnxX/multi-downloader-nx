@@ -813,7 +813,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'debug',
 		group: 'debug',
 		describe: 'Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output (which may include tokens).',
-		docDescribe: 'Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output. In console and file logs, saved Crunchyroll and HIDIVE user access and refresh tokens show only their last four characters after `****`. Tokens of four characters or fewer show only `****`. Other request details and URLs can still contain sensitive information.',
+		docDescribe:
+			'Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output. In console and file logs, saved Crunchyroll and HIDIVE user access and refresh tokens show only their last four characters after `****`. Tokens of four characters or fewer show only `****`. Other request details and URLs can still contain sensitive information.',
 		service: ['all'],
 		type: 'boolean',
 		usage: '',

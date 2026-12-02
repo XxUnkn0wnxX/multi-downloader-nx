@@ -5972,7 +5972,7 @@ export default class Crunchy implements ServiceClass {
 			}
 		}
 		if (offlineSignal?.aborted) return undefined;
-		const previewFont = options.dryRun && !dlFailed && previewConvertedSubtitle ? options.fontName as Font | undefined : undefined;
+		const previewFont = options.dryRun && !dlFailed && previewConvertedSubtitle ? (options.fontName as Font | undefined) : undefined;
 		if (previewFont) console.info('Selected subtitle font:', previewFont);
 		return {
 			error: dlFailed,

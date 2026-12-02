@@ -795,7 +795,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 			if (isVideoPlayback || isAudioPlayback) {
 				if (refusals[0]?.track === (isAudioPlayback ? 'audio' : 'video')) {
 					oldSessionActive = refusals.shift().full;
-					return { ok: false, res: new Response(JSON.stringify({ error: 4294, reason: 'Too many requests' }), { status: 429 }) };
+					return { ok: false, res: new globalThis.Response(JSON.stringify({ error: 4294, reason: 'Too many requests' }), { status: 429 }) };
 				}
 				const audioOnlyPreview = extraOptions.testGlobalAudioPass && isVideoPlayback;
 				if (isAudioPlayback || audioOnlyPreview) currentAudioId = target.match(/\/v3\/(ID\d+)\//)?.[1] ?? target.match(/\/playback\/v3\/(ID\d+)\//)?.[1] ?? '';
