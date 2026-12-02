@@ -278,6 +278,32 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		assert(debugMessages.some((line) => line.includes('blocked before dispatch')));
 		debugMessages.length = 0;
 		argv.offlineLic = false;
+		for (const quietDebug of [true, false]) {
+			const standalone = await traceReq.getData(`https://localhost:${h2Port}/v1/token/fixture-content/opaque%2Fsynthetic-session?quality=1080&variant=en`, {
+				method: 'DELETE',
+				quietDebug,
+				traceHttp: true,
+				headers: {
+					Authorization: 'Bearer synthetic-auth',
+					Cookie: 'cookie=synthetic-cookie',
+					'User-Agent': 'FixtureAndroidTV/1'
+				},
+				signal: AbortSignal.timeout(4000)
+			});
+			assert.equal(standalone.ok, true);
+			await standalone.res.text();
+			const traces = debugMessages.filter((line) => line.includes('[HTTP #'));
+			assert.equal(traces.length, 2);
+			assert.equal(
+				debugMessages.some((line) => line.includes('FETCH OPTIONS')),
+				!quietDebug
+			);
+			assert(traces[0].includes('/v1/token/fixture-content/opaque%2Fsynthetic-session?quality=1080&variant=en'));
+			assert.match(traces[0], /user-agent: FixtureAndroidTV\/1/);
+			assert.match(traces[1], /← HTTP 200/);
+			assert(traces.every((line) => !/synthetic-(?:auth|cookie)/.test(line)));
+			debugMessages.length = 0;
+		}
 		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
 		assert.equal(debugMessages.length, 0, 'the experimental trace requires both flags');
 		output.log('ok - strict HTTP/2 auth and HTTP/1.1 media transport, direct and CONNECT');

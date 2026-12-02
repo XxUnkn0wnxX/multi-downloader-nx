@@ -151,6 +151,7 @@ try {
 	const { loadBinCfg } = compile(
 		'module.cfg-loader.ts',
 		{
+			'./module.log-mask': { registerLogCredentials() {} },
 			'./module.working-dir': { workingDir: work },
 			'./log': { console: output },
 			'./module.crunchy-session-store': {},

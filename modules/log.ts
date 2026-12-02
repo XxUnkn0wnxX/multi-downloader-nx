@@ -4,6 +4,8 @@ import { workingDir } from './module.working-dir';
 import log4js from 'log4js';
 import { cliServices } from './module.args';
 import { leadingCliService } from './module.crunchy-cli-auth';
+import { format } from 'node:util';
+import { maskLogCredentials } from './module.log-mask';
 
 const service = process.env.isGUI === 'true' ? undefined : leadingCliService(process.argv.slice(2));
 const logFolder = path.join(workingDir, 'logs', service && cliServices.includes(service) ? service : '');
@@ -33,8 +35,9 @@ const makeLogger = () => {
 				type: 'console',
 				layout: {
 					type: 'pattern',
-					pattern: process.env.isGUI === 'true' ? '%[%x{info}%m%]' : '%x{info}%m',
+					pattern: process.env.isGUI === 'true' ? '%[%x{info}%x{message}%]' : '%x{info}%x{message}',
 					tokens: {
+						message: (ev) => maskLogCredentials(format(...ev.data)),
 						info: (ev) => {
 							return ev.level.levelStr === 'INFO' ? '' : `[${ev.level.levelStr}] `;
 						}
@@ -46,8 +49,9 @@ const makeLogger = () => {
 				filename: latest,
 				layout: {
 					type: 'pattern',
-					pattern: '%x{info}%m',
+					pattern: '%x{info}%x{message}',
 					tokens: {
+						message: (ev) => maskLogCredentials(format(...ev.data)),
 						info: (ev) => {
 							return ev.level.levelStr === 'INFO' ? '' : `[${ev.level.levelStr}] `;
 						}

@@ -255,6 +255,7 @@ export default class Hidive implements ServiceClass {
 			useProxy: options.useProxy,
 			// The request headers, body and provider error text can contain credentials.
 			quietDebug: true,
+			traceHttp: true,
 			...(renewsSession ? { requireHttp2: true, signal: AbortSignal.timeout(15_000) } : {})
 		};
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
@@ -491,13 +492,13 @@ export default class Hidive implements ServiceClass {
 
 	private async getEpisodePlayback(episode: NewHidiveEpisode): Promise<NewHidivePlayback | undefined> {
 		if (!episode.playerUrlCallback) return;
-		let result = await this.req.getData(episode.playerUrlCallback, { quietDebug: true });
+		let result = await this.req.getData(episode.playerUrlCallback, { quietDebug: true, traceHttp: true });
 		if (isUnauthorized(result)) {
 			console.warn('HIDIVE playback authorization expired. Requesting a fresh playback link in 1 second.');
 			await delay(1000);
 			const renewed = await this.getEpisodeData(episode.id);
 			if (renewed?.id !== episode.id || !renewed.playerUrlCallback) return;
-			result = await this.req.getData(renewed.playerUrlCallback, { quietDebug: true });
+			result = await this.req.getData(renewed.playerUrlCallback, { quietDebug: true, traceHttp: true });
 		}
 		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidivePlayback;
 	}

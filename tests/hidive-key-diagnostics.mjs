@@ -99,6 +99,7 @@ for (const [status, body] of [
 	assert.equal((await f.service.apiReq('/v2/login', { password: 'synthetic-password' })).ok, false);
 	assert(!f.logs.includes(notice), `HTTP ${status} must not be classified as a bad key`);
 	assert.equal(f.requests[0].quietDebug, true);
+	assert.equal(f.requests[0].traceHttp, true);
 	assert(secrets.every((secret) => !f.logs.join('\n').includes(secret)));
 }
 for (const body of ['{"code":"invalid_api_key"}', '{"error":"invalid_api_key"}', '{"error":{"code":"invalid_api_key"}}']) {
@@ -127,7 +128,7 @@ for (const body of ['{"message":"invalid_api_key"}', '{"code":"invalid_session",
 	const f = fixture(key, [expired(), renewed(), failure(403, 'synthetic-api-key synthetic-password')]);
 	assert.equal((await f.service.apiReq('/v4/example', '', 'auth', 'GET')).ok, false);
 	assert.deepEqual(paths(f), [season, refresh, season]);
-	assert(f.requests.every((request) => request.quietDebug));
+	assert(f.requests.every((request) => request.quietDebug && request.traceHttp));
 	assert(!f.logs.includes(notice));
 	assert(secrets.every((secret) => !f.logs.join('\n').includes(secret)));
 }

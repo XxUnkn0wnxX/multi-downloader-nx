@@ -1390,6 +1390,7 @@ const mediaDeps = {
 			drm_widevine: 'https://license.example.test/streaming',
 			drm_widevine_offline: 'https://www.example.test/license/v1/download/license/widevine',
 			drm_widevine_offline_backup: 'https://license.example.test/v1/download/license/widevine',
+			cms_auth: 'https://api.example.test/cms-auth',
 			me: 'https://api.example.test/me',
 			streaming_sessions: 'https://api.example.test/sessions',
 			subscription_benefits: (id) => 'https://api.example.test/subs/v1/subscriptions/' + encodeURIComponent(id) + '/benefits',
@@ -3382,28 +3383,121 @@ for (const [reason, tsd] of [
 	const initialToken = service.token;
 	const stubbedHeaders = service.deviceHeaders;
 	delete service.deviceHeaders;
-	const browser = mediaDeps['./modules/module.crunchy-phone-auth'].webAuthProfile('chrome', 'darwin');
-	for (const [identity, agent] of [
-		[{ auth_type: 'device', device_user_agent: 'FixtureTV/1' }, 'FixtureTV/1'],
-		[{ auth_type: 'android', device_user_agent: 'FixturePhone/1' }, 'FixturePhone/1'],
-		[{ auth_type: 'web', web_auth_profile: browser }, browser.userAgent]
-	]) {
-		service.token = { ...initialToken, ...identity, access_token: 'fixture-' + identity.auth_type };
+	const webAuth = mediaDeps['./modules/module.crunchy-phone-auth'];
+	const { api, domain } = mediaDeps['./modules/module.api-urls'];
+	const originalCms = service.signedCms;
+	const originalStoredRefresh = service.refreshStoredSession;
+	service.refreshToken = Crunchy.prototype.refreshToken;
+	cliArgs.debug = true;
+	const runTsd = async (agent, bearer) => {
 		const requests = [];
+		let listed = false;
+		const closeUrl = domain.cr_playback + '/v1/token/fixture-content/opaque%2Ffixture%2Btoken';
+		service.signedCms = undefined;
 		service.req = {
-			argv: {},
-			getData: async (_url, options) => {
-				requests.push(options.method ?? 'GET');
-				assert.equal(options.headers.Authorization, 'Bearer ' + service.token.access_token);
+			argv: { debug: true },
+			getData: async (url, options) => {
+				assert.equal(options.headers.Authorization, 'Bearer ' + bearer);
 				assert.equal(options.headers['User-Agent'], agent);
-				if (options.method === 'DELETE') return { ok: true, res: { status: 204 } };
-				return { ok: true, res: { json: async () => ({ items: requests.length === 1 ? [{ contentId: 'fixture-content', token: 'fixture-token' }] : [] }) } };
+				if (url === api.cms_auth) {
+					assert.equal(options.quietDebug, service.token.auth_type === 'android', 'preserve the existing per-client CMS debug setting');
+				} else {
+					assert.equal(options.traceHttp, true, 'standalone debug traces the list, close and verification');
+					assert.equal(options.quietDebug, undefined, 'standalone keeps the existing verbose fetch dump');
+				}
+				const method = options.method ?? 'GET';
+				requests.push([method, url]);
+				if (url === api.cms_auth) return { ok: true, res: Response.json({ cms_web: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } }) };
+				if (method === 'DELETE') return { ok: true, res: { status: 204 } };
+				const items = listed ? [] : [{ contentId: 'fixture-content', token: 'opaque/fixture+token' }];
+				listed = true;
+				return { ok: true, res: Response.json({ items }) };
 			}
 		};
 		process.exitCode = undefined;
 		assert.equal(await service.cli(), true);
-		assert.deepEqual(requests, ['GET', 'DELETE', 'GET']);
+		assert.deepEqual(requests, [
+			['GET', api.cms_auth],
+			['GET', api.streaming_sessions],
+			['DELETE', closeUrl],
+			['GET', api.streaming_sessions]
+		]);
+	};
+	const browserCases = ['chrome', 'firefox'].map((browserName) => {
+		const profile = webAuth.webAuthProfile(browserName, 'darwin');
+		return [{ auth_type: 'web', web_auth_profile: profile }, profile.userAgent];
+	});
+	for (const [identity, agent] of [
+		[{ auth_type: 'device', device_user_agent: 'FixtureTV/1' }, 'FixtureTV/1'],
+		[{ auth_type: 'android', device_user_agent: 'FixturePhone/1' }, 'FixturePhone/1'],
+		...browserCases
+	]) {
+		const bearer = `fixture-${identity.auth_type}-${identity.web_auth_profile?.deviceType ?? 'device'}`;
+		service.token = {
+			...initialToken,
+			...identity,
+			account_id: 'fixture-account',
+			device_id: 'fixture-device',
+			expires: new Date(Date.now() + 60_000),
+			access_token: bearer
+		};
+		await runTsd(agent, bearer);
 	}
+	const staleFirefox = webAuth.webAuthProfile('firefox', 'darwin');
+	const refreshedBearer = 'fixture-refreshed-firefox';
+	service.token = {
+		...initialToken,
+		auth_type: 'web',
+		account_id: 'fixture-account',
+		device_id: 'fixture-firefox-device',
+		web_auth_profile: staleFirefox,
+		expires: new Date(0),
+		access_token: 'fixture-stale-firefox'
+	};
+	const staleToken = service.token;
+	let refreshed = false;
+	service.refreshStoredSession = async (previous, ifNeeded, options) => {
+		assert.equal(previous, staleToken);
+		assert.equal(ifNeeded, true);
+		const session = { ...previous, access_token: refreshedBearer, expires: new Date(Date.now() + 60_000) };
+		options.onProfile({ session });
+		refreshed = true;
+		return session;
+	};
+	await runTsd(staleFirefox.userAgent, refreshedBearer);
+	assert(refreshed);
+	assert.equal(service.token.auth_type, 'web');
+	assert.equal(service.token.account_id, 'fixture-account');
+	assert.equal(service.token.device_id, 'fixture-firefox-device');
+	assert.deepEqual(service.token.web_auth_profile, staleFirefox);
+	const deniedToken = service.token;
+	let attemptedRefresh = false;
+	let requestAfterDeniedRefresh = false;
+	service.token = { ...deniedToken, expires: new Date(0) };
+	const staleDeniedToken = service.token;
+	service.refreshStoredSession = async (previous, ifNeeded) => {
+		assert.equal(previous, staleDeniedToken);
+		assert.equal(ifNeeded, true);
+		attemptedRefresh = true;
+		return undefined;
+	};
+	service.req = {
+		argv: {},
+		getData: async () => {
+			requestAfterDeniedRefresh = true;
+			throw Error('unexpected request after failed refresh');
+		}
+	};
+	process.exitCode = undefined;
+	assert.equal(await service.cli(), false);
+	assert.equal(process.exitCode, 1);
+	assert(attemptedRefresh);
+	assert.equal(requestAfterDeniedRefresh, false);
+	assert.equal(service.token, staleDeniedToken);
+	process.exitCode = undefined;
+	service.refreshStoredSession = originalStoredRefresh;
+	service.signedCms = originalCms;
+	service.refreshToken = savedRefresh;
 	service.token = initialToken;
 	service.deviceHeaders = stubbedHeaders;
 	for (const [remaining, failure, expected] of [
@@ -3763,7 +3857,7 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 			return true;
 		},
 		acquire: async (source) => {
-			if (source.guid === 'JA' && jaAcquire++ < 2) throw new recoveryModule.PlaybackRefusal(new Headers());
+			if (source.guid === 'JA' && jaAcquire++ < 2) throw new recoveryModule.PlaybackRefusal(new Headers(), 'video');
 			return { token: source.guid, url: `https://example.test/static/${source.guid}/clean/dash/manifest.mpd` };
 		},
 		close: async () => {
@@ -3819,7 +3913,7 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 		},
 		acquire: async () => {
 			acquires++;
-			throw new recoveryModule.PlaybackRefusal(new Headers());
+			throw new recoveryModule.PlaybackRefusal(new Headers(), 'video');
 		},
 		close: async () => true,
 		req: {}
@@ -3955,6 +4049,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		1
 	);
 	assert.equal(recoveryModule.playbackSessions({ items: [{ contentId: 'a' }] }), undefined);
+	assert.equal(recoveryModule.playbackSessions({ items: [{ contentId: '.', token: 't' }] }), undefined);
+	assert.equal(recoveryModule.playbackSessions({ items: [{ contentId: 'a', token: '..' }] }), undefined);
 	assert.equal(recoveryModule.playbackSessions({ items: [], total: 1 }), undefined);
 	assert.equal(recoveryModule.playbackSessions({ items: [], next: 'more' }), undefined);
 	assert.equal(recoveryModule.playbackSessions({ items: [], has_more: true }), undefined);
@@ -4197,6 +4293,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	const cfg = compile(
 		'modules/module.cfg-loader.ts',
 		{
+			'./module.log-mask': { registerLogCredentials() {} },
 			'./module.working-dir': { workingDir: '/synthetic' },
 			'./module.crunchy-session-store': mediaDeps['./modules/module.crunchy-session-store'],
 			fs: {
@@ -4579,8 +4676,13 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		}
 		{
 			const original = { req: service.req, resolve: service.resolveDownloadRouting, verify: service.verifyPlaybackOwner };
-			const route = await service.resolvePlaybackRouting({ ...opts, vstream: 'android', astream: 'android' });
+			const route = await service.resolvePlaybackRouting({ ...opts, offlineLic: true, cstream: 'web', vstream: 'androidtv', astream: 'web' });
 			const offlineEvents = [];
+			const offlineCapacity = new Map([
+				['https://api.example.test/me', { external_id: 'synthetic' }],
+				['https://api.example.test/subs/v1/subscriptions/synthetic/benefits', { items: [{ benefit: 'concurrent_streams.1' }] }],
+				['https://api.example.test/sessions', { items: [] }]
+			]);
 			const subtitleUrl = 'https://subtitle.example.test/offline-signs.vtt';
 			const subtitleText = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nOffline signs';
 			let offlineUnsupported = false;
@@ -4624,6 +4726,13 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				service.req = {
 					argv: { debug: false },
 					async getData(url, options = {}) {
+						if (offlineCapacity.has(url)) {
+							assert.equal(options.method ?? 'GET', 'GET');
+							assert.equal(options.headers.Authorization, 'Bearer ' + phone.access_token);
+							assert.equal(options.headers['User-Agent'], phone.device_user_agent);
+							offlineEvents.push({ kind: 'capacity', url });
+							return { ok: true, res: Response.json(offlineCapacity.get(url)) };
+						}
 						if (url === subtitleUrl) {
 							assert.equal(options.method ?? 'GET', 'GET');
 							assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
@@ -4661,7 +4770,12 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = archiveWrites.length = licenseCalls.length = 0;
 					fileWrites.clear();
 					control.onMediaDownload = () => offlineEvents.push({ kind: 'media' });
-					assert.equal(await service.downloadEpisode(mediaData, { ...offlineOutputOptions, dryRun }), true);
+					assert.equal(await service.downloadEpisode(mediaData, { ...offlineOutputOptions, dryRun, tsd: dryRun }), true);
+					assert.deepEqual(
+						offlineEvents.filter(({ kind }) => kind === 'capacity').map(({ url }) => url),
+						dryRun ? [...offlineCapacity.keys()] : []
+					);
+					if (dryRun) assert(offlineEvents.slice(0, 3).every(({ kind }) => kind === 'capacity'));
 					assert.deepEqual(
 						offlineEvents.filter((event) => event.kind === 'acquire').map((event) => event.resolution),
 						dryRun ? [360, 480, 720, 1080] : [360, 480, 720, 1080, 1080]

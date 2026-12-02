@@ -2202,6 +2202,7 @@ try {
 				if (id === 'fs') return fileApi;
 				if (id === './module.crunchy-session-store') return integratedStore;
 				if (id === './log') return { console: fakeConsole };
+				if (id === './module.log-mask') return { registerLogCredentials() {} };
 				return require(id);
 			},
 			{ __dirname: root, process: { ...process, pid: process.pid, env: { contentDirectory: isolated } } }

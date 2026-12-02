@@ -495,7 +495,7 @@ export default class Crunchy implements ServiceClass {
 						check(signal);
 						await context?.dispatch?.();
 						check(signal);
-						const response = await this.req.getData(api.streaming_sessions, { ...headers, signal });
+						const response = await this.req.getData(api.streaming_sessions, { ...headers, signal, traceHttp: true });
 						check(signal);
 						if (!response.ok || !response.res) throw new Error('session list failed');
 						let data: { items?: unknown };
@@ -517,8 +517,9 @@ export default class Crunchy implements ServiceClass {
 						await context?.dispatch?.();
 						check(signal);
 						if (context?.budget) context.budget.used = true;
-						const response = await this.req.getData(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${item.contentId}/${item.token}`, {
+						const response = await this.req.getData(`${domain.cr_playback}/v1/token/${encodeURIComponent(item.contentId)}/${encodeURIComponent(item.token)}`, {
 							...headers,
+							traceHttp: true,
 							method: 'DELETE',
 							signal
 						});
@@ -568,7 +569,7 @@ export default class Crunchy implements ServiceClass {
 				if (pollRemaining <= 0) throw new Error('playback slot wait timed out');
 				return boundedRequest(
 					async (requestSignal) => {
-						const result = await this.req.getData(url, { ...headers, signal: requestSignal });
+						const result = await this.req.getData(url, { ...headers, signal: requestSignal, traceHttp: true });
 						if (!result.ok || !result.res || result.error) throw new Error('capacity request failed');
 						return result.res.json();
 					},
@@ -602,7 +603,7 @@ export default class Crunchy implements ServiceClass {
 		signal: AbortSignal | undefined,
 		state: PlaybackRecoveryState,
 		indicator: WorkingIndicator,
-		refusal?: { headers: Headers; ordinal: number; at: number; wall: number },
+		refusal?: { headers: Headers; ordinal: number; at: number; wall: number; track: 'video' | 'audio' },
 		allowClear = true
 	): Promise<boolean> {
 		try {
@@ -611,9 +612,15 @@ export default class Crunchy implements ServiceClass {
 			let didReset = false;
 			let polled = false;
 			const full = capacity.limit !== undefined && !!capacity.sessions && capacity.sessions.length >= capacity.limit;
+			const canClear = state.permitClear && !state.budget.used && allowClear;
+			if (this.debug || this.req.argv?.debug) {
+				const stage = refusal ? `${refusal.track} retry ${refusal.ordinal}` : 'preflight';
+				const action = full ? (canClear ? 'clearing listed sessions' : 'waiting for a slot') : 'no reset';
+				console.debug(`[DEBUG] TSD ${stage}: ${capacity.sessions?.length ?? 'unknown'}/${capacity.limit ?? 'unknown'} active; ${action}.`);
+			}
 			if (refusal && state.permitClear && (state.owned || full)) scheduler.serverDelayAvailable(refusal.headers, refusal.at, refusal.wall);
 			if (capacity.limit !== undefined && capacity.sessions && capacity.sessions.length >= capacity.limit) {
-				if (state.permitClear && !state.budget.used && allowClear) {
+				if (canClear) {
 					const result = await this.resetPlaybackSessions(headers, {
 						snapshot: capacity.sessions,
 						availableBelow: capacity.limit,
@@ -946,13 +953,10 @@ export default class Crunchy implements ServiceClass {
 				process.exitCode = 1;
 				return false;
 			}
-			const headers: FetchParams = {
-				headers: {
-					Authorization: `Bearer ${this.token.access_token}`,
-					...this.deviceHeaders()
-				}
-			};
-			const reset = await this.resetPlaybackSessions(headers);
+			if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Standalone TSD using active ${crunchySessionSlot(this.token)} login.`);
+			const reset = await this.resetPlaybackSessions({
+				headers: { Authorization: `Bearer ${this.token.access_token}`, ...this.deviceHeaders() }
+			});
 			console.info(`Closed ${reset.closed} playback sessions. Active sessions remaining: ${reset.remaining ?? 'unknown'}.`);
 			if (!reset.ok) {
 				if (reset.reason) console.error(`Playback session reset incomplete: ${reset.reason}`);
@@ -3386,6 +3390,7 @@ export default class Crunchy implements ServiceClass {
 									indicator,
 									{
 										headers,
+										track: 'video',
 										ordinal: attempt,
 										at: refusedAt,
 										wall: refusedWall
@@ -3473,7 +3478,7 @@ export default class Crunchy implements ServiceClass {
 										throw new Error('Playback session rejected');
 									}
 									if (options.queueRecovery && !response.error && response.res?.status === 429 && isPlaybackRefusal(429, await readLimitedManifest(response.res)))
-										throw new PlaybackRefusal(response.res.headers);
+										throw new PlaybackRefusal(response.res.headers, 'video');
 									throw new Error(response.res?.status === 429 ? 'playback HTTP 429' : 'Playback request failed');
 								}
 								const stream = (await response.res.json()) as CrunchyPlayStream;
@@ -3499,7 +3504,7 @@ export default class Crunchy implements ServiceClass {
 													response.res &&
 													isPlaybackRefusal(429, await readLimitedManifest(response.res))
 												)
-													throw new PlaybackRefusal(response.res.headers);
+													throw new PlaybackRefusal(response.res.headers, 'video');
 												throw new Error(status === 429 ? 'download HTTP 429' : 'download request outcome unknown');
 											}
 											const stream = (await response.res.json()) as CrunchyPlayStream;
@@ -4096,7 +4101,7 @@ export default class Crunchy implements ServiceClass {
 			url.searchParams.set('playbackGuid', urla.searchParams.get('playbackGuid') as string);
 
 			return url.toString();
-		} catch (err) {
+		} catch {
 			return audioUrl;
 		}
 	}
@@ -4452,7 +4457,8 @@ export default class Crunchy implements ServiceClass {
 				finally { if (!initial && preflightCli) { process.removeListener('SIGINT', onPreflightSignal); process.removeListener('SIGTERM', onPreflightSignal); } }
 				if (!ready) { if (initial) { initial.release(); state.initial = undefined; } else acquisitionIndicator.stop(); return undefined; }
 			}
-			const fetchPlayback = async (url: string, auth = videoAuth): Promise<{ ok: boolean; status?: number; authRejected?: boolean; transportError?: boolean; res?: { json: () => Promise<any> } }> => {
+			const fetchPlayback = async (url: string, track: 'video' | 'audio' = 'video'): Promise<{ ok: boolean; status?: number; authRejected?: boolean; transportError?: boolean; res?: { json: () => Promise<any> } }> => {
+				const auth = track === 'audio' ? audioAuth : videoAuth;
 				const headers = this.playbackHeaders(auth);
 				if (!globalPass && !recoveryBudget) {
 					const response = await this.req.getData(url, { ...headers, onResponse: observePlayback });
@@ -4463,7 +4469,7 @@ export default class Crunchy implements ServiceClass {
 					return await boundedRequest(async (signal) => {
 						const response = await this.req.getData(url, { ...headers, signal, onResponse: observePlayback, ...(recoveryBudget ? { quietErrors: true, deferErrorBody: true } : {}) });
 						if (!response.ok || !response.res) {
-							if (recoveryBudget && !response.error && response.res?.status === 429 && isPlaybackRefusal(429, await readLimitedManifest(response.res))) throw new PlaybackRefusal(response.res.headers);
+							if (recoveryBudget && !response.error && response.res?.status === 429 && isPlaybackRefusal(429, await readLimitedManifest(response.res))) throw new PlaybackRefusal(response.res.headers, track);
 							return {
 								ok: false, status: response.res?.status ?? response.error?.res?.status, transportError: !!response.error,
 								authRejected: await playbackCredentialsRejected(response.res)
@@ -4582,7 +4588,7 @@ export default class Crunchy implements ServiceClass {
 					isDLAudioBypass
 						? `${domain.cr_playback}/v3/${currentVersion?.guid ?? currentMediaId}/${CrunchyAudioPlayStreams[audioAuth.endpoint]}/download`
 						: this.playbackURL(audioAuth, currentVersion?.guid ?? currentMediaId, true),
-					audioAuth
+					'audio'
 				);
 				if (!audioPlaybackReq.ok || !audioPlaybackReq.res) {
 					if (audioPlaybackReq.authRejected) {
@@ -4650,7 +4656,8 @@ export default class Crunchy implements ServiceClass {
 				attemptedCloses.clear();
 				acquisitionIndicator!.start();
 				state.ordinal = replay + 1;
-				if (!(await this.resolvePlaybackCapacity(AuthHeaders, acquisitionScheduler!, acquisitionController.signal, state, acquisitionIndicator!, { headers: error.headers, ordinal: replay + 1, at: refusedAt, wall: refusedWall }, replay < 2))) return undefined;
+				const recoveryHeaders = this.playbackHeaders(error.track === 'audio' ? audioAuth : videoAuth);
+				if (!(await this.resolvePlaybackCapacity(recoveryHeaders, acquisitionScheduler!, acquisitionController.signal, state, acquisitionIndicator!, { headers: error.headers, ordinal: replay + 1, at: refusedAt, wall: refusedWall, track: error.track }, replay < 2))) return undefined;
 				replay++;
 			}
 			}

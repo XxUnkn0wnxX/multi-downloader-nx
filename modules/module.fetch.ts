@@ -46,7 +46,7 @@ function traceDestination(address: string): string {
 	return `${url.origin}${pathname}${resolution && /^\d{1,4}$/.test(resolution) ? `?resolution=${resolution}` : ''}${url.search ? ' [query values omitted]' : ''}`;
 }
 
-export function startHttpTrace(method: string, address: string, transport: string, options?: RequestInit): (result: string) => void {
+export function startHttpTrace(method: string, address: string, transport: string, options?: RequestInit, fullUrl = false): (result: string) => void {
 	const tag = `[HTTP #${++traceSequence}]`;
 	const started = performance.now();
 	let fields = '';
@@ -55,7 +55,9 @@ export function startHttpTrace(method: string, address: string, transport: strin
 			const headers = new Headers(options.headers);
 			const names = [...headers.keys()].join(', ');
 			const range = headers.get('range');
+			const userAgent = headers.get('user-agent');
 			if (names) fields += `; headers: ${names}`;
+			if (userAgent) fields += `; user-agent: ${userAgent}`;
 			if (range && /^bytes=[\d,-]+$/.test(range)) fields += `; range: ${range}`;
 		} catch {
 			fields += '; headers could not be listed';
@@ -65,7 +67,7 @@ export function startHttpTrace(method: string, address: string, transport: strin
 	if (typeof body === 'string') fields += `; body: ${Buffer.byteLength(body)} bytes`;
 	else if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) fields += `; body: ${body.byteLength} bytes`;
 	else if (body) fields += '; body provided';
-	console.debug(`${tag} → ${method.toUpperCase()} ${traceDestination(address)} (${transport}${fields})`);
+	console.debug(`${tag} → ${method.toUpperCase()} ${fullUrl ? address : traceDestination(address)} (${transport}${fields})`);
 	return (result) => console.debug(`${tag} ← ${result} (${Math.round(performance.now() - started)} ms)`);
 }
 
@@ -88,6 +90,7 @@ type CustomParams = {
 	skipErrorBody?: boolean;
 	deferErrorBody?: boolean;
 	quietDebug?: boolean;
+	traceHttp?: boolean;
 };
 
 type GetDataResponse = {
@@ -125,6 +128,7 @@ export class Req {
 
 	async getData(durl: string, params: Partial<RequestInit & CustomParams> = {}): Promise<GetDataResponse> {
 		const method = params.method || 'GET';
+		const traceHttp = this.experimentalHttpTrace || (this.debug && params.traceHttp === true);
 		const options: RequestInit = { method };
 		if (params.signal) options.signal = params.signal;
 		if (params.headers) {
@@ -135,7 +139,7 @@ export class Req {
 		}
 		if (params.requireHttp2) {
 			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') {
-				if (this.experimentalHttpTrace) startHttpTrace(method, durl, 'HTTP/2 required')('blocked before dispatch: HTTPS required');
+				if (traceHttp) startHttpTrace(method, durl, 'HTTP/2 required', options, params.traceHttp)('blocked before dispatch: HTTPS required');
 				return { ok: false, error: new AuthHttp2RequiredError() };
 			}
 			options.redirect = params.redirect === 'error' ? 'error' : 'manual';
@@ -163,12 +167,13 @@ export class Req {
 		}
 
 		// Debug
-		const trace = this.experimentalHttpTrace
+		const trace = traceHttp
 			? startHttpTrace(
 					method,
 					durl,
 					`${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`,
-					options
+					options,
+					params.traceHttp
 				)
 			: undefined;
 		if (this.debug && !params.quietDebug) {

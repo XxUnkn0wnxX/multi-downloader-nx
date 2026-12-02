@@ -5,9 +5,11 @@ import fs from 'fs';
 import { randomUUID } from 'node:crypto';
 import { lookpath } from 'lookpath';
 import { console } from './log';
+import { registerLogCredentials } from './module.log-mask';
 import { GuiState } from '../@types/messageHandler';
 import {
 	CrunchySessionSlot,
+	crunchySessionSlot,
 	isCrunchyDeviceSignInPending,
 	loadCrunchySessions,
 	saveCrunchySession,
@@ -205,7 +207,9 @@ const saveCRSession = (data: Record<string, unknown>) => {
 
 const loadCRSessions = (strict = false): ReturnType<typeof loadCrunchySessions> => {
 	try {
-		return loadCrunchySessions(`${tokenFile.cr}.yml`);
+		const store = loadCrunchySessions(`${tokenFile.cr}.yml`);
+		for (const [slot, session] of Object.entries(store.sessions)) registerLogCredentials(`cr:${slot}`, session, ['access_token', 'refresh_token']);
+		return store;
 	} catch {
 		if (strict) throw new Error('Unable to read the Crunchyroll session file.');
 		console.error('Unable to read the Crunchyroll session file.');
@@ -219,14 +223,17 @@ const loadCRToken = () => {
 };
 
 const saveCRTokenAtomic = (data: Record<string, unknown>, options?: Parameters<typeof saveCrunchySession>[2]): boolean => {
+	registerLogCredentials(`cr:${crunchySessionSlot(data)}`, data, ['access_token', 'refresh_token']);
 	const saved = saveCrunchySession(`${tokenFile.cr}.yml`, data, options);
 	if (!saved) console.error("Can't save token file to disk!");
 	return saved;
 };
 
 const saveCRToken = (data: Record<string, unknown>): boolean => saveCRTokenAtomic(data, { preserveOwner: true });
-export const saveRefreshedCRToken = (data: Record<string, unknown>, expectedSession: Record<string, unknown> | null): Promise<boolean> =>
-	saveRefreshedCrunchySession(`${tokenFile.cr}.yml`, data, expectedSession);
+export const saveRefreshedCRToken = (data: Record<string, unknown>, expectedSession: Record<string, unknown> | null): Promise<boolean> => {
+	registerLogCredentials(`cr:${crunchySessionSlot(data)}`, data, ['access_token', 'refresh_token']);
+	return saveRefreshedCrunchySession(`${tokenFile.cr}.yml`, data, expectedSession);
+};
 export const isCRDeviceSignInPending = (): boolean => isCrunchyDeviceSignInPending(`${tokenFile.cr}.yml`);
 export const withCRDeviceSignIn = <T>(signIn: () => Promise<T>): Promise<T | undefined> => withCrunchyDeviceSignIn(`${tokenFile.cr}.yml`, signIn);
 export const withCRTokenRefreshLock = <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>, onSignInPending?: () => void) =>
@@ -278,10 +285,12 @@ const loadHDToken = () => {
 	if (typeof token !== 'object' || token === null || Array.isArray(token)) {
 		token = {};
 	}
+	registerLogCredentials('hd:legacy', token, ['authorisationToken', 'refreshToken']);
 	return token;
 };
 
 const saveHDToken = (data: Record<string, unknown>) => {
+	registerLogCredentials('hd:legacy', data, ['authorisationToken', 'refreshToken']);
 	const cfgFolder = path.dirname(tokenFile.hd);
 	try {
 		fs.mkdirSync(cfgFolder, { recursive: true });
@@ -327,10 +336,12 @@ const loadNewHDToken = () => {
 	if (typeof token !== 'object' || token === null || Array.isArray(token)) {
 		token = {};
 	}
+	registerLogCredentials('hd:current', token, ['authorisationToken', 'refreshToken']);
 	return token;
 };
 
 const saveNewHDToken = (data: Record<string, unknown>): boolean => {
+	registerLogCredentials('hd:current', data, ['authorisationToken', 'refreshToken']);
 	const file = `${tokenFile.hdNew}.yml`;
 	const staged = `${file}.${randomUUID()}.tmp`;
 	try {

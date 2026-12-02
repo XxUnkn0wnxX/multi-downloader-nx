@@ -74,7 +74,9 @@ These commands download episode 1 with a capacity check. Replace `SEASON_ID` wit
 
 </details>
 
-During an episode, account-capacity checks use the selected video session, or the audio session for an audio-only run. Standalone `--tsd` uses the active saved login. Account checks, the reset and its verification use that same login. Ordinary playback cleanup uses the session that acquired each track.
+Standalone `--tsd` uses the active saved login. Before an episode, AniDL checks capacity with the selected video login, or the audio login for audio-only work. If a playback request triggers recovery, AniDL uses the login and user agent that sent that request for capacity checks, session closures and verification. For example, with `--vstream web --astream android`, an Android audio refusal triggers recovery with the Android phone login. AniDL still releases each temporary playback session with the identity that acquired it. With `--offline-lic`, preflight uses the Android phone login. An HTTP 429 from the offline download-session endpoint stops that acquisition.
+
+Add `--debug` to see the TSD request method, route, user agent, HTTP status and elapsed time. Episode checks also report the active session count, limit and recovery decision. TSD traces show the full URL. Any saved Crunchyroll user access or refresh token that appears in the output is displayed as `****` plus its last four characters.
 
 If a complete, validated account snapshot shows the capacity is full, AniDL may close the sessions in that snapshot and verify capacity again before continuing. A command can perform at most one account-wide clear, including when processing several episodes or archive entries.
 

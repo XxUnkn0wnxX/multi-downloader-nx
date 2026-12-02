@@ -748,6 +748,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	const audioBody = extraOptions.testFairPlayAt === 'audio-master' ? audioBodyBase.replace('#EXTM3U\n', `#EXTM3U\n#EXT-X-SESSION-KEY:${fairPlayKey}\n`) : audioBodyBase;
 	const requests = [];
 	let oldSessionActive = !extraOptions.testSpareCapacity;
+	const refusals = [...(extraOptions.testRefusals ?? [])];
 	const service = Object.create(Crunchy.prototype);
 	service.cfg = {
 		bin: extraOptions.testNormal ? { ffmpeg: 'fake', ...(extraOptions.testShaka ? { shaka: 'fake-shaka' } : { mp4decrypt: 'fake' }) } : {},
@@ -792,6 +793,10 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 			const isVideoPlayback = routeMatches(videoEndpoint);
 			const isAudioPlayback = audioEndpoint !== videoEndpoint && routeMatches(audioEndpoint);
 			if (isVideoPlayback || isAudioPlayback) {
+				if (refusals[0]?.track === (isAudioPlayback ? 'audio' : 'video')) {
+					oldSessionActive = refusals.shift().full;
+					return { ok: false, res: new Response(JSON.stringify({ error: 4294, reason: 'Too many requests' }), { status: 429 }) };
+				}
 				const audioOnlyPreview = extraOptions.testGlobalAudioPass && isVideoPlayback;
 				if (isAudioPlayback || audioOnlyPreview) currentAudioId = target.match(/\/v3\/(ID\d+)\//)?.[1] ?? target.match(/\/playback\/v3\/(ID\d+)\//)?.[1] ?? '';
 				if (isVideoPlayback && !extraOptions.videoUrlOverride && videoFormat === 'dash')
@@ -2042,6 +2047,99 @@ for (const [videoEndpoint, audioEndpoint, spareCapacity] of [
 	['androidtv', 'web', true]
 ]) {
 	await assertTsdActorOwnership(videoEndpoint, audioEndpoint, spareCapacity);
+}
+
+// Capacity is free at episode preflight. The selected request is then refused once.
+for (const [video, audio, refused, browser, tsd] of [
+	['web', 'android', 'audio', 'firefox', true],
+	['android', 'androidtv', 'audio', 'chrome', true],
+	['androidtv', 'web', 'audio', 'chrome', true],
+	['androidtv', 'web', 'audio', 'firefox', false],
+	['androidtv', 'web', 'video', 'chrome', true]
+]) {
+	const run = await preview(0, false, false, 1, {
+		testTypedRoutes: true,
+		testSpareCapacity: true,
+		testRefusals: [{ track: refused, full: tsd }],
+		vstream: video,
+		astream: audio,
+		browser,
+		tsd
+	});
+	assert.equal(run.result, true, `${video}/${audio}: a single ${refused} refusal recovers`);
+	assert(run.logs.some(([message]) => message.startsWith(`[DEBUG] TSD ${refused} retry 1:`) && message.includes(tsd ? 'clearing listed sessions' : 'no reset')));
+	const actor = refused === 'video' ? video : audio;
+	const accountCalls = run.requests.filter(
+		([url]) => url === 'https://example.test/me' || url.includes('/subs/v1/subscriptions/') || url === 'https://example.test/sessions' || url.endsWith('/old/old-token')
+	);
+	const preflight = tsd ? accountCalls.slice(0, 3) : [];
+	const recovery = accountCalls.slice(preflight.length);
+	const list = 'https://example.test/sessions';
+	assert.equal(preflight.filter(([url]) => url === list).length, tsd ? 1 : 0);
+	assert.deepEqual(
+		recovery.filter(([url]) => url === list || url.endsWith('/old/old-token')).map(([url, method]) => [url === list ? 'list' : 'close', method ?? 'GET']),
+		tsd
+			? [
+					['list', 'GET'],
+					['close', 'DELETE'],
+					['list', 'GET']
+				]
+			: [['list', 'GET']]
+	);
+	for (const [calls, endpoint] of [
+		[preflight, video],
+		[recovery, actor]
+	]) {
+		for (const [, , { headers }] of calls) {
+			assert.equal(headers.Authorization, typedBearer(endpoint), `${refused} refusal during ${video}/${audio}`);
+			assert.equal(headers['User-Agent'], typedUserAgent(endpoint, browser));
+		}
+	}
+	if (refused === 'audio') {
+		const closes = run.requests.filter(([url, method]) => method === 'DELETE' && url.endsWith('/ID0/video-token'));
+		assert.equal(closes.length, 2, 'release the original video, then the reacquired video');
+		assert(run.requests.indexOf(closes[0]) < run.requests.indexOf(recovery[0]));
+		for (const [, , { headers }] of closes) {
+			assert.equal(headers.Authorization, typedBearer(video));
+			assert.equal(headers['User-Agent'], typedUserAgent(video, browser));
+		}
+	}
+}
+
+// After an audio refusal, a video refusal on the replay must change the recovery identity again.
+const changingRefusals = await preview(0, false, false, 1, {
+	testTypedRoutes: true,
+	testSpareCapacity: true,
+	tsd: true,
+	vstream: 'web',
+	astream: 'androidtv',
+	browser: 'firefox',
+	testRefusals: [
+		{ track: 'audio', full: false },
+		{ track: 'video', full: true }
+	]
+});
+assert.equal(changingRefusals.result, true);
+const snapshots = changingRefusals.requests.filter(([url]) => url === 'https://example.test/sessions');
+assert.deepEqual(
+	snapshots.map(([, , { headers }]) => [headers.Authorization, headers['User-Agent']]),
+	['web', 'androidtv', 'web', 'web'].map((owner) => [typedBearer(owner), typedUserAgent(owner, 'firefox')])
+);
+const accountClosures = changingRefusals.requests.filter(([url, method]) => method === 'DELETE' && url.endsWith('/old/old-token'));
+assert.equal(accountClosures.length, 1);
+assert.equal(accountClosures[0][2].headers.Authorization, typedBearer('web'));
+assert.equal(accountClosures[0][2].headers['User-Agent'], typedUserAgent('web', 'firefox'));
+
+for (const [options, owner] of [
+	[{ novids: true, vstream: 'web', astream: 'android' }, 'android'],
+	[{ vstream: 'web', astream: 'android', cstream: 'androidtv' }, 'androidtv']
+]) {
+	const run = await preview(0, false, false, 1, { ...options, testTypedRoutes: true, testSpareCapacity: true, tsd: true });
+	assert.equal(run.result, true);
+	const lists = run.requests.filter(([url]) => url === 'https://example.test/sessions');
+	assert.equal(lists.length, 1);
+	assert.equal(lists[0][2].headers.Authorization, typedBearer(owner));
+	assert.equal(lists[0][2].headers['User-Agent'], typedUserAgent(owner));
 }
 
 function assertFairPlayAfterSelection(run, role, playlistUrl) {

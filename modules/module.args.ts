@@ -389,7 +389,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		describe: 'Check playback capacity before episodes; explicitly reset sessions with standalone --tsd.',
 		docDescribe:
-			'Before each episode, check account capacity with the selected video session, or the audio session for audio-only work. Clear the validated session list only when full and the command clear allowance is available. Finish all planned deletions and fresh verification before resuming below the API-derived account limit. Explicit standalone --tsd uses the active login to clear listed sessions and requires verified zero. For qualifying playback refusals, actual TSD intervention uses bounded recovery instead of ordinary retry tiers for that unresolved acquisition group; otherwise ordinary recovery remains available. This does not log out and may not clear a rate limit. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).',
+			'Before each episode, check account capacity with the selected video session, or the audio session for audio-only work. Clear the validated session list only when full and the command clear allowance is available. Finish all planned deletions and fresh verification before resuming below the API-derived account limit. Explicit standalone --tsd uses the active login to clear listed sessions and requires verified zero. After a qualifying playback refusal, capacity checks, any permitted reset and verification use the login and user agent of the refused request. With --debug, TSD traces requests and reports the capacity decision. Actual TSD intervention uses bounded recovery instead of ordinary retry tiers for that unresolved acquisition group; otherwise ordinary recovery remains available. This does not log out and may not clear a rate limit. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).',
 		service: ['crunchy'],
 		type: 'boolean',
 		usage: '',
@@ -813,7 +813,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'debug',
 		group: 'debug',
 		describe: 'Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output (which may include tokens).',
-		docDescribe: true,
+		docDescribe: 'Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output. In console and file logs, saved Crunchyroll and HIDIVE user access and refresh tokens show only their last four characters after `****`. Tokens of four characters or fewer show only `****`. Other request details and URLs can still contain sensitive information.',
 		service: ['all'],
 		type: 'boolean',
 		usage: '',

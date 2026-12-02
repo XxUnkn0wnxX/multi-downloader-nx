@@ -6,7 +6,10 @@ export type PlaybackRecoveryBudget = { used: boolean; qallWarned?: boolean; expe
 
 /** A fully read provider refusal; this does not establish session nonallocation. */
 export class PlaybackRefusal extends Error {
-	constructor(readonly headers: Headers) {
+	constructor(
+		readonly headers: Headers,
+		readonly track: 'video' | 'audio'
+	) {
 		super('playback HTTP 429 (provider 4294)');
 	}
 }
@@ -71,6 +74,7 @@ export function playbackSessions(payload: unknown): PlaybackSession[] | undefine
 		if (!item || typeof item !== 'object') return undefined;
 		const { contentId, token } = item as { contentId?: unknown; token?: unknown };
 		if (typeof contentId !== 'string' || !contentId.trim() || typeof token !== 'string' || !token.trim()) return undefined;
+		if ([contentId, token].some((part) => part === '.' || part === '..')) return undefined;
 		unique.set(JSON.stringify([contentId, token]), { contentId, token });
 		if (unique.size > MAX_PLAYBACK_SESSIONS) return undefined;
 	}
