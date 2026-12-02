@@ -109,6 +109,8 @@ export type CrunchyEpMeta = {
 		isSubbed: boolean;
 		isDubbed: boolean;
 		durationMs: number;
+		/** Catalog record that supplied the duration, which can differ from the selected version. */
+		durationMediaId?: string;
 	}[];
 	seriesTitle: string;
 	seasonTitle: string;

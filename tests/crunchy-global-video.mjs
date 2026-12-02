@@ -1511,6 +1511,21 @@ service.req = {
 		const hlsUrl = control.hls === 'opaque' ? 'https://example.test/master' : 'https://example.test/master.m3u8';
 		if (control.subtitleFixture && target.startsWith('https://subtitle.example.test/'))
 			return control.failSubtitle && target.endsWith('/full') ? { ok: false } : { ok: true, res: new Response('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nText') };
+		if (control.chapterFixture) {
+			const match = /\/(skip-events\/production|datalab-intro-v2|objects)\/([^./?]+)/.exec(target);
+			if (match) {
+				const [, route, id] = match;
+				const chapter = control.chapterFixture[id];
+				assert.equal(options.traceHttp, true, 'chapter requests can be counted in debug output');
+				if (route === 'objects') {
+					return chapter?.durationMs === undefined
+						? { ok: false }
+						: { ok: true, res: Response.json({ data: [{ id, episode_metadata: { duration_ms: chapter.durationMs } }] }) };
+				}
+				const body = route === 'datalab-intro-v2' ? chapter?.oldIntro : chapter?.markers;
+				return body ? { ok: true, res: Response.json(body) } : { ok: false };
+			}
+		}
 		if (control.subtitleFixture && target.includes('skip-events/production/'))
 			return { ok: true, res: new Response(JSON.stringify({ intro: { type: 'intro', start: 1, end: 2 } })) };
 		if (control.subtitleFixture && target.includes('/objects/'))
@@ -1876,6 +1891,7 @@ function resetGlobal(overrides = {}) {
 			legacyMissing: false,
 			allUnknown: false,
 			fpsMismatch: false,
+			chapterFixture: undefined,
 			subtitleFixture: undefined,
 			failSubtitle: false,
 			audioLocale: undefined
@@ -2076,6 +2092,77 @@ function resetGlobal(overrides = {}) {
 	} finally {
 		service.muxStreams = originalMux;
 	}
+}
+// Chapter metadata requests keep the original chapter output and follow each media ID.
+{
+	const markers = {
+		credits: { type: 'credits', start: 9, end: 10 },
+		recap: { type: 'recap', start: 3, end: 4 },
+		preview: { type: 'preview', start: 5, end: 6 },
+		intro: { type: 'intro', start: 1, end: 3 }
+	};
+	const shortChapters = [
+		['00', 'Episode'],
+		['01', 'Intro'],
+		['03', 'Episode'],
+		['05', 'Preview'],
+		['06', 'Episode'],
+		['09', 'Credits']
+	];
+	const longChapters = [...shortChapters, ['10', 'Episode']];
+	const en = { ...mediaData.data[0], mediaId: 'E:EN' };
+	const ja = { ...en, mediaId: 'JA', lang: languageItems[1], durationMediaId: 'EN', durationMs: 12000 };
+	const fixture = { EN: { markers, durationMs: 12000 }, JA: { markers, durationMs: 16000 } };
+	const options = { ...mediaOptions, novids: true, noaudio: true, chapters: true };
+	const expectedText = (rows) => rows.flatMap(([second, name], i) => [`CHAPTER${i + 1}=00:00:${second}.00`, `CHAPTER${i + 1}NAME=${name}`]).join('\r\n');
+	async function checkChapterPass(data, chapterFixture, expected, durationIds, markerIds, overrides = {}, oldIntroCount = 0) {
+		resetGlobal({ chapterFixture });
+		const result = await service.downloadMediaList({ ...mediaData, data }, { ...options, ...overrides });
+		assert.equal(result?.error, false);
+		assert.deepEqual(
+			Array.from(
+				result.data.filter(({ type }) => type === 'Chapters'),
+				({ path }) => fileWrites.get(path)
+			),
+			expected.map(expectedText)
+		);
+		const requestedIds = (route) =>
+			mediaRequests.flatMap(({ target }) => {
+				const id = target.split(route)[1]?.split(/[.?]/)[0];
+				return id ? [id] : [];
+			});
+		assert.deepEqual(requestedIds('/objects/'), durationIds);
+		assert.deepEqual(requestedIds('/skip-events/production/'), markerIds);
+		assert.equal(requestedIds('/datalab-intro-v2/').length, oldIntroCount);
+		assert.equal(downloads.length, 0);
+		assert.equal(licenseCalls.length, 0);
+	}
+	await checkChapterPass([en], fixture, [shortChapters], ['EN'], ['EN']);
+	await checkChapterPass([en, ja], fixture, [shortChapters, longChapters], ['EN', 'JA'], ['EN', 'JA']);
+	await checkChapterPass([en, en], fixture, [shortChapters, shortChapters], ['EN'], ['EN', 'EN']);
+	await checkChapterPass([{ ...en, durationMediaId: 'EN', durationMs: 12000 }], fixture, [shortChapters], [], ['EN']);
+	await checkChapterPass([{ ...en, durationMediaId: 'EN', durationMs: 0 }], fixture, [shortChapters], ['EN'], ['EN']);
+	await checkChapterPass([en], { EN: { markers } }, [longChapters], ['EN'], ['EN']);
+	await checkChapterPass([en], fixture, [], ['EN'], ['EN'], { dryRun: true });
+	await checkChapterPass([en], fixture, [], [], [], { chapters: false });
+	await checkChapterPass([en], { EN: { markers: {} } }, [], [], ['EN']);
+	await checkChapterPass([en], { EN: { markers: { credits: { type: 'credits', end: 10 } } } }, [[['00', 'Episode']]], [], ['EN']);
+	await checkChapterPass(
+		[en],
+		{ EN: { oldIntro: { startTime: 2, endTime: 4 } } },
+		[
+			[
+				['00', 'Prologue'],
+				['02', 'Intro'],
+				['04', 'Episode']
+			]
+		],
+		[],
+		['EN'],
+		{},
+		1
+	);
+	resetGlobal();
 }
 // Real subtitle collection and subtitle-only chapter cleanup use isolated in-memory files.
 {
@@ -2657,6 +2744,10 @@ assert.deepEqual(
 );
 const fullSelection = await selectSeries(['eng', 'jpn']);
 assert.equal(fullSelection.value[0].data.length, 2);
+assert.deepEqual(
+	Array.from(fullSelection.value[0].data, ({ durationMediaId }) => durationMediaId),
+	['EN', 'JA']
+);
 assert.deepEqual(await captureDiscoveryWarning(fullSelection.value[0]), [], 'two explicitly selected dubs do not trigger the broad-scan warning');
 const savedListSeriesID = service.listSeriesID;
 const hindi = { code: 'hin', cr_locale: 'hi-IN', locale: 'hi', name: 'Hindi', language: 'Hindi' };
@@ -2770,6 +2861,15 @@ try {
 			'season audio ordering follows the requested languages'
 		);
 		assert.equal(three.value[0].data[0].versions.length, 4, 'same-language video variants remain available');
+		assert.deepEqual(
+			Array.from(three.value[0].data, ({ mediaId, durationMediaId }) => [mediaId, durationMediaId]),
+			[
+				['HI', 'EN'],
+				['EN', 'EN'],
+				['JA', 'EN']
+			],
+			'selecting a different dub preserves the originating duration record ID'
+		);
 		seasonFixture([episode('JA', 1, [versions[1]]), episode('EN', 2)]);
 		const available = await service.getSeasonById('ABCDEFGHI', 1, undefined, false, true, { dubLang: ['eng'], allDubs: true });
 		assert.deepEqual(

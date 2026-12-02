@@ -3108,7 +3108,8 @@ export default class Crunchy implements ServiceClass {
 						lang: langsData.languages.find((a) => a.cr_locale === item.audio_locale) ?? langsData.languages.find((a) => a.code === selection.dubLang[0]),
 						isSubbed: item.is_subbed,
 						isDubbed: item.is_dubbed,
-						durationMs: item.duration_ms ?? 0
+						durationMs: item.duration_ms ?? 0,
+						durationMediaId: item.id
 					}
 				],
 				seriesTitle: item.series_title,
@@ -4028,7 +4029,8 @@ export default class Crunchy implements ServiceClass {
 						versions: item.episode_metadata.versions,
 						isSubbed: item.episode_metadata.is_subbed,
 						isDubbed: item.episode_metadata.is_dubbed,
-						durationMs: item.episode_metadata.duration_ms ?? 0
+						durationMs: item.episode_metadata.duration_ms ?? 0,
+						durationMediaId: item.id
 					}
 				];
 				epMeta.seriesTitle = item.episode_metadata.series_title;
@@ -4189,6 +4191,7 @@ export default class Crunchy implements ServiceClass {
 		let dlFailed = false;
 		let queueCleanupFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
+		const chapterDurations = new Map<string, number>();
 		const previewedSubtitles: { locale: langsData.LanguageItem; isCC: boolean; isSigns: boolean }[] = [];
 		let previewConvertedSubtitle = false;
 		const wantsSubtitle = (locale: string) => options.dlsubs.includes('all') || (!options.dlsubs.includes('none') && options.dlsubs.includes(locale));
@@ -4246,7 +4249,8 @@ export default class Crunchy implements ServiceClass {
 				//Make Chapter Request
 				const chapterRequest = await this.req.getData(`https://static.crunchyroll.com/skip-events/production/${currentMediaId}.json`, {
 					headers: this.publicUserAgentHeaders(videoAuth.session),
-					signal: offlineSignal
+					signal: offlineSignal,
+					traceHttp: true
 				});
 				if (offlineSignal?.aborted) return undefined;
 				if (!chapterRequest.ok || !chapterRequest.res) {
@@ -4254,7 +4258,8 @@ export default class Crunchy implements ServiceClass {
 					console.warn('Chapter request failed, attempting old API');
 					const oldChapterRequest = await this.req.getData(`https://static.crunchyroll.com/datalab-intro-v2/${currentMediaId}.json`, {
 						headers: this.publicUserAgentHeaders(videoAuth.session),
-						signal: offlineSignal
+						signal: offlineSignal,
+						traceHttp: true
 					});
 					if (offlineSignal?.aborted) return undefined;
 					if (!oldChapterRequest.ok || !oldChapterRequest.res) {
@@ -4303,9 +4308,29 @@ export default class Crunchy implements ServiceClass {
 							compiledChapters.push(`CHAPTER${compiledChapters.length / 2 + 1}=00:00:00.00`, `CHAPTER${compiledChapters.length / 2 + 1}NAME=Episode`);
 						}
 
-						//Loop through all the chapters
-						for (const chapter of chapters) {
-							if (typeof chapter.start == 'undefined' || typeof chapter.end == 'undefined') continue;
+						const usableChapters = chapters.filter((chapter) => Number.isFinite(chapter.start) && Number.isFinite(chapter.end) && typeof chapter.type === 'string');
+						if (usableChapters.length && !chapterDurations.has(currentMediaId)) {
+							let durationMs = mMeta.durationMediaId === currentMediaId ? mMeta.durationMs : 0;
+							if (!Number.isFinite(durationMs) || durationMs <= 0) {
+								const epiMeta = await this.req.getData(
+									`${api.content_cms}/objects/${currentMediaId}?force_locale=&preferred_audio_language=ja-JP&locale=${this.locale}`,
+									{ ...AuthHeaders, signal: offlineSignal, traceHttp: true }
+								);
+								if (offlineSignal?.aborted) return undefined;
+								if (epiMeta.ok && epiMeta.res) {
+									const body: { data?: AndroidObject[] } | undefined = await epiMeta.res.json().catch(() => undefined);
+									const record = Array.isArray(body?.data) ? body.data.find((item) => item?.id === currentMediaId) : undefined;
+									durationMs = record?.episode_metadata?.duration_ms ?? 0;
+								}
+							} else if (this.debug) {
+								console.debug(`Chapter duration for ${currentMediaId}: using catalog metadata.`);
+							}
+							chapterDurations.set(currentMediaId, Number.isFinite(durationMs) && durationMs > 0 ? Math.floor(durationMs / 1000 - 3) : 7200);
+						}
+
+						const epDuration = chapterDurations.get(currentMediaId) ?? 7200;
+						const maxStart = Math.max(...chapters.map((chapter) => chapter.start).filter(Number.isFinite));
+						for (const chapter of usableChapters) {
 							//Generate timestamps
 							const startTime = new Date(0),
 								endTime = new Date(0);
@@ -4313,19 +4338,6 @@ export default class Crunchy implements ServiceClass {
 							endTime.setSeconds(chapter.end);
 							const startFormatted = startTime.toISOString().substring(11, 19) + '.00';
 							const endFormatted = endTime.toISOString().substring(11, 19) + '.00';
-							//Find the max start time from the chapters
-							const maxStart = Math.max(...chapters.map((obj) => obj.start).filter((start): start is number => start !== null && start !== undefined));
-							//We need the duration of the ep
-							let epDuration: number | undefined;
-							const epiMeta = await this.req.getData(
-								`${api.content_cms}/objects/${currentMediaId}?force_locale=&preferred_audio_language=ja-JP&locale=${this.locale}`,
-								AuthHeaders
-							);
-							if (!epiMeta.ok || !epiMeta.res) {
-								epDuration = 7200;
-							} else {
-								epDuration = Math.floor((await epiMeta.res.json()).data[0].episode_metadata.duration_ms / 1000 - 3);
-							}
 
 							//Push generated chapters
 							if (chapter.type == 'intro') {
@@ -6307,7 +6319,8 @@ export default class Crunchy implements ServiceClass {
 							versions: item.versions,
 							isSubbed: item.is_subbed,
 							isDubbed: item.is_dubbed,
-							durationMs: item.duration_ms ?? 0
+							durationMs: item.duration_ms ?? 0,
+							durationMediaId: item.id
 						}
 					],
 					seriesTitle: itemE.items.find((a) => !a.series_title.match(/\(\w+ Dub\)/))?.series_title ?? itemE.items[0].series_title.replace(/\(\w+ Dub\)/g, '').trimEnd(),
