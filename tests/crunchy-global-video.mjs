@@ -1313,7 +1313,11 @@ const mediaDeps = {
 		crunchyCliAuthDecision: () => ({ kind: 'continue' }),
 		crunchyLoginInstruction: (options) => `Keep your Crunchyroll command and replace its options with:\n  ${options}`
 	},
-	'./modules/module.crunchy-phone-auth': {},
+	'./modules/module.crunchy-phone-auth': compile('modules/module.crunchy-phone-auth.ts', {
+		'./module.api-urls': { api: {}, domain: {} },
+		'./module.crunchy-device-auth': {},
+		'./module.crunchy-phone-runtime': {}
+	}),
 	'./modules/module.crunchy-session-store': compile('modules/module.crunchy-session-store.ts'),
 	'./package.json': packageMetadata,
 	'./modules/module.fork-display': compile('modules/module.fork-display.ts'),
@@ -1368,6 +1372,8 @@ const mediaDeps = {
 		api: {
 			crunchyDefHeader: {},
 			drm_widevine: 'https://license.invalid/',
+			drm_widevine_offline: 'https://www.example.test/license/v1/download/license/widevine',
+			drm_widevine_offline_backup: 'https://license.example.test/v1/download/license/widevine',
 			me: 'https://api.example.test/me',
 			streaming_sessions: 'https://api.example.test/sessions',
 			subscription_benefits: (id) => 'https://api.example.test/subs/v1/subscriptions/' + encodeURIComponent(id) + '/benefits',
@@ -1375,13 +1381,18 @@ const mediaDeps = {
 		},
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
 	},
+	// Keep a distinct audio route for the untyped legacy-session fixtures below.
 	'./@types/enums': {
-		CrunchyVideoPlayStreams: { androidtv: 'video', chrome: 'video', android: 'phone', androidtab: 'tablet' },
-		CrunchyAudioPlayStreams: { androidtv: 'audio', chrome: 'audio', android: 'phone', androidtab: 'tablet' }
+		CrunchyVideoPlayStreams: { androidtv: 'video', legacyAudio: 'video', android: 'phone', androidtab: 'tablet' },
+		CrunchyAudioPlayStreams: { androidtv: 'audio', legacyAudio: 'audio', android: 'phone', androidtab: 'tablet' }
 	},
 	'./modules/cdm': {
 		canDecrypt: true,
 		cdm: 'widevine',
+		getOfflineKeysWVD: async (pssh, url, headers, signal, _recordFailure, backup) => {
+			licenseCalls.push({ pssh, url, headers, signal, backup, mediaStarted: downloads.length });
+			return [{ kid: 'synthetic', key: 'synthetic' }];
+		},
 		getKeysWVD: async (pssh, _url, headers) => {
 			licenseCalls.push({ pssh, headers });
 			mediaRequests.push({ method: 'LICENSE', target: headers['x-cr-video-token'] });
@@ -1391,11 +1402,12 @@ const mediaDeps = {
 	'./modules/hls-download': {
 		default: class {
 			constructor(options) {
-				mediaRequests.push({ target: options.output, method: 'MEDIA' });
-				downloads.push(options);
+				this.options = options;
 			}
 			async download() {
-				control.onMediaDownload?.(downloads.at(-1));
+				mediaRequests.push({ target: this.options.output, method: 'MEDIA' });
+				downloads.push(this.options);
+				control.onMediaDownload?.(this.options);
 				return { ok: true };
 			}
 		},
@@ -1539,6 +1551,7 @@ service.req = {
 		const playback = /\/v3\/(EN|JA2|JA)\/video\/play\?queue=0$/.exec(target);
 		if (playback) {
 			const source = playback[1];
+			const subtitleFixture = control.subtitleFixture?.byDub?.[source] ?? control.subtitleFixture;
 			if (control.playbackRefusals?.[source] && tokenCounter >= control.refusalAfter) {
 				control.playbackRefusals[source]--;
 				const res = new Response(control.refusalBody ?? JSON.stringify({ error: 4294, reason: 'Too many requests' }), {
@@ -1567,8 +1580,8 @@ service.req = {
 								}
 							: {},
 						audioLocale: control.audioLocale ?? (source.startsWith('JA') ? 'ja-JP' : 'en-US'),
-						subtitles: control.subtitleFixture?.subtitles ?? {},
-						captions: control.subtitleFixture?.captions ?? {}
+						subtitles: subtitleFixture?.subtitles ?? {},
+						captions: subtitleFixture?.captions ?? {}
 					})
 				)
 			};
@@ -2719,8 +2732,23 @@ try {
 	service.listSeriesID = savedListSeriesID;
 	languageItems.pop();
 }
-assert.equal(await service.downloadEpisode(fullSelection.value[0], { ...mediaOptions, dubLang: ['hin'], qall: false }), true);
+const multiDubSubtitleUrls = ['https://subtitle.example.test/english-signs', 'https://subtitle.example.test/japanese-signs'];
+resetGlobal({
+	subtitleFixture: {
+		byDub: {
+			EN: { subtitles: { signs: { language: 'en-US', format: 'vtt', url: multiDubSubtitleUrls[0] } } },
+			JA: { subtitles: { signs: { language: 'ja-JP', format: 'vtt', url: multiDubSubtitleUrls[1] } } }
+		}
+	}
+});
+const multiDubOptions = { ...mediaOptions, dubLang: ['hin'], qall: true, skipsubs: false, nosubs: false, dlsubs: ['all'], noASSConv: true };
+assert.equal(await service.downloadEpisode(fullSelection.value[0], multiDubOptions), true);
 assert.equal(downloads.length, 3, 'one video and both selected audio tracks are downloaded');
+assert.deepEqual(
+	downloads.slice(1).map((input) => new URL(input.m3u8json.segments[0].uri).pathname.split('/')[1]),
+	['EN', 'JA'],
+	'all-language video discovery preserves the selected audio sources'
+);
 assert.deepEqual(
 	Array.from(muxCalls.at(-1).options.muxAudioLanguages, (language) => language.code),
 	['eng', 'jpn'],
@@ -2732,13 +2760,33 @@ assert(
 		.data.filter((item) => item.type === 'Video')
 		.every((item) => item.layout === 'split')
 );
+const multiDubMux = muxCalls.at(-1).data;
+assert.deepEqual(
+	Array.from(
+		multiDubMux.filter((item) => item.type === 'Audio'),
+		(item) => item.lang.code
+	),
+	['eng', 'jpn']
+);
+const multiDubSubs = multiDubMux.filter((item) => item.type === 'Subtitle');
+assert.deepEqual(
+	Array.from(multiDubSubs, (item) => item.language.cr_locale),
+	['en-US', 'ja-JP']
+);
+assert(multiDubSubs.every((item) => item.signs && fileWrites.has(item.path)));
+assert.deepEqual(
+	mediaRequests.filter(({ target }) => target.startsWith('https://subtitle.example.test/')).map(({ target }) => target),
+	multiDubSubtitleUrls
+);
+assert.equal(archiveWrites.length, 1);
 for (const tsd of [false, true]) {
 	for (const discoveryTimmer of [undefined, 0]) {
 		const elapsed = [];
 		for (const qall of [false, true]) {
 			resetGlobal();
 			const before = fakeNow;
-			assert.equal(await service.downloadEpisode(fullSelection.value[0], { ...mediaOptions, qall, tsd, discoveryTimmer, dryRun: true }), true);
+			assert.equal(await service.downloadEpisode(fullSelection.value[0], { ...multiDubOptions, qall, tsd, discoveryTimmer, dryRun: true }), true);
+			assert.equal(downloads.length + licenseCalls.length + fileWrites.size + muxCalls.length + archiveWrites.length, 0);
 			elapsed.push(fakeNow - before);
 		}
 		assert.equal(elapsed[0], elapsed[1], 'multi-audio uses qall pacing including TSD and fixed overrides');
@@ -2834,7 +2882,7 @@ assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, hslang:
 assert(!mediaLogs.some((entry) => String(entry[0]).includes('[Notice: falling back')));
 assert.equal(tokenCounter, 1);
 resetGlobal({ audioReject: '429' });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome' }), false);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio' }), false);
 const playback429Close = mediaRequests.filter((request) => request.method === 'DELETE');
 assert.equal(playback429Close.filter((request) => request.target.endsWith('/EN/token-EN-1')).length, 1);
 assert.equal(playback429Close.filter((request) => request.target.endsWith('/EN/download-EN-1')).length, 1);
@@ -2847,7 +2895,7 @@ const noVersionData = { ...mediaData, data: [{ ...mediaData.data[0], versions: n
 assert.equal(await service.downloadEpisode(noVersionData, { ...mediaOptions, dryRun: true }), true);
 assert.equal(tokenCounter, 1);
 resetGlobal({ sharedAudio: true });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, astream: 'chrome' }), true);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, astream: 'legacyAudio' }), true);
 assert.equal(mediaRequests.filter((request) => request.method === 'DELETE').length, 4);
 assert.equal(licenseCalls[1].headers['x-cr-video-token'], 'token-EN-4');
 const multiDubData = { ...mediaData, data: [...mediaData.data, { ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1] }] };
@@ -2867,7 +2915,7 @@ assert.equal(muxCalls.length, 0);
 assert.equal(archiveWrites.length, 0);
 for (const audioReject of ['429', 'network']) {
 	resetGlobal({ audioReject });
-	assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, astream: 'chrome' }), false);
+	assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, astream: 'legacyAudio' }), false);
 	assert.equal(tokenCounter, 4);
 	assert.equal(downloads.length, 1);
 	assert.equal(licenseCalls.length, 1);
@@ -2883,7 +2931,7 @@ assert.equal(licenseCalls.length, 1);
 assert.equal(muxCalls.length, 0);
 assert.equal(archiveWrites.length, 0);
 resetGlobal({ distinctAudio: true });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, astream: 'chrome' }), true);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, astream: 'legacyAudio' }), true);
 assert.equal(mediaRequests.filter((request) => request.method === 'DELETE').length, 5);
 assert.equal(licenseCalls[1].headers['x-cr-video-token'], 'token-EN-audio');
 assert(
@@ -2891,7 +2939,7 @@ assert(
 		mediaRequests.findIndex((request) => request.target.includes('/v3/EN/video/') && request.target.includes('queue=0') && mediaRequests.indexOf(request) > 0)
 );
 resetGlobal({ distinctAudio: true });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'chrome', dryRun: true }), true);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'legacyAudio', dryRun: true }), true);
 assert.equal(peakTokens, 2);
 assert.equal(activeTokens.size, 0);
 const enDownload = mediaRequests.findIndex((request) => request.target.includes('/v3/EN/phone/download'));
@@ -2951,7 +2999,7 @@ for (const bypass of [{ bypasssync: true }, { noaudio: true }]) {
 	assert.equal(tokenCounter, 0);
 }
 resetGlobal({ close202ExecOnly: true });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'chrome', dryRun: true }), false);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'legacyAudio', dryRun: true }), false);
 assert.equal(tokenCounter, 3);
 assert.equal(downloads.length, 0);
 assert.equal(archiveWrites.length, 0);
@@ -2961,7 +3009,7 @@ resetGlobal({ deferExecDownload: true });
 const executionLateClosed = new Promise((resolve) => {
 	notifyLateClose = resolve;
 });
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'chrome', dryRun: true }), false);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'android', astream: 'legacyAudio', dryRun: true }), false);
 assert.equal(tokenCounter, 3);
 assert.equal(activeTokens.size, 0);
 releaseExecutionDownload();
@@ -3356,7 +3404,7 @@ assert.equal(mediaRequests.filter((r) => r.target.includes('/video/play?queue=0'
 			...mediaOptions,
 			keepAllVideos: true,
 			vstream: 'androidtv',
-			astream: 'chrome',
+			astream: 'legacyAudio',
 			tsd: true,
 			queueRecovery: { used: false },
 			dryRun: true
@@ -3484,7 +3532,7 @@ assert.equal(mediaRequests.filter((r) => r.target.includes('/video/play?queue=0'
 }
 resetGlobal({ downloadRefusals: 1, failRecoveryClose: true });
 assert.equal(
-	await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome', tsd: false, queueRecovery: { used: false } }),
+	await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio', tsd: false, queueRecovery: { used: false } }),
 	false
 );
 assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/sessions'));
@@ -3492,7 +3540,7 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 {
 	// Both known tokens get one close attempt even when the first fails; the finalizer must not replay either DELETE.
 	resetGlobal({ audioRefusals: 1, failRecoveryClose: true });
-	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome', tsd: false }), false);
+	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio', tsd: false }), false);
 	assert.equal(mediaRequests.filter((r) => r.method === 'DELETE' && r.target.endsWith('/EN/token-EN-1')).length, 1);
 	assert.equal(mediaRequests.filter((r) => r.method === 'DELETE' && r.target.endsWith('/EN/download-EN-1')).length, 1);
 	assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/sessions').length, 0);
@@ -3501,7 +3549,7 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 {
 	// Both playback tokens remain live until finalization. A failed video close must not skip the audio close.
 	resetGlobal({ distinctAudio: true, failRecoveryClose: true });
-	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'androidtv', astream: 'chrome', dryRun: true }), false);
+	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'androidtv', astream: 'legacyAudio', dryRun: true }), false);
 	assert.equal(peakTokens, 2);
 	assert(mediaRequests.findIndex((r) => r.target.includes('/EN/audio/play?queue=1')) < mediaRequests.findIndex((r) => r.method === 'DELETE'));
 	assert.equal(mediaRequests.filter((r) => r.method === 'DELETE' && r.target.endsWith('/EN/token-EN-1')).length, 1);
@@ -3513,7 +3561,7 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 {
 	// Direct requested-version preflight reuses the existing validated Android benefits response.
 	resetGlobal({ capacityLimit: 2 });
-	await service.downloadMediaList(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome', tsd: true, dryRun: true });
+	await service.downloadMediaList(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio', tsd: true, dryRun: true });
 	assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/me').length, 1);
 	assert.equal(mediaRequests.filter((r) => r.target.includes('/subs/v1/subscriptions/')).length, 1);
 	assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/sessions').length, 1);
@@ -3649,11 +3697,11 @@ assert(!mediaRequests.some((r) => r.target === 'https://api.example.test/session
 	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, tsd: false, dryRun: true }), false);
 	assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/sessions').length, 0, 'transport error with a 429 body is not replayed');
 	resetGlobal({ downloadUnknown: true });
-	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome' }), false);
+	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio' }), false);
 	assert.equal(downloads.length, 0);
 	assert.equal(muxCalls.length, 0);
 	resetGlobal({ downloadErrorStatus: true });
-	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome' }), false);
+	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio' }), false);
 	assert.equal(downloads.length, 0);
 }
 
@@ -3700,7 +3748,7 @@ const freshWindowResult = await service.downloadEpisode(mediaData, {
 	tsd: false,
 	queueRecovery: { used: false },
 	vstream: 'android',
-	astream: 'chrome',
+	astream: 'legacyAudio',
 	dryRun: true
 });
 assert.equal(freshWindowResult, true, 'execution deadline starts after unrelated pre-acquisition metadata');
@@ -3724,7 +3772,7 @@ for (const failures of [2, 3]) {
 }
 resetGlobal({ audioRefusals: 1, distinctAudio: true });
 const audioBudget = { used: false };
-assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'androidtv', astream: 'chrome', tsd: true, queueRecovery: audioBudget }), true);
+assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, vstream: 'androidtv', astream: 'legacyAudio', tsd: true, queueRecovery: audioBudget }), true);
 assert.equal(audioBudget.used, true);
 assert.equal(downloads.length, 2);
 assert.equal(muxCalls.length, 1);
@@ -3879,7 +3927,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/sessions').length, 0);
 		fs.unlinkSync(path.join(directory, 'cr_playback_status.json'));
 		resetGlobal({ downloadRefusals: 1, refusalRetryAfter: '61' });
-		await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'chrome', dryRun: true });
+		await service.downloadEpisode(mediaData, { ...mediaOptions, keepAllVideos: true, vstream: 'android', astream: 'legacyAudio', dryRun: true });
 		const downloadRecord = statusModule.readPlaybackWait(directory, binding);
 		assert(downloadRecord && downloadRecord.deadline - downloadRecord.observed === 61000);
 	} finally {
@@ -4034,6 +4082,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	const phone = {
 		auth_type: 'android',
 		device_id: 'test-phone',
+		device_user_agent: 'SyntheticAndroidPhone/1',
 		account_id: 'same-account',
 		access_token: 'fake-phone-bearer',
 		refresh_token: 'fake-phone-refresh',
@@ -4041,6 +4090,12 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	};
 	const manifest = 'https://cr-play-service.prd.crunchyrollsvc.com/fixture.mpd';
 	const observed = [];
+	const hlsMaster = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"\n720.m3u8\n';
+	let tvManifest = mediaMpd('EN', 'current');
+	let nextTvManifest;
+	const optionalManifest = 'https://cr-play-service.prd.crunchyrollsvc.com/optional.mpd';
+	let optionalStartsAsDash = false;
+	let failCleanup = false;
 	let reject;
 	try {
 		resetGlobal();
@@ -4052,9 +4107,24 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			async getData(url, options = {}) {
 				observed.push({ url, method: options.method, bearer: options.headers?.Authorization });
 				if (url === 'https://api.example.test/profile') return { ok: true, res: Response.json({ username: 'fixture-user', account_id: 'same-account' }) };
-				if (options.method === 'DELETE') return { ok: true, res: new Response(null, { status: 204 }) };
+				if (options.method === 'DELETE') return { ok: !failCleanup, res: new Response(null, { status: failCleanup ? 503 : 204 }) };
 				if (options.method === 'PATCH') return { ok: true, res: new Response(null, { status: 204 }) };
-				if (url === manifest) return { ok: true, res: new Response(mediaMpd('EN', 'current')) };
+				if (url === optionalManifest) {
+					const body = optionalStartsAsDash ? mediaMpd('JA', 'current') : hlsMaster;
+					optionalStartsAsDash = false;
+					return { ok: true, res: new Response(body) };
+				}
+				if (/^https:\/\/cr-play-service\.prd\.crunchyrollsvc\.com\/(?:720|1080)\.m3u8$/.test(url))
+					return { ok: true, res: new Response('#EXTM3U\n#EXTINF:4,\nhttps://cdn.example.test/stream.ts\n#EXT-X-ENDLIST\n') };
+				if (url === manifest) {
+					const tvRequest = options.headers?.Authorization === 'Bearer fake-tv-bearer';
+					const body = tvRequest ? tvManifest : mediaMpd('EN', 'current');
+					if (tvRequest && nextTvManifest) {
+						tvManifest = nextTvManifest;
+						nextTvManifest = undefined;
+					}
+					return { ok: true, res: new Response(body) };
+				}
 				if (url.includes('/play?queue=')) {
 					if (reject === 'video' && options.headers?.Authorization === 'Bearer fake-tv-bearer') {
 						return { ok: false, res: Response.json({ code: 40016 }, { status: 400 }) };
@@ -4062,12 +4132,117 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					if (reject === 'audio' && options.headers?.Authorization === 'Bearer fake-phone-bearer') {
 						return { ok: false, res: Response.json({ error: 'unauthorized' }, { status: 401 }) };
 					}
-					return { ok: true, res: new Response(JSON.stringify({ token: 'same-playback-token', url: manifest, hardSubs: {}, audioLocale: 'en-US' })) };
+					return {
+						ok: true,
+						res: new Response(
+							JSON.stringify({ token: 'same-playback-token', url: url.includes('/JA/') ? optionalManifest : manifest, hardSubs: {}, audioLocale: 'en-US' })
+						)
+					};
 				}
 				throw Error(`Unexpected fixture URL ${url}`);
 			}
 		};
 		const opts = { ...mediaOptions, vstream: 'androidtv', astream: 'android', dryRun: true };
+		tvManifest = hlsMaster;
+		for (const mixed of [false, true]) {
+			observed.length = mediaLogs.length = 0;
+			assert.equal(await service.downloadEpisode(mediaData, { ...opts, qall: false, cstream: mixed ? false : 'androidtv' }), true);
+			const expectedOwners = mixed ? ['Bearer fake-tv-bearer', 'Bearer fake-phone-bearer'] : ['Bearer fake-tv-bearer'];
+			for (const pick of [(r) => r.url.includes('/play?'), (r) => r.url === manifest, (r) => r.method === 'DELETE'])
+				assert.deepEqual(
+					observed.filter(pick).map((r) => r.bearer),
+					expectedOwners,
+					'one playback, manifest and cleanup per owner, including discovery'
+				);
+			const notice = mediaLogs.map(([line]) => String(line)).filter((line) => line.includes('using HLS'));
+			assert.deepEqual(notice, [`[Notice] androidtv: expected DASH, using HLS (${mixed ? 'video' : 'video + audio'}).`]);
+			assert(mediaLogs.some(([line]) => String(line).includes(mixed ? 'Available Audio Qualities:' : 'Audio: carried in the selected HLS variant')));
+		}
+		tvManifest = hlsMaster;
+		observed.length = mediaLogs.length = downloads.length = muxCalls.length = 0;
+		control.onMediaDownload = () => observed.push({ method: 'MEDIA' });
+		assert.equal(await service.downloadEpisode(mediaData, { ...opts, dryRun: false, qall: false, cstream: 'androidtv' }), true);
+		assert.equal(downloads.length, 1, 'typed DASH-route HLS fallback reaches segment transfer');
+		assert.equal(downloads[0].m3u8json.segments[0].uri, 'https://cdn.example.test/stream.ts');
+		assert.equal(muxCalls.length, 1);
+		assert.equal(muxCalls[0].data[0].layout, 'combined');
+		assert(observed.findIndex((item) => item.method === 'DELETE') < observed.findIndex((item) => item.method === 'MEDIA'));
+		control.onMediaDownload = undefined;
+		tvManifest = mediaMpd('EN', 'current');
+		nextTvManifest = hlsMaster + '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.4d401f,mp4a.40.2"\n1080.m3u8\n';
+		observed.length = mediaLogs.length = downloads.length = muxCalls.length = 0;
+		assert.equal(await service.downloadEpisode(mediaData, { ...opts, dryRun: false, qall: false, q: 1, cstream: 'androidtv' }), true);
+		assert(
+			observed.some((item) => item.url === 'https://cr-play-service.prd.crunchyrollsvc.com/1080.m3u8'),
+			'a selected DASH quality that changes to HLS keeps its selected height'
+		);
+		assert.equal(downloads.length, 1);
+		assert.equal(muxCalls.length, 1);
+		failCleanup = true;
+		observed.length = mediaLogs.length = 0;
+		assert.equal(await service.downloadEpisode(mediaData, { ...opts, qall: false }), false, 'discard the cached HLS preview when its lease cannot be closed');
+		assert.equal(observed.filter((r) => r.url.includes('/play?')).length, 1, 'uncertain cleanup stops before opening the separate audio route');
+		assert(!mediaLogs.some(([line]) => String(line).includes('using HLS')));
+		failCleanup = false;
+		tvManifest = '<html><body>MPD</body></html>';
+		observed.length = mediaLogs.length = 0;
+		assert.equal(await service.downloadEpisode(mediaData, { ...opts, qall: false, cstream: 'androidtv' }), false);
+		assert.equal(observed.filter((r) => r.url.includes('/play?')).length, 1);
+		assert.equal(observed.filter((r) => r.url === manifest).length, 1);
+		assert.equal(observed.filter((r) => r.method === 'DELETE').length, 1);
+		assert(mediaLogs.some(([line]) => String(line).includes('expected DASH but received an unrecognized manifest')));
+		tvManifest = mediaMpd('EN', 'current');
+		nextTvManifest = hlsMaster + '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n1080.m3u8\n';
+		observed.length = mediaLogs.length = 0;
+		assert.equal(
+			await service.downloadEpisode(mediaData, { ...opts, qall: false, q: 1 }),
+			true,
+			'when the chosen DASH session changes to HLS, preview audio without the stale DASH timing reference'
+		);
+		assert.deepEqual(
+			observed.filter((r) => r.url.includes('/play?')).map((r) => r.bearer),
+			['Bearer fake-tv-bearer', 'Bearer fake-tv-bearer', 'Bearer fake-phone-bearer']
+		);
+		assert.equal(
+			observed.filter((r) => r.url === manifest).length,
+			3,
+			'the discovery and selected video sessions each read one manifest, and the separate audio session reads one'
+		);
+		assert.equal(observed.filter((r) => r.method === 'DELETE').length, 3);
+		assert(
+			mediaLogs.some(([line]) => String(line).startsWith('Selected quality: 1920x1080')),
+			'match the previously selected height, even though its HLS index is different'
+		);
+		assert.deepEqual(
+			mediaLogs.map(([line]) => String(line)).filter((line) => line.includes('using HLS')),
+			['[Notice] androidtv: expected DASH, using HLS (video).']
+		);
+		tvManifest = mediaMpd('EN', 'current');
+		observed.length = mediaLogs.length = 0;
+		const reordered = { ...mediaData, data: [{ ...mediaData.data[0], versions: [...versions].reverse() }] };
+		assert.equal(await service.downloadEpisode(reordered, { ...opts, dryRun: false, discoveryTimmer: 0 }), true, 'optional HLS does not block a requested DASH dub');
+		assert.equal(observed.filter((r) => r.url === optionalManifest).length, 1);
+		assert(!mediaLogs.some(([line]) => String(line).includes('expected DASH but received HLS')));
+		optionalStartsAsDash = true;
+		observed.length = mediaLogs.length = 0;
+		assert.equal(await service.downloadEpisode(reordered, { ...opts, discoveryTimmer: 0 }), true);
+		assert.deepEqual(
+			observed.filter((r) => r.url.includes('/play?')).map((r) => [r.url.includes('/JA/') ? 'JA' : 'EN', r.bearer]),
+			[
+				['JA', 'Bearer fake-tv-bearer'],
+				['EN', 'Bearer fake-tv-bearer'],
+				['JA', 'Bearer fake-tv-bearer'],
+				['EN', 'Bearer fake-phone-bearer']
+			],
+			'the optional DASH winner that changes to HLS provides video and the requested dub supplies its own audio'
+		);
+		assert.equal(observed.filter((r) => r.url === optionalManifest).length, 2);
+		assert.equal(observed.filter((r) => r.method === 'DELETE').length, 4);
+		assert.deepEqual(
+			mediaLogs.map(([msg]) => String(msg)).filter((msg) => msg.includes('using HLS')),
+			['[Notice] androidtv: expected DASH, using HLS (video).']
+		);
+		observed.length = mediaLogs.length = 0;
 		const result = await service.downloadMediaList(mediaData, opts);
 		assert.equal(result?.error, false);
 		assert.deepEqual(
@@ -4107,6 +4282,187 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			phone.expires = new Date(4e12);
 			service.refreshStoredSession = refresh;
 			delete control.onMediaDownload;
+		}
+		{
+			const original = { req: service.req, resolve: service.resolveDownloadRouting, verify: service.verifyPlaybackOwner };
+			const route = await service.resolvePlaybackRouting({ ...opts, vstream: 'android', astream: 'android' });
+			const offlineEvents = [];
+			const subtitleUrl = 'https://subtitle.example.test/offline-signs.vtt';
+			const subtitleText = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nOffline signs';
+			let offlineUnsupported = false;
+			let offlineSeparate = false;
+			let offlineMixed = false;
+			let offlineChangesFormat = false;
+			const offline = {
+				kind: 'offline',
+				owner: route.video,
+				controller: new AbortController(),
+				async acquire(guid, resolution) {
+					assert(['EN', 'JA'].includes(guid));
+					const token = `synthetic-offline-${guid}-${resolution}-${offlineEvents.length}`;
+					const url = `https://www.crunchyroll.com/offline/${resolution}/master.m3u8`;
+					offlineEvents.push({ kind: 'acquire', guid, resolution, token });
+					return {
+						contentId: guid,
+						accountId: phone.account_id,
+						deviceId: phone.device_id,
+						token,
+						manifestUrl: url,
+						stream: {
+							token,
+							url,
+							hardSubs: {},
+							audioLocale: 'en-US',
+							subtitles: { signs: { language: 'en-US', format: 'vtt', url: subtitleUrl } },
+							captions: {}
+						},
+						close: async () => {
+							offlineEvents.push({ kind: 'close', token });
+							return true;
+						}
+					};
+				}
+			};
+			try {
+				service.resolveDownloadRouting = async () => ({ ...route, offline });
+				service.verifyPlaybackOwner = async () => true;
+				service.req = {
+					argv: { debug: false },
+					async getData(url, options = {}) {
+						if (url === subtitleUrl) {
+							assert.equal(options.method ?? 'GET', 'GET');
+							assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
+							assert.equal(options.headers['User-Agent'], mediaDeps['./modules/module.crunchy-phone-auth'].webAuthProfile('firefox').userAgent);
+							offlineEvents.push({ kind: 'subtitle' });
+							return { ok: true, res: new Response(subtitleText) };
+						}
+						const master = /\/offline\/(\d+)\/master\.m3u8$/.exec(url);
+						if (master) {
+							const height = Number(master[1]);
+							if ((offlineMixed && height === 1080) || (offlineChangesFormat && offlineEvents.filter((event) => event.kind === 'acquire').length > 4))
+								return { ok: true, res: new Response(mediaMpd('EN', 'current')) };
+							const group = offlineSeparate ? '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en-US",DEFAULT=YES,URI="audio.m3u8"\n' : '';
+							const audio = offlineSeparate ? ',AUDIO="audio"' : '';
+							return {
+								ok: true,
+								res: new Response(
+									`#EXTM3U\n${group}#EXT-X-STREAM-INF:BANDWIDTH=${height * 1000},RESOLUTION=${height * 2}x${height},CODECS="avc1.4d401f,mp4a.40.2"${audio}\nmedia.m3u8\n`
+								)
+							};
+						}
+						if (/\/offline\/\d+\/(?:media|audio)\.m3u8$/.test(url)) {
+							const key = offlineUnsupported ? '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://synthetic"\n' : '';
+							const segment = url.endsWith('/audio.m3u8') ? 'audio.ts' : 'segment.ts';
+							return { ok: true, res: new Response(`#EXTM3U\n${key}#EXTINF:4,\n${segment}\n#EXT-X-ENDLIST\n`) };
+						}
+						throw Error(`Unexpected offline fixture URL ${url}`);
+					}
+				};
+				const offlineOptions = { ...opts, vstream: 'android', astream: 'android', offlineLic: true, qall: false, q: 0, waittime: 0, discoveryTimmer: 0 };
+				const offlineOutputOptions = { ...offlineOptions, qall: true, skipsubs: false, nosubs: false, dlsubs: ['all'], noASSConv: true };
+				for (const dryRun of [true, false]) {
+					offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = archiveWrites.length = licenseCalls.length = 0;
+					fileWrites.clear();
+					control.onMediaDownload = () => offlineEvents.push({ kind: 'media' });
+					assert.equal(await service.downloadEpisode(mediaData, { ...offlineOutputOptions, dryRun }), true);
+					assert.deepEqual(
+						offlineEvents.filter((event) => event.kind === 'acquire').map((event) => event.resolution),
+						dryRun ? [360, 480, 720, 1080] : [360, 480, 720, 1080, 1080]
+					);
+					assert.equal(downloads.length, dryRun ? 0 : 1);
+					assert.equal(muxCalls.length, dryRun ? 0 : 1);
+					assert.equal(licenseCalls.length, 0);
+					assert.equal(archiveWrites.length, dryRun ? 0 : 1);
+					assert.equal(offlineEvents.filter((event) => event.kind === 'subtitle').length, dryRun ? 0 : 1);
+					assert.equal(fileWrites.size, dryRun ? 0 : 1);
+					assert.equal(mediaLogs.filter(([message]) => String(message).includes('--qall is disabled with --offline-lic')).length, 1);
+					assert.equal(mediaLogs.filter(([message]) => String(message).includes('expected DASH, using HLS')).length, 1);
+					if (!dryRun) {
+						const lastAcquire = offlineEvents.filter((event) => event.kind === 'acquire').at(-1);
+						assert(
+							offlineEvents.findIndex((event) => event.kind === 'media') <
+								offlineEvents.findIndex((event) => event.kind === 'close' && event.token === lastAcquire.token)
+						);
+						assert.equal(downloads[0].m3u8json.segments[0].uri, 'https://www.crunchyroll.com/offline/1080/segment.ts');
+						const subtitle = muxCalls[0].data.find((item) => item.type === 'Subtitle');
+						assert.equal(subtitle?.signs, true);
+						assert.equal(fileWrites.get(subtitle.path), subtitleText);
+						assert(offlineEvents.findIndex((event) => event.kind === 'media') < offlineEvents.findIndex((event) => event.kind === 'subtitle'));
+					}
+				}
+				offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = 0;
+				offlineSeparate = true;
+				assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, dryRun: false, q: 1 }), true);
+				assert.equal(offlineEvents.filter((event) => event.kind === 'acquire').at(-1).resolution, 360, 'offline HLS quality numbers select the recorded resolution');
+				assert.equal(downloads.length, 2, 'offline HLS video and its separate audio both reach transfer');
+				assert.deepEqual(
+					downloads.map((input) => input.m3u8json.segments[0].uri),
+					['https://www.crunchyroll.com/offline/360/segment.ts', 'https://www.crunchyroll.com/offline/360/audio.ts']
+				);
+				assert.equal(muxCalls[0].data[0].layout, 'split');
+				assert.equal(muxCalls[0].data[1].type, 'Audio');
+				offlineSeparate = false;
+				offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = licenseCalls.length = 0;
+				offlineMixed = true;
+				assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, dryRun: false }), true);
+				assert.equal(downloads.length, 2, 'the highest selected DASH quality continues through both offline tracks');
+				assert.equal(mediaLogs.filter(([message]) => String(message).includes('expected DASH, using HLS')).length, 0);
+				const trackLeases = offlineEvents.filter((event) => event.kind === 'acquire').slice(-2);
+				assert.deepEqual(
+					trackLeases.map((lease) => lease.resolution),
+					[1080, 1080]
+				);
+				assert.notEqual(trackLeases[0].token, trackLeases[1].token);
+				assert.equal(licenseCalls.length, 2);
+				const mediaIndices = offlineEvents.flatMap((event, i) => (event.kind === 'media' ? [i] : []));
+				for (const [i, call] of licenseCalls.entries()) {
+					const lease = trackLeases[i];
+					assert.equal(call.pssh, fakePssh);
+					assert.equal(call.headers['x-cr-content-id'], lease.guid);
+					assert.equal(call.headers['x-cr-video-token'], lease.token);
+					assert.equal(call.headers.Authorization, 'Bearer fake-phone-bearer');
+					assert.equal(call.url, 'https://www.example.test/license/v1/download/license/widevine');
+					assert.equal(call.backup, 'https://license.example.test/v1/download/license/widevine');
+					assert.ok(call.signal);
+					assert.equal(call.mediaStarted, i);
+					assert(offlineEvents.findIndex((event) => event.kind === 'close' && event.token === lease.token) > mediaIndices[i]);
+				}
+				assert.equal(muxCalls.length, 1);
+				offlineEvents.length = mediaLogs.length = downloads.length = licenseCalls.length = 0;
+				assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, dryRun: false, q: 1 }), true);
+				assert.equal(downloads.length, 1, 'an explicitly selected HLS quality reaches offline transfer in the mixed catalogue');
+				assert.equal(licenseCalls.length, 0);
+				assert.equal(offlineEvents.filter((event) => event.kind === 'acquire').at(-1).resolution, 360);
+				assert.equal(mediaLogs.filter(([message]) => String(message).includes('expected DASH, using HLS')).length, 1);
+				offlineMixed = false;
+				offlineEvents.length = mediaLogs.length = downloads.length = 0;
+				offlineChangesFormat = true;
+				assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, dryRun: false }), false);
+				assert.equal(downloads.length, 0, 'a different format after reacquisition cannot use the prior HLS selection');
+				assert.equal(offlineEvents.filter((event) => event.kind === 'close').length, 5);
+				offlineChangesFormat = false;
+				offlineEvents.length = mediaLogs.length = downloads.length = 0;
+				const multiDub = {
+					...mediaData,
+					data: [mediaData.data[0], { ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1] }],
+					requiredDubLang: ['eng', 'jpn']
+				};
+				assert.equal(await service.downloadEpisode(multiDub, { ...offlineOptions, dryRun: false, dubLang: ['eng', 'jpn'] }), false);
+				assert.equal(downloads.length, 0, 'unverified cross-dub HLS timing must not reach transfer');
+				assert.equal(offlineEvents.filter((event) => event.kind === 'close').length, 8);
+				offlineEvents.length = mediaLogs.length = downloads.length = 0;
+				offlineUnsupported = true;
+				assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, dryRun: false }), false);
+				assert.equal(downloads.length, 0, 'unsupported offline HLS encryption stops before transfer');
+				assert(mediaLogs.some(([message]) => String(message).includes('HLS video playlist. AniDL does not support FairPlay DRM.')));
+				assert.equal(licenseCalls.length, 0);
+				assert.equal(offlineEvents.filter((event) => event.kind === 'close').length, 5, 'all discovery and execution sessions close on rejection');
+			} finally {
+				service.req = original.req;
+				service.resolveDownloadRouting = original.resolve;
+				service.verifyPlaybackOwner = original.verify;
+				delete control.onMediaDownload;
+			}
 		}
 		const roleErrors = () => mediaLogs.map(([message]) => String(message)).filter((message) => message.includes('rejected the access token during playback'));
 		reject = 'audio';

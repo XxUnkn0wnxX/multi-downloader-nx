@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, URL } from 'node:url';
 import ts from 'typescript';
 
-const { AbortController } = globalThis;
+const { AbortController, AbortSignal } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const logs = [];
@@ -36,6 +36,7 @@ function compile(file, deps, overrides = {}) {
 			require: (id) => deps[id] ?? require(id),
 			URL,
 			AbortController,
+			AbortSignal,
 			setTimeout,
 			clearTimeout,
 			Buffer,
@@ -47,6 +48,11 @@ function compile(file, deps, overrides = {}) {
 	);
 	return module.exports;
 }
+const webProfiles = compile('modules/module.crunchy-phone-auth.ts', {
+	'./module.api-urls': { api: {}, domain: {} },
+	'./module.crunchy-device-auth': {},
+	'./module.crunchy-phone-runtime': {}
+});
 const lang = { findLang: () => ({ code: 'en' }), languages: [] };
 const mpd = compile('modules/module.transform-mpd.ts', { './module.langsData': lang, './log': { console: log }, './module.fetch': { Req: class {} } });
 const catalogModule = compile('modules/module.crunchy-video-catalog.ts', {});
@@ -64,6 +70,51 @@ const helper = compile('modules/module.crunchy-manifests.ts', {
 	'./module.langsData': lang,
 	'./module.crunchy-video-catalog': catalogModule
 });
+const parseHlsMaster = (body) => {
+	const parser = new (require('m3u8-parser').Parser)();
+	parser.push(body);
+	parser.end();
+	return parser.manifest;
+};
+const requestedEnglish = { code: 'eng', locale: 'en', cr_locale: 'en-US' };
+const inBandAudio = parseHlsMaster('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"\nhttps://cdn.example.test/video.m3u8\n');
+assert.equal(helper.formatHlsAudio(inBandAudio, inBandAudio.playlists[0], requestedEnglish), 'Audio: carried in the selected HLS variant (no separate audio playlist).');
+const unknownAudio = parseHlsMaster('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"\nhttps://cdn.example.test/video.m3u8\n');
+assert.equal(helper.formatHlsAudio(unknownAudio, unknownAudio.playlists[0], requestedEnglish), 'Audio: the HLS manifest does not identify an audio rendition for this variant.');
+const missingHlsGroup = parseHlsMaster('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,AUDIO="missing"\nhttps://cdn.example.test/video.m3u8\n');
+assert.equal(helper.formatHlsAudio(missingHlsGroup, missingHlsGroup.playlists[0], requestedEnglish), 'Audio: HLS variant references an unavailable audio group (missing).');
+const mismatchedHlsLanguage = parseHlsMaster(
+	'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Japanese",LANGUAGE="ja",DEFAULT=YES,URI="https://cdn.example.test/audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,AUDIO="audio"\nhttps://cdn.example.test/video.m3u8\n'
+);
+const mismatchedHlsOutput = helper.formatHlsAudio(mismatchedHlsLanguage, mismatchedHlsLanguage.playlists[0], requestedEnglish);
+assert(mismatchedHlsOutput.includes('[1] Japanese [A:ja] (separate playlist)'));
+assert(mismatchedHlsOutput.includes('The requested audio language is not advertised in this group.'));
+assert.equal(helper.selectHlsAudio(mismatchedHlsLanguage, mismatchedHlsLanguage.playlists[0], requestedEnglish).selected, undefined);
+const hlsMedia = helper.parseHlsTransferPlaylist(
+	'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI="../keys/key.bin",IV=0x00000000000000000000000000000001\n#EXTINF:4,\nsegment.ts?sig=synthetic\n#EXT-X-ENDLIST\n',
+	'https://cdn.example.test/show/video/index.m3u8?sig=synthetic'
+);
+assert.equal(hlsMedia.mediaSequence, 7);
+assert.equal(hlsMedia.segments[0].uri, 'https://cdn.example.test/show/video/segment.ts?sig=synthetic');
+assert.equal(hlsMedia.segments[0].key.uri, 'https://cdn.example.test/show/keys/key.bin');
+assert.throws(
+	() =>
+		helper.parseHlsTransferPlaylist(
+			'#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://synthetic"\n#EXTINF:4,\npart.ts\n',
+			'https://cdn.example.test/media.m3u8'
+		),
+	/AniDL does not support FairPlay DRM/
+);
+assert.throws(() => helper.assertSupportedHlsEncryption('#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="skd://synthetic"\n'), /AniDL does not support FairPlay DRM/);
+assert.throws(
+	() => helper.assertSupportedHlsEncryption('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="https://synthetic.test/key"\n'),
+	/HLS encryption method or key format is not supported/
+);
+assert.throws(
+	() => helper.parseHlsTransferPlaylist('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="skd://synthetic"\n#EXTINF:4,\npart.ts\n', 'https://cdn.example.test/media.m3u8'),
+	/unsupported URI/
+);
+assert.throws(() => helper.parseHlsTransferPlaylist('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128\n#EXTINF:4,\npart.ts\n', 'https://cdn.example.test/media.m3u8'), /key URI is missing/);
 const manifest = (id, bandwidth = 8000000) =>
 	`<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static" mediaPresentationDuration="PT4S" minBufferTime="PT1S"><BaseURL>https://cdn.example.test/${id}/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"><cenc:pssh>${Buffer.from(`fake-${id}`).toString('base64')}</cenc:pssh></ContentProtection><Representation id="v" bandwidth="${bandwidth}" width="1920" height="1080"><SegmentTemplate timescale="1" duration="2" initialization="init.mp4" media="seg-$Number$.m4s" startNumber="1"/></Representation></AdaptationSet></Period></MPD>`;
 const defaultManifest = manifest('default').replace(
@@ -101,6 +152,7 @@ assert.equal(requestedAudio['cdn.example.test'].audio[0].bandwidth, 192000);
 assert.match(requestedAudio['cdn.example.test'].audio[0].segments[0].map.uri, /high-init\.mp4$/);
 
 const heads = [];
+const suppliedHeadUserAgent = 'AniDL synthetic MPD client/1.0';
 let headResult = { ok: true, res: { headers: { get: () => '150' } } };
 const mpdWithHeads = compile('modules/module.transform-mpd.ts', {
 	'./module.langsData': lang,
@@ -108,7 +160,7 @@ const mpdWithHeads = compile('modules/module.transform-mpd.ts', {
 	'./module.fetch': {
 		Req: class {
 			async getData(target, options) {
-				heads.push([target, options.method]);
+				heads.push([target, options.method, options.headers]);
 				return headResult;
 			}
 		}
@@ -116,9 +168,10 @@ const mpdWithHeads = compile('modules/module.transform-mpd.ts', {
 });
 const twoBases = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S"><BaseURL>http://[broken</BaseURL><BaseURL>https://cdn.example.test/chosen/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><Representation id="other" bandwidth="1000000" width="1280" height="720"><BaseURL>other.mp4</BaseURL><SegmentBase indexRange="100-120"><Initialization range="0-99"/></SegmentBase></Representation><Representation id="selected" bandwidth="8000000" width="1920" height="1080"><BaseURL>selected.mp4?sig=good</BaseURL><SegmentBase indexRange="100-120"><Initialization range="0-99"/></SegmentBase></Representation></AdaptationSet></Period></MPD>`;
 const selection = { kind: 'video', period: 1, adaptation: 1, representation: 2, baseUrlOrdinals: [2, 0, 0, 1] };
-const selectedBase = await mpdWithHeads.parse(twoBases, undefined, undefined, { selection });
+const selectedBase = await mpdWithHeads.parse(twoBases, undefined, undefined, { selection, userAgent: suppliedHeadUserAgent });
 assert.equal(heads.length, 1);
-assert.deepEqual(heads[0], ['https://cdn.example.test/chosen/selected.mp4?sig=good', 'head']);
+assert.deepEqual(heads[0].slice(0, 2), ['https://cdn.example.test/chosen/selected.mp4?sig=good', 'head']);
+assert.deepEqual({ ...heads[0][2] }, { 'User-Agent': suppliedHeadUserAgent });
 assert.equal(selectedBase['cdn.example.test'].video.length, 1);
 heads.length = 0;
 await assert.rejects(mpdWithHeads.parse(twoBases, undefined, undefined, { selection: { ...selection, baseUrlOrdinals: [3, 0, 0, 1] } }), /BaseURL locator/);
@@ -137,10 +190,12 @@ assert.equal(selectedTemplate['cdn.example.test'].video[0].segments[0].map.uri, 
 assert.equal(selectedTemplate['cdn.example.test'].video[0].segments[0].uri, 'https://cdn.example.test/chosen/selected/seg-1.m4s?sig=good');
 const audioBase = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S"><BaseURL>https://first.example.test/a/</BaseURL><BaseURL>https://second.example.test/a/</BaseURL><Period><AdaptationSet mimeType="audio/mp4" lang="en-US"><Representation id="low" bandwidth="128000"><BaseURL>low.mp4</BaseURL><SegmentBase indexRange="100-120"><Initialization range="0-99"/></SegmentBase></Representation><Representation id="high" bandwidth="192000"><BaseURL>high.mp4?sig=audio</BaseURL><SegmentBase indexRange="100-120"><Initialization range="0-99"/></SegmentBase></Representation></AdaptationSet></Period></MPD>`;
 const audioSelected = await mpdWithHeads.parse(audioBase, undefined, undefined, {
-	selection: { kind: 'audio', language: 'en-US', serverOrdinal: 2, manifestUrl: 'https://example.test/audio.mpd' }
+	selection: { kind: 'audio', language: 'en-US', serverOrdinal: 2, manifestUrl: 'https://example.test/audio.mpd' },
+	userAgent: suppliedHeadUserAgent
 });
 assert.equal(heads.length, 1);
-assert.deepEqual(heads[0], ['https://second.example.test/a/high.mp4?sig=audio', 'head']);
+assert.deepEqual(heads[0].slice(0, 2), ['https://second.example.test/a/high.mp4?sig=audio', 'head']);
+assert.deepEqual({ ...heads[0][2] }, { 'User-Agent': suppliedHeadUserAgent });
 assert.equal(audioSelected['second.example.test'].audio[0].bandwidth, 192000);
 heads.length = 0;
 for (const [ok, length] of [
@@ -304,20 +359,50 @@ assert.equal(logs.filter((entry) => String(entry[0]).includes('invalid video met
 
 const selectedLogs = [];
 const sideEffects = [];
+const timeline = [];
 let optionalCalls = 0;
 let optionalDebug = false;
 const optionalUrls = [];
 const keyInputs = [];
 const downloaderInputs = [];
+const muxInputs = [];
+const subtitleWrites = new Map();
+const audioSubtitleUrl = 'https://subtitle.example.test/audio-signs.vtt?sig=synthetic';
+const videoSubtitleUrl = 'https://subtitle.example.test/video-signs.vtt';
+const subtitleBody = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic audio signs\n';
+let allowTransfer = false;
 let parseError = false;
 let currentAudioId = '';
-const fullLang = { code: 'eng', name: 'English', locale: 'en', language: 'English' };
+const fullLang = { code: 'eng', name: 'English', locale: 'en', cr_locale: 'en', language: 'English' };
 const currentMap = makeFamily('current', 4, 1000000, 'current.example.test');
+const firefoxProfile = webProfiles.webAuthProfile('firefox', 'darwin');
+const firefoxUserAgent = firefoxProfile.userAgent;
+const legacySafariProfile = {
+	browser: 'safari',
+	platform: 'darwin',
+	deviceType: 'Safari on Mac',
+	userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15'
+};
+const chromeProfile = webProfiles.webAuthProfile('chrome', 'darwin');
+const chromeUserAgent = chromeProfile.userAgent;
+const webSession = {
+	auth_type: 'web',
+	account_id: 'synthetic-same-account',
+	device_id: 'synthetic-web-device',
+	access_token: 'synthetic-web-access-token',
+	refresh_token: 'synthetic-web-refresh-token',
+	expires: new Date(Date.now() + 60_000),
+	web_auth_profile: firefoxProfile
+};
+let savedWebSession = webSession;
+let savedPhoneSession;
+let savedTvSession;
 const originalAudio = {
 	bandwidth: 128000,
 	language: fullLang,
 	default: true,
 	pssh_wvd: 'original-audio',
+	pssh_prd: 'synthetic-playready-audio',
 	segments: [{ uri: 'https://audio.example.test/media?x=1', map: { uri: 'https://audio.example.test/init?x=1' }, duration: 2, timeline: 0 }]
 };
 function dubFamily(family, bandwidth, server, sourceUrl) {
@@ -333,6 +418,7 @@ currentMap['current.example.test'].audio = [originalAudio];
 const deps = {
 	'./modules/module.fork-display': forkDisplay,
 	'./modules/module.crunchy-session-store': compile('modules/module.crunchy-session-store.ts', {}),
+	'./modules/module.crunchy-phone-auth': webProfiles,
 	'./package.json': {},
 	'./modules/module.crunchy-video-catalog': catalogModule,
 	'./modules/module.working-indicator': {
@@ -348,10 +434,14 @@ const deps = {
 	'./modules/module.crunchy-discovery-scheduler': schedulerModule,
 	'./modules/module.crunchy-video-selection': {
 		discoverVideoCandidates: async () => ({ status: 'fallback' }),
+		readLimitedManifest: async (response) => response.text(),
 		boundedRequest: async (operation) => operation(new AbortController().signal)
 	},
 	fs: {
 		existsSync: () => true,
+		copyFileSync() {},
+		unlinkSync() {},
+		writeFileSync: (file, body) => subtitleWrites.set(file, body),
 		mkdirSync: () => {
 			throw Error('unexpected file creation');
 		}
@@ -366,17 +456,22 @@ const deps = {
 		fixLanguageTag: (v) => v,
 		sortTags: (v) => v,
 		fixAndFindCrLC: () => fullLang,
+		sortSubtitles: (items) => items,
+		subsFile: (name, _index, language, _cc, _tag, signs, format) => `${name}.${language.locale}.${signs ? 'Signs' : 'Full'}.${format}`,
 		locale2language: () => fullLang
 	},
 	'./modules/module.transform-mpd': {
 		parse: async (body) => {
 			if (parseError) throw Error('parse failed');
-			return body === 'VIDEO MPD'
+			const audio = { ...originalAudio, segments: originalAudio.segments.map((segment) => ({ ...segment, uri: `${segment.uri}&id=${currentAudioId}` })) };
+			return body.includes('VIDEO MPD')
 				? currentMap
 				: {
 						'audio.example.test': {
 							...audioMap['audio.example.test'],
-							audio: [{ ...originalAudio, segments: originalAudio.segments.map((segment) => ({ ...segment, uri: `${segment.uri}&id=${currentAudioId}` })) }]
+							audio: body.includes('HIGH AUDIO')
+								? [audio, { ...audio, bandwidth: 192000, segments: audio.segments.map((segment) => ({ ...segment, uri: `${segment.uri}&quality=high` })) }]
+								: [audio]
 						}
 					};
 		}
@@ -396,7 +491,9 @@ const deps = {
 		)
 	},
 	'./modules/module.cfg-loader': {
-		loadCRSessions: () => ({ sessions: {} }),
+		loadCRSessions: () => ({
+			sessions: { web: savedWebSession, ...(savedPhoneSession ? { android: savedPhoneSession } : {}), ...(savedTvSession ? { androidtv: savedTvSession } : {}) }
+		}),
 		loadBinCfg: async () => {
 			sideEffects.push('loadBin');
 			return {};
@@ -405,36 +502,55 @@ const deps = {
 	'./modules/module.api-urls': {
 		api: {
 			crunchyDefHeader: {},
+			drm_playready: 'https://license.example.test/playready',
 			me: 'https://example.test/me',
+			profile: 'https://example.test/profile',
 			streaming_sessions: 'https://example.test/sessions',
 			subscription_benefits: (id) => 'https://example.test/subs/v1/subscriptions/' + encodeURIComponent(id) + '/benefits'
 		},
 		domain: { cr_www: 'https://www.crunchyroll.com', cr_playback: 'https://cr-play-service.prd.crunchyrollsvc.com' }
 	},
-	'./@types/enums': { CrunchyVideoPlayStreams: { androidtv: 'video', chrome: 'audio' }, CrunchyAudioPlayStreams: { chrome: 'audio' } },
+	'./@types/enums': {
+		CrunchyVideoPlayStreams: { androidtv: 'tv/android_tv', android: 'android/phone', androidtab: 'android/tablet', web: 'web' },
+		CrunchyAudioPlayStreams: { androidtv: 'tv/android_tv', android: 'android/phone', androidtab: 'android/tablet', web: 'web' }
+	},
 	'./modules/cdm': {
 		canDecrypt: false,
 		cdm: 'widevine',
-		getKeysWVD: async (pssh) => {
+		getKeysWVD: async (pssh, _url, headers) => {
 			keyInputs.push(pssh);
+			timeline.push({ kind: 'license', headers, backend: 'widevine' });
+			return [{ kid: 'fake', key: 'fake' }];
+		},
+		getKeysPRD: async (pssh, url, headers) => {
+			keyInputs.push(pssh);
+			timeline.push({ kind: 'license', headers, url, backend: 'playready' });
 			return [{ kid: 'fake', key: 'fake' }];
 		}
 	},
 	'./modules/hls-download': {
 		default: class {
 			constructor(options) {
-				sideEffects.push('downloader');
-				downloaderInputs.push(options);
+				this.options = options;
 			}
 			async download() {
+				sideEffects.push('downloader');
+				timeline.push({ kind: 'transfer', output: this.options.output });
+				downloaderInputs.push(this.options);
+				if (allowTransfer) return { ok: true, parts: {} };
 				throw Error('intentional downloader stop');
 			}
 		},
 		__esModule: true
 	},
-	'./modules/module.downloadArchive': { downloaded: () => sideEffects.push('archive') },
+	'./modules/module.downloadArchive': {
+		downloaded: () => {
+			sideEffects.push('archive');
+			timeline.push({ kind: 'archive' });
+		}
+	},
 	'./modules/module.filename': { default: () => ['test'], __esModule: true },
-	'./modules/module.helper': { default: {}, __esModule: true }
+	'./modules/module.helper': { default: { exec: () => ({ isOk: true }) }, __esModule: true }
 };
 deps['./modules/module.crunchy-cli-auth'] = compile('modules/module.crunchy-cli-auth.ts', {});
 const other = new Set([
@@ -447,7 +563,6 @@ const other = new Set([
 	'./modules/module.vtt2ass',
 	'./modules/module.crunchy-token',
 	'./modules/module.crunchy-device-auth',
-	'./modules/module.crunchy-phone-auth',
 	'm3u8-parser'
 ]);
 const { default: Crunchy } = compile('crunchy.ts', new Proxy(deps, { get: (target, key) => (key in target ? target[key] : other.has(key) ? {} : undefined) }));
@@ -458,28 +573,91 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	optionalUrls.length = 0;
 	keyInputs.length = 0;
 	downloaderInputs.length = 0;
+	muxInputs.length = 0;
+	subtitleWrites.clear();
+	timeline.length = 0;
+	allowTransfer = !!extraOptions.testTransfer;
 	deps['./modules/cdm'].canDecrypt = !!extraOptions.testNormal;
+	deps['./modules/cdm'].cdm = extraOptions.testPlayReady ? 'playready' : 'widevine';
 	optionalDebug = false;
 	parseError = !!extraOptions.testParseFailure;
-	let videoUrl = extraOptions.testHls ? 'https://example.test/video.m3u8' : url;
-	const audioUrl = extraOptions.testHls ? 'https://audio.example.test/audio.m3u8' : 'https://audio.example.test/audio.mpd';
+	const browser = extraOptions.browser ?? 'chrome';
+	const webProfile = extraOptions.testSavedSafari ? legacySafariProfile : webProfiles.webAuthProfile(browser, 'darwin');
+	savedWebSession = { ...webSession, expires: new Date(Date.now() + 60_000), web_auth_profile: webProfile };
+	savedPhoneSession =
+		extraOptions.testPhone || extraOptions.testTypedRoutes
+			? {
+					auth_type: 'android',
+					account_id: 'synthetic-same-account',
+					device_id: 'synthetic-phone-device',
+					device_user_agent: 'SyntheticAndroidPhone/1',
+					access_token: 'synthetic-phone-access-token',
+					refresh_token: 'synthetic-phone-refresh-token',
+					expires: new Date(Date.now() + 60_000)
+				}
+			: undefined;
+	savedTvSession = extraOptions.testTypedRoutes
+		? {
+				auth_type: 'device',
+				account_id: 'synthetic-same-account',
+				device_id: 'synthetic-tv-device',
+				device_user_agent: 'SyntheticAndroidTV/1',
+				access_token: 'synthetic-tv-access-token',
+				refresh_token: 'synthetic-tv-refresh-token',
+				expires: new Date(Date.now() + 60_000)
+			}
+		: undefined;
+	const videoFormat = extraOptions.videoManifestFormat ?? (extraOptions.testHls || extraOptions.testHlsGroup ? 'hls' : 'dash');
+	const audioFormat =
+		extraOptions.audioManifestFormat ??
+		(extraOptions.testAudioHlsGroup ? 'hls-group' : (extraOptions.testHls && !extraOptions.testDashAudio) || extraOptions.testAudioHls ? 'hls' : 'dash');
+	let videoUrl = extraOptions.videoUrlOverride ?? (videoFormat === 'hls' ? 'https://example.test/video.m3u8' : url);
+	const audioUrl = extraOptions.audioUrlOverride ?? (audioFormat.startsWith('hls') ? 'https://audio.example.test/audio.m3u8' : 'https://audio.example.test/audio.mpd');
+	const videoBodyBase =
+		videoFormat === 'hls'
+			? extraOptions.testHlsGroup
+				? '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-low",NAME="English Low",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="https://audio.example.test/group-low.m3u8?sig=synthetic"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-high",NAME="English High",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="https://audio.example.test/group-high.m3u8?sig=synthetic"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio-low"\nhttps://cdn.example.test/video-low.m3u8?sig=synthetic\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio-high"\nhttps://cdn.example.test/video-high.m3u8?sig=synthetic\n'
+				: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\nhttps://cdn.example.test/chunk.m3u8?sig=123\n'
+			: videoFormat === 'dash'
+				? '<?xml version="1.0"?><MPD>VIDEO MPD</MPD>'
+				: 'opaque video body';
+	const fairPlayKey = 'METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://synthetic"';
+	const videoBody = extraOptions.testWrongHlsAudio
+		? videoBodyBase.replaceAll('LANGUAGE="en"', 'LANGUAGE="ja"')
+		: extraOptions.testFairPlayAt === 'master'
+			? videoBodyBase.replace('#EXTM3U\n', `#EXTM3U\n#EXT-X-SESSION-KEY:${fairPlayKey}\n`)
+			: videoBodyBase;
+	const audioBody =
+		audioFormat === 'hls-group'
+			? '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="https://audio.example.test/rendition.m3u8?sig=synthetic"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,AUDIO="audio"\nhttps://cdn.example.test/video.m3u8?sig=synthetic\n'
+			: audioFormat === 'hls'
+				? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\nhttps://cdn.example.test/audio.m3u8?sig=synthetic\n'
+				: audioFormat === 'dash'
+					? `<?xml version="1.0"?><MPD>AUDIO MPD${extraOptions.testAudioVariants ? ' HIGH AUDIO' : ''}</MPD>`
+					: 'opaque audio body';
 	const requests = [];
 	let oldSessionActive = true;
 	const service = Object.create(Crunchy.prototype);
 	service.cfg = { bin: extraOptions.testNormal ? { ffmpeg: 'fake', mp4decrypt: 'fake' } : {}, dir: { content: '/unused' } };
-	service.token = { access_token: 'test' };
+	service.token = { access_token: 'test', account_id: 'synthetic-same-account' };
 	service.signedCms = { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' };
 	service.debug = !extraOptions.testGuiDebug;
 	service.deviceHeaders = () => ({});
 	service.refreshToken = async () => true;
-	service.muxStreams = async () => {
+	service.muxStreams = async (data, options) => {
 		sideEffects.push('mux');
+		timeline.push({ kind: 'mux' });
+		muxInputs.push({ data, options });
 		return true;
 	};
+	service.sleep = async () => {};
 	service.req = {
 		argv: { debug: !!extraOptions.testGuiDebug },
 		async getData(target, opts = {}) {
-			requests.push([target, opts.method]);
+			requests.push([target, opts.method, opts]);
+			timeline.push({ kind: opts.method ?? 'GET', target });
+			if (target === 'https://example.test/profile')
+				return { ok: true, res: { status: 200, json: async () => ({ account_id: 'synthetic-same-account', username: 'synthetic' }) } };
 			if (target === 'https://example.test/me') return { ok: true, res: { json: async () => ({ external_id: 'synthetic' }) } };
 			if (target.includes('/subs/v1/subscriptions/')) return { ok: true, res: { json: async () => ({ items: [{ benefit: 'concurrent_streams.1' }] }) } };
 			if (target === 'https://example.test/sessions')
@@ -489,57 +667,74 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 				return { ok: true, res: { status: 204 } };
 			}
 			if (opts.method === 'DELETE' || opts.method === 'PATCH') return { ok: true, res: { status: 204 } };
-			if (target.includes('/v3/') && target.includes('/video/')) {
-				if (!extraOptions.testHls) videoUrl = url.replace('/static/', `/v2/manifest/${target.match(/\/v3\/(ID\d+)\//)?.[1]}/static/`);
+			if (extraOptions.testSubtitles && target === audioSubtitleUrl) return { ok: true, res: { text: async () => subtitleBody } };
+			const videoEndpoint = extraOptions.cstream || (extraOptions.novids && !extraOptions.noaudio ? extraOptions.astream : extraOptions.vstream) || 'androidtv';
+			const audioEndpoint = extraOptions.cstream || extraOptions.noaudio ? videoEndpoint : extraOptions.astream || 'web';
+			const endpointRoute = (endpoint) =>
+				endpoint === 'web'
+					? `/web/${browser}/play?queue=`
+					: { androidtv: '/tv/android_tv/play?queue=', android: '/android/phone/play?queue=', androidtab: '/android/tablet/play?queue=' }[endpoint];
+			const routeMatches = (endpoint) => !!endpointRoute(endpoint) && target.includes(endpointRoute(endpoint));
+			const isVideoPlayback = routeMatches(videoEndpoint);
+			const isAudioPlayback = audioEndpoint !== videoEndpoint && routeMatches(audioEndpoint);
+			if (isVideoPlayback || isAudioPlayback) {
+				const audioOnlyPreview = extraOptions.testGlobalAudioPass && isVideoPlayback;
+				if (isAudioPlayback || audioOnlyPreview) currentAudioId = target.match(/\/v3\/(ID\d+)\//)?.[1] ?? target.match(/\/playback\/v3\/(ID\d+)\//)?.[1] ?? '';
+				if (isVideoPlayback && !extraOptions.videoUrlOverride && videoFormat === 'dash')
+					videoUrl = url.replace('/static/', `/v2/manifest/${target.match(/\/v3\/(ID\d+)\//)?.[1]}/static/`);
+				if ((isAudioPlayback || audioOnlyPreview) && failAudio) return { ok: false };
 				return {
 					ok: true,
 					res: {
 						json: async () => ({
-							url: videoUrl,
-							token: 'video-token',
-							hardSubs: extraOptions.hslang === 'en' ? { en: { url: videoUrl, hlang: 'en' } } : {},
+							url: isAudioPlayback || audioOnlyPreview ? audioUrl : videoUrl,
+							token: isAudioPlayback || audioOnlyPreview ? (sameToken ? 'video-token' : 'audio-token') : 'video-token',
+							hardSubs: isVideoPlayback && !audioOnlyPreview && extraOptions.hslang === 'en' ? { en: { url: videoUrl, hlang: 'en' } } : {},
 							audioLocale: 'en',
-							subtitles: {},
+							subtitles: extraOptions.testSubtitles ? { en: { language: 'en', format: 'vtt', url: isAudioPlayback ? audioSubtitleUrl : videoSubtitleUrl } } : {},
 							captions: {}
 						})
 					}
 				};
 			}
-			if (target.includes('/v3/') && target.includes('/audio/')) {
-				currentAudioId = target.match(/\/v3\/(ID\d+)\//)?.[1] ?? '';
-				return failAudio
-					? { ok: false }
-					: {
-							ok: true,
-							res: {
-								json: async () => ({
-									url: audioUrl,
-									token: sameToken ? 'video-token' : 'audio-token',
-									hardSubs: {},
-									audioLocale: 'en',
-									subtitles: {},
-									captions: {}
-								})
-							}
-						};
-			}
 			if (target === videoUrl)
 				return {
 					ok: true,
-					res: {
-						text: async () =>
-							extraOptions.testHls ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\nhttps://cdn.example.test/chunk.m3u8?sig=123\n' : 'VIDEO MPD'
-					}
+					res: { text: async () => videoBody }
 				};
-			if (target === audioUrl) return { ok: true, res: { text: async () => (extraOptions.testHls ? '#EXTM3U' : 'AUDIO MPD') } };
+			if (target === audioUrl)
+				return {
+					ok: true,
+					res: { text: async () => audioBody }
+				};
+			if (/^https:\/\/(?:cdn|audio)\.example\.test\/(?:video-(?:low|high)|group-(?:low|high)|rendition|chunk)\.m3u8\?sig=(?:synthetic|123)$/.test(target)) {
+				const kind = target.startsWith('https://audio.') ? 'audio' : 'video';
+				const key =
+					extraOptions.testFairPlayAt === kind
+						? `#EXT-X-KEY:${fairPlayKey}\n`
+						: extraOptions.testAesVideo && kind === 'video'
+							? '#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="identity",URI="keys/synthetic.bin"\n'
+							: '';
+				const segment = path.posix.basename(new URL(target).pathname, '.m3u8') + '.ts';
+				return { ok: true, res: { text: async () => `#EXTM3U\n${key}#EXTINF:4,\n${segment}?sig=synthetic\n#EXT-X-ENDLIST\n` } };
+			}
 			throw Error(`Unexpected request ${target}`);
 		}
 	};
-	const data = { episodeNumber: '1', episodeTitle: 'Episode', seasonTitle: 'Season', data: Array.from({ length: count }, (_, i) => ({ mediaId: `ID${i}`, playback: true })) };
+	const data = {
+		episodeNumber: '1',
+		episodeTitle: 'Episode',
+		seasonTitle: 'Season',
+		data: Array.from({ length: count }, (_, i) => ({
+			mediaId: `ID${i}`,
+			playback: true,
+			versions: extraOptions.testEpisodeVersion ? [{ guid: `ID${i}`, media_guid: `media-ID${i}`, audio_locale: fullLang.cr_locale, original: true }] : undefined
+		}))
+	};
 	const options = {
 		dryRun: true,
 		vstream: 'androidtv',
-		astream: 'chrome',
+		astream: 'web',
 		cstream: false,
 		dubLang: [],
 		chapters: false,
@@ -548,6 +743,11 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 		hslang: 'none',
 		novids: false,
 		noaudio: false,
+		skipsubs: true,
+		fileName: 'fixture',
+		partsize: 2,
+		fsRetryTime: 0,
+		timeout: 1000,
 		tsd: true,
 		dlsubs: ['all'],
 		...extraOptions
@@ -555,7 +755,13 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	let result;
 	let error;
 	try {
-		result = await service.downloadEpisode(data, options);
+		if (extraOptions.testGlobalAudioPass) {
+			const routing = await service.resolvePlaybackRouting(options);
+			result = routing ? await service.downloadMediaList(data, options, { kind: 'audio', selected: {}, references: [], ignoreTiming: false }, undefined, routing) : undefined;
+		} else if (extraOptions.testDirectPreview) {
+			const routing = await service.resolvePlaybackRouting(options);
+			result = routing ? await service.downloadMediaList(data, options, undefined, undefined, routing) : undefined;
+		} else result = await service.downloadEpisode(data, options);
 	} catch (caught) {
 		error = caught;
 	}
@@ -569,12 +775,29 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 		optionalDebug,
 		optionalUrls: [...optionalUrls],
 		keyInputs: [...keyInputs],
-		downloaderInputs: [...downloaderInputs]
+		downloaderInputs: [...downloaderInputs],
+		muxInputs: [...muxInputs],
+		subtitleWrites: new Map(subtitleWrites),
+		timeline: [...timeline]
 	};
 }
-const plainPreview = await preview(0, false, false, 1, { tsd: false });
+const plainPreview = await preview(0, false, false, 1, { tsd: false, browser: 'chrome' });
 assert.equal(plainPreview.result, true);
 assert(!plainPreview.requests.some(([target]) => target.includes('/sessions')));
+const chromeAudioPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/web\/chrome\/play\?queue=0$/.test(target));
+assert(chromeAudioPlay, 'DASH audio uses the selected Chrome web route');
+assert.equal(chromeAudioPlay[2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(chromeAudioPlay[2].headers['User-Agent'], chromeUserAgent);
+const genericVideoPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=0$/.test(target));
+assert(genericVideoPlay, 'video playback keeps using the original generic fixture session');
+assert.equal(genericVideoPlay[2].headers.Authorization, 'Bearer test');
+const chromeAudioDelete = plainPreview.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));
+assert(chromeAudioDelete, 'the audio playback token is deleted through its owning Chrome session');
+assert.equal(chromeAudioDelete[2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(chromeAudioDelete[2].headers['User-Agent'], chromeUserAgent);
+const chromeAudioManifest = plainPreview.requests.find(([target]) => target === 'https://audio.example.test/audio.mpd');
+assert(chromeAudioManifest, 'the selected external audio manifest is fetched');
+assert.deepEqual({ ...chromeAudioManifest[2].headers }, { 'User-Agent': chromeUserAgent });
 const high = await preview(0, false, false, 2);
 assert.equal(high.result, true);
 const requestedDashDisplay = String(high.logs.find((entry) => String(entry[0]).startsWith('Available Video Qualities:'))?.[0]);
@@ -611,7 +834,9 @@ assert(high.logs.some((entry) => entry[0] === 'Video first media segment URL:' &
 assert(high.logs.some((entry) => entry[0] === 'Video first media segment URL:' && entry[1].includes('dub=ID1')));
 const explicit = await preview(12, true);
 assert.equal(explicit.result, true);
-assert.equal(explicit.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1);
+const explicitDeletes = explicit.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+assert.equal(explicitDeletes.length, 2, 'identical playback token strings are released separately for their video and Firefox audio owners');
+assert.deepEqual(explicitDeletes.map(([, , options]) => options.headers.Authorization).sort(), ['Bearer synthetic-web-access-token', 'Bearer test'].sort());
 assert(explicit.logs.some((entry) => entry.join(' ').includes('one.example.test/legacy1/3')));
 const failure = await preview(0, false, true);
 assert.equal(failure.result, false);
@@ -630,7 +855,7 @@ assert(once.logs.some((entry) => entry.join(' ').includes('128 kb/s')));
 const guiDebug = await preview(0, false, false, 1, { testGuiDebug: true });
 assert.equal(guiDebug.result, true);
 assert.equal(guiDebug.optionalDebug, true);
-const noVideo = await preview(0, false, false, 1, { novids: true });
+const noVideo = await preview(0, false, false, 1, { novids: true, astream: 'androidtv' });
 assert.equal(noVideo.result, true);
 assert.equal(noVideo.optionalCalls, 0);
 const subtitleOnly = await preview(0, false, false, 1, { novids: true, noaudio: true });
@@ -657,7 +882,7 @@ assert.equal(selectedLogs.filter((entry) => entry[0] === 'Font URL:').length, 2)
 const malformed = await preview(0, false, false, 1, { testParseFailure: true });
 assert.match(String(malformed.error), /parse failed/);
 assert.equal(malformed.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 2);
-const hls = await preview(0, false, false, 1, { testHls: true });
+const hls = await preview(0, false, false, 1, { testHls: true, testDashAudio: true, browser: 'firefox', vstream: 'web', astream: 'androidtv', tsd: false });
 if (hls.error) throw hls.error;
 assert.equal(hls.result, true);
 assert(hls.logs.some((entry) => entry.join(' ').includes('720p\n        [1] 1280x720 (1000 kb/s) [Current M] [V:eng]')));
@@ -668,7 +893,488 @@ assert(hls.logs.some((entry) => entry.join(' ').includes('https://cdn.example.te
 assert(!hls.requests.some(([target]) => target.includes('chunk.m3u8')));
 assert.equal(hls.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 2);
 
-const fractionalHls = await preview(0.5, false, false, 1, { testHls: true });
+const webFlagsGroup = await preview(0, false, false, 1, { testHlsGroup: true, browser: 'firefox', vstream: 'web', astream: 'web', tsd: false });
+assert.equal(webFlagsGroup.result, true);
+const webFlagsPlayback = webFlagsGroup.requests.filter(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=0$/.test(target));
+assert.equal(webFlagsPlayback.length, 1, 'web/web stream flags share one Firefox playback acquisition');
+assert.equal(
+	webFlagsGroup.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length,
+	1,
+	'the shared Firefox playback is released once'
+);
+const webFlagsDelete = webFlagsGroup.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/video-token'));
+assert.equal(webFlagsDelete?.[2].headers.Authorization, 'Bearer synthetic-web-access-token', 'the shared playback is deleted by its Firefox owner');
+assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('Available Audio Renditions (HLS):')));
+assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('[1] English High [A:eng] (separate playlist) <-- Selected')));
+assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('1280x720 (2000 kb/s) [Current M] [V:eng] <-- Selected')));
+assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('https://cdn.example.test/video-high.m3u8?sig=synthetic')));
+assert(webFlagsGroup.logs.some((entry) => entry.join(' ').includes('adaptive_web_hls_drm')));
+assert(
+	!webFlagsGroup.requests.some(([target]) => /chunk\.m3u8|group\.m3u8|license|widevine|\.m4s/i.test(target)),
+	'dry-run reads playlist metadata but no media or license content'
+);
+
+const webCstreamGroup = await preview(0, false, false, 1, { testHlsGroup: true, browser: 'firefox', vstream: 'androidtv', astream: 'web', cstream: 'web', tsd: false });
+assert.equal(webCstreamGroup.result, true);
+assert.equal(webCstreamGroup.requests.filter(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=0$/.test(target)).length, 1, 'cstream web shares the Firefox playback route');
+assert.equal(webCstreamGroup.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1, 'cstream web playback is released once');
+const webCstreamDelete = webCstreamGroup.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/video-token'));
+assert.equal(webCstreamDelete?.[2].headers.Authorization, 'Bearer synthetic-web-access-token', 'cstream web cleanup uses its Firefox owner');
+assert(webCstreamGroup.logs.some((entry) => entry.join(' ').includes('[1] English High [A:eng] (separate playlist) <-- Selected')));
+assert(webCstreamGroup.logs.some((entry) => entry.join(' ').includes('adaptive_web_hls_drm')));
+
+const webFlagsLowGroup = await preview(1, false, false, 1, { testHlsGroup: true, browser: 'firefox', vstream: 'web', astream: 'web', tsd: false });
+assert.equal(webFlagsLowGroup.result, true);
+assert(webFlagsLowGroup.logs.some((entry) => entry.join(' ').includes('[1] English Low [A:eng] (separate playlist) <-- Selected')));
+assert(webFlagsLowGroup.logs.some((entry) => entry.join(' ').includes('1280x720 (1000 kb/s) [Current M] [V:eng] <-- Selected')));
+assert(webFlagsLowGroup.logs.some((entry) => entry.join(' ').includes('https://cdn.example.test/video-low.m3u8?sig=synthetic')));
+
+const mixedFirefoxDash = await preview(0, false, false, 1, { testHls: true, testDashAudio: true, browser: 'firefox', vstream: 'web', astream: 'androidtv', tsd: false });
+assert.equal(mixedFirefoxDash.result, true);
+assert(
+	mixedFirefoxDash.requests.some(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=\d+$/.test(target)),
+	'Firefox owns HLS video playback'
+);
+assert(
+	mixedFirefoxDash.requests.some(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=\d+$/.test(target)),
+	'Android TV independently owns DASH audio playback'
+);
+assert(mixedFirefoxDash.logs.some((entry) => entry.join(' ').includes('[1] 128 kb/s [A:eng] <-- Selected')));
+assert(mixedFirefoxDash.logs.some((entry) => entry.join(' ').includes('adaptive_web_hls_drm')));
+assert(mixedFirefoxDash.logs.some((entry) => entry.join(' ').includes('adaptive_androidtv_dash_drm')));
+assert.equal(
+	mixedFirefoxDash.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length,
+	2,
+	'each mixed selection owner releases its own playback'
+);
+const mixedDeletes = mixedFirefoxDash.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+assert.deepEqual(mixedDeletes.map(([, , options]) => options.headers.Authorization).sort(), ['Bearer synthetic-web-access-token', 'Bearer test'].sort());
+assert(!mixedFirefoxDash.requests.some(([target]) => /chunk\.m3u8|license|widevine|\.m4s/i.test(target)), 'mixed dry-run avoids media and license requests');
+
+const reverseMixed = await preview(0, false, false, 1, { testAudioHls: true, browser: 'firefox', vstream: 'androidtv', astream: 'web', tsd: false });
+assert.equal(reverseMixed.result, true);
+assert(
+	reverseMixed.requests.some(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=\d+$/.test(target)),
+	'Android TV owns the native DASH video route'
+);
+assert(
+	reverseMixed.requests.some(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=\d+$/.test(target)),
+	'Firefox independently owns HLS audio playback'
+);
+assert(reverseMixed.logs.some((entry) => entry.join(' ').includes('adaptive_androidtv_dash_drm')));
+assert(reverseMixed.logs.some((entry) => entry.join(' ').includes('adaptive_web_hls_drm')));
+assert.equal(
+	reverseMixed.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length,
+	2,
+	'reverse mixed selection releases each owner'
+);
+const reverseDeletes = reverseMixed.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+assert.deepEqual(reverseDeletes.map(([, , options]) => options.headers.Authorization).sort(), ['Bearer synthetic-web-access-token', 'Bearer test'].sort());
+assert(!reverseMixed.requests.some(([target]) => /chunk\.m3u8|license|widevine|\.m4s/i.test(target)), 'reverse mixed dry-run avoids media and license requests');
+
+const androidPhoneAndFirefox = await preview(0, false, false, 1, {
+	testPhone: true,
+	testDirectPreview: true,
+	testAudioHls: true,
+	browser: 'firefox',
+	tsd: false,
+	vstream: 'android',
+	astream: 'web'
+});
+assert.equal(androidPhoneAndFirefox.result?.error, false);
+const phonePlayback = androidPhoneAndFirefox.requests.find(([target]) => /\/playback\/v3\/ID0\/android\/phone\/play\?queue=false$/.test(target));
+assert(phonePlayback, `Android phone playback uses the www playback origin and phone endpoint: ${androidPhoneAndFirefox.requests.map(([target]) => target).join(', ')}`);
+assert.equal(phonePlayback[2].headers.Authorization, 'Bearer synthetic-phone-access-token');
+assert.equal(phonePlayback[2].headers['User-Agent'], 'SyntheticAndroidPhone/1');
+const phoneCleanup = androidPhoneAndFirefox.requests.find(([target, method]) => method === 'DELETE' && target.includes('/playback/v1/token/ID0/video-token'));
+assert(phoneCleanup, 'the phone-owned video token is cleaned through the phone origin');
+assert.equal(phoneCleanup[2].headers.Authorization, 'Bearer synthetic-phone-access-token');
+assert.equal(phoneCleanup[2].headers['User-Agent'], 'SyntheticAndroidPhone/1');
+const firefoxAudioPlayback = androidPhoneAndFirefox.requests.find(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=\d+$/.test(target));
+assert(firefoxAudioPlayback, 'Firefox separately owns audio playback through the playback service origin');
+assert.equal(firefoxAudioPlayback[2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(firefoxAudioPlayback[2].headers['User-Agent'], firefoxUserAgent);
+assert(androidPhoneAndFirefox.requests.some(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token')));
+
+const hlsGlobalAudioPass = await preview(0, false, false, 1, {
+	testAudioHlsGroup: true,
+	testGlobalAudioPass: true,
+	browser: 'firefox',
+	tsd: false,
+	novids: true,
+	vstream: 'androidtv',
+	astream: 'web'
+});
+assert.equal(hlsGlobalAudioPass.error, undefined);
+assert.equal(
+	hlsGlobalAudioPass.result?.error,
+	false,
+	JSON.stringify({ logs: hlsGlobalAudioPass.logs, requests: hlsGlobalAudioPass.requests.map(([target, method]) => [target, method]) })
+);
+assert(hlsGlobalAudioPass.logs.some((entry) => entry.join(' ').includes('[1] English [A:eng] (separate playlist) <-- Selected')));
+assert(hlsGlobalAudioPass.logs.some((entry) => entry.join(' ').includes('The HLS audio preview does not verify timing against the selected video.')));
+assert(!hlsGlobalAudioPass.logs.some((entry) => entry.join(' ').includes('Available Video Qualities:')));
+const hlsPassPlayback = hlsGlobalAudioPass.requests.find(([target]) => /\/v3\/ID0\/web\/firefox\/play\?queue=\d+$/.test(target));
+assert(hlsPassPlayback, 'audio pass acquires only the requested Firefox owner');
+assert.equal(hlsPassPlayback[2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(hlsPassPlayback[2].headers['User-Agent'], firefoxUserAgent);
+const hlsPassManifest = hlsGlobalAudioPass.requests.find(([target]) => target === 'https://audio.example.test/audio.m3u8');
+assert(hlsPassManifest, 'audio pass fetches its HLS manifest');
+assert.deepEqual({ ...hlsPassManifest[2].headers }, { 'User-Agent': firefoxUserAgent });
+const hlsPassDeletes = hlsGlobalAudioPass.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+assert.equal(hlsPassDeletes.length, 1, 'audio pass releases only its owned Firefox playback session');
+assert(hlsPassDeletes[0][0].endsWith('/v1/token/ID0/audio-token'));
+assert.equal(hlsPassDeletes[0][2].headers.Authorization, 'Bearer synthetic-web-access-token');
+assert.equal(hlsPassDeletes[0][2].headers['User-Agent'], firefoxUserAgent);
+assert(!hlsGlobalAudioPass.requests.some(([target]) => /video\/play|tv\/android_tv\/play|license|widevine|\.m4s|chunk\.m3u8/i.test(target)));
+
+const dashRouteCases = [
+	{ endpoint: 'web', browser: 'chrome' },
+	{ endpoint: 'web', browser: 'firefox' },
+	{ endpoint: 'android', browser: 'chrome' },
+	{ endpoint: 'androidtab', browser: 'chrome' },
+	{ endpoint: 'androidtv', browser: 'chrome' }
+];
+for (const { endpoint, browser } of dashRouteCases) {
+	const dashPreview = await preview(0, false, false, 1, {
+		testTypedRoutes: true,
+		browser,
+		vstream: endpoint,
+		astream: endpoint,
+		tsd: false
+	});
+	assert.equal(dashPreview.result, true, `${endpoint}/${browser} accepts XML DASH manifests`);
+	const route =
+		endpoint === 'web'
+			? `/web/${browser}/play?queue=0`
+			: endpoint === 'android'
+				? '/playback/v3/ID0/android/phone/play?queue=false'
+				: endpoint === 'androidtab'
+					? '/android/tablet/play?queue=0'
+					: '/tv/android_tv/play?queue=0';
+	const playback = dashPreview.requests.filter(([target]) => target.includes(route));
+	assert.equal(playback.length, 1, `${endpoint}/${browser} same-owner preview acquires once`);
+	const expectedToken = endpoint === 'androidtv' ? 'synthetic-tv-access-token' : endpoint === 'web' ? 'synthetic-web-access-token' : 'synthetic-phone-access-token';
+	assert.equal(playback[0][2].headers.Authorization, `Bearer ${expectedToken}`);
+	const expectedUa = endpoint === 'androidtv' ? 'SyntheticAndroidTV/1' : endpoint === 'web' ? webProfiles.webAuthProfile(browser, 'darwin').userAgent : 'SyntheticAndroidPhone/1';
+	assert.equal(playback[0][2].headers['User-Agent'], expectedUa);
+	assert(dashPreview.logs.some((entry) => entry.join(' ').includes(`adaptive_${endpoint}_dash_drm`)));
+	const dashDeletes = dashPreview.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+	assert.equal(dashDeletes.length, 1, `${endpoint}/${browser} releases its one playback token`);
+	assert.equal(dashDeletes[0][2].headers.Authorization, `Bearer ${expectedToken}`);
+	assert.equal(dashDeletes[0][2].headers['User-Agent'], expectedUa);
+	assert(!dashPreview.requests.some(([target]) => /license|widevine|\.m4s|chunk\.m3u8/i.test(target)));
+}
+
+for (const endpoint of ['androidtv', 'android', 'androidtab', 'web']) {
+	const browser = endpoint === 'web' ? 'firefox' : 'chrome';
+	const sharedDash = await preview(0, false, false, 1, { testTypedRoutes: true, browser, cstream: endpoint, vstream: 'androidtv', astream: 'web', tsd: false });
+	assert.equal(sharedDash.result, true, `--cstream ${endpoint} accepts XML DASH manifests`);
+	assert.equal(
+		sharedDash.requests.filter(([target]) => /\/play\?queue=/.test(target) || /\/play\?queue=false$/.test(target)).length,
+		1,
+		`--cstream ${endpoint} shares one playback route`
+	);
+	const sharedDeletes = sharedDash.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'));
+	assert.equal(sharedDeletes.length, 1);
+	const owner = endpoint === 'androidtv' ? 'synthetic-tv-access-token' : endpoint === 'web' ? 'synthetic-web-access-token' : 'synthetic-phone-access-token';
+	assert.equal(sharedDeletes[0][2].headers.Authorization, `Bearer ${owner}`);
+}
+
+const firefoxOpaqueHls = await preview(0, false, false, 1, {
+	browser: 'firefox',
+	vstream: 'web',
+	astream: 'web',
+	cstream: 'web',
+	testHlsGroup: true,
+	videoUrlOverride: 'https://opaque.example.test/manifest?signature=synthetic&name=episode.mpd',
+	tsd: false
+});
+assert.equal(firefoxOpaqueHls.result, true, 'Firefox HLS is accepted from the manifest signature even when its URL looks like DASH');
+assert(firefoxOpaqueHls.logs.some((entry) => entry.join(' ').includes('adaptive_web_hls_drm')));
+assert(firefoxOpaqueHls.logs.some((entry) => entry.join(' ').includes('[1] English High [A:eng] (separate playlist) <-- Selected')));
+
+const chromeOpaqueDash = await preview(0, false, false, 1, {
+	browser: 'chrome',
+	cstream: 'web',
+	vstream: 'androidtv',
+	astream: 'web',
+	videoUrlOverride: 'https://opaque.example.test/master.m3u8?signature=synthetic',
+	tsd: false
+});
+assert.equal(chromeOpaqueDash.result, true, 'Chrome DASH is accepted from the XML prolog even when its URL looks like HLS');
+assert(chromeOpaqueDash.logs.some((entry) => entry.join(' ').includes('adaptive_web_dash_drm')));
+
+for (const endpoints of [{ vstream: 'web', astream: 'androidtv' }, { cstream: 'web' }, { vstream: 'androidtv', astream: 'web' }]) {
+	const retired = await preview(0, false, false, 1, { ...endpoints, testTypedRoutes: true, testSavedSafari: true, tsd: false });
+	assert.equal(retired.error, undefined);
+	assert.equal(retired.result, false);
+	assert(retired.logs.some((entry) => entry.join(' ').includes('Safari web playback was removed')));
+	assert(retired.logs.some((entry) => entry.join(' ').includes('--device web')));
+	assert.deepEqual(retired.requests, [], 'retired playback fails before refreshing or acquiring either route');
+	assertSimulationStopsBeforeOutput(retired);
+}
+
+const sharedChromeHlsPreview = await preview(0, false, false, 1, {
+	browser: 'chrome',
+	vstream: 'web',
+	astream: 'web',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'hls',
+	testHlsGroup: true,
+	tsd: false
+});
+assert.equal(sharedChromeHlsPreview.result, true, 'a DASH route can preview returned HLS during a dry run');
+assert(sharedChromeHlsPreview.logs.some((entry) => entry.join(' ').includes('[Notice] web/chrome: expected DASH, using HLS (video + audio).')));
+assert.equal(sharedChromeHlsPreview.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1);
+assert.equal(
+	sharedChromeHlsPreview.requests.find(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'))[2].headers.Authorization,
+	'Bearer synthetic-web-access-token'
+);
+
+const firefoxVideoHlsPreview = await preview(0, false, false, 1, {
+	testTypedRoutes: true,
+	browser: 'firefox',
+	vstream: 'web',
+	astream: 'androidtv',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'dash',
+	testHlsGroup: true,
+	tsd: false
+});
+assert.equal(firefoxVideoHlsPreview.result, true);
+assert(firefoxVideoHlsPreview.logs.some((entry) => entry.join(' ').includes('[Notice] web/firefox: expected DASH, using HLS (video).')));
+assert.equal(firefoxVideoHlsPreview.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 2);
+assert.deepEqual(
+	firefoxVideoHlsPreview.requests
+		.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token'))
+		.map(([, , options]) => options.headers.Authorization)
+		.sort(),
+	['Bearer synthetic-web-access-token', 'Bearer synthetic-tv-access-token'].sort()
+);
+
+for (const [where, dryRun] of [
+	['master', true],
+	['master', false],
+	['video', false],
+	['audio', false]
+]) {
+	const protectedHls = await preview(0, false, false, 1, {
+		testNormal: true,
+		testTransfer: true,
+		testFairPlayAt: where,
+		testHlsGroup: true,
+		testTypedRoutes: true,
+		dryRun,
+		tsd: false,
+		cstream: 'androidtv',
+		videoManifestFormat: 'hls',
+		audioManifestFormat: 'hls'
+	});
+	assert.equal(protectedHls.error, undefined);
+	assert.equal(protectedHls.result, false);
+	const role = where === 'master' ? 'video + audio' : where;
+	assert(
+		protectedHls.logs.some((entry) => entry.join(' ').includes(`HLS ${role} playlist. AniDL does not support FairPlay DRM.`)),
+		`${where} dryRun=${dryRun}: ${protectedHls.logs.map((entry) => entry.join(' ')).join('\n')}`
+	);
+	assert.equal(protectedHls.keyInputs.length, 0);
+	assert.equal(protectedHls.downloaderInputs.length, 0);
+	assert.equal(protectedHls.subtitleWrites.size, 0);
+	assert.equal(protectedHls.muxInputs.length, 0);
+	assert(!protectedHls.effects.includes('archive'));
+	assert.equal(protectedHls.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1);
+	assert(!protectedHls.requests.some(([target]) => /license|widevine|skd:|\.m4s|\/download/.test(target)));
+	if (where === 'master') assertSimulationStopsBeforeOutput(protectedHls);
+}
+
+const sharedHlsDownload = await preview(0, false, false, 1, {
+	testAesVideo: true,
+	testNormal: true,
+	testTransfer: true,
+	testTypedRoutes: true,
+	testHlsGroup: true,
+	dryRun: false,
+	tsd: false,
+	cstream: 'androidtv',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'hls'
+});
+assert.equal(sharedHlsDownload.error, undefined);
+assert.equal(sharedHlsDownload.result, true);
+assert.equal(sharedHlsDownload.downloaderInputs.length, 2, 'separate HLS video and audio both reach the downloader');
+assert.equal(sharedHlsDownload.downloaderInputs[0].m3u8json.segments[0].uri, 'https://cdn.example.test/video-high.ts?sig=synthetic');
+assert.equal(sharedHlsDownload.downloaderInputs[1].m3u8json.segments[0].uri, 'https://audio.example.test/group-high.ts?sig=synthetic');
+assert.equal(sharedHlsDownload.downloaderInputs[0].m3u8json.segments[0].key.uri, 'https://cdn.example.test/keys/synthetic.bin');
+assert.equal(sharedHlsDownload.downloaderInputs[1].m3u8json.segments[0].key, undefined, 'clear HLS audio is preserved beside identity AES-128 video');
+assert.equal(sharedHlsDownload.keyInputs.length, 0);
+assert.equal(sharedHlsDownload.muxInputs.length, 1);
+assert.equal(sharedHlsDownload.muxInputs[0].data[0].type, 'Video');
+assert.equal(sharedHlsDownload.muxInputs[0].data[0].layout, 'split');
+assert.equal(sharedHlsDownload.muxInputs[0].data[1].type, 'Audio');
+assert(sharedHlsDownload.logs.some((entry) => entry.join(' ').includes('expected DASH, using HLS')));
+assert.equal(sharedHlsDownload.keyInputs.length, 0, 'clear HLS needs no Widevine license');
+assert(sharedHlsDownload.timeline.findIndex((event) => event.kind === 'DELETE') < sharedHlsDownload.timeline.findIndex((event) => event.kind === 'transfer'));
+
+const wrongHlsLanguage = await preview(0, false, false, 1, {
+	testNormal: true,
+	testTransfer: true,
+	testTypedRoutes: true,
+	testHlsGroup: true,
+	testWrongHlsAudio: true,
+	dryRun: false,
+	tsd: false,
+	cstream: 'androidtv',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'hls'
+});
+assert.equal(wrongHlsLanguage.result, false);
+assert.equal(wrongHlsLanguage.downloaderInputs.length, 0, 'a different advertised audio language cannot replace the requested dub');
+assert.equal(wrongHlsLanguage.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1);
+
+const hlsVideoDashAudioOptions = {
+	testNormal: true,
+	testTransfer: true,
+	testTypedRoutes: true,
+	testHlsGroup: true,
+	testAudioVariants: true,
+	testSubtitles: true,
+	skipsubs: false,
+	noASSConv: true,
+	tsd: false,
+	browser: 'firefox',
+	vstream: 'web',
+	astream: 'androidtv',
+	videoManifestFormat: 'hls',
+	audioManifestFormat: 'dash'
+};
+const hlsVideoDashAudioPreview = await preview(1, false, false, 1, { ...hlsVideoDashAudioOptions, dryRun: true });
+assert.equal(hlsVideoDashAudioPreview.result, true);
+assert(hlsVideoDashAudioPreview.logs.some((entry) => entry.join(' ').includes('[2] 192 kb/s [A:eng] <-- Selected')));
+assertSimulationStopsBeforeOutput(hlsVideoDashAudioPreview);
+
+const hlsVideoDashAudio = await preview(1, false, false, 1, { ...hlsVideoDashAudioOptions, dryRun: false });
+assert.equal(hlsVideoDashAudio.error, undefined);
+assert.equal(hlsVideoDashAudio.result, true);
+assert.equal(hlsVideoDashAudio.downloaderInputs.length, 2, 'HLS video and DASH audio reach their transfer paths');
+const mixedDashAudio = hlsVideoDashAudio.downloaderInputs.find((input) => /\.audio(?:\.enc)?\.m4s$/.test(input.output));
+assert.match(mixedDashAudio?.m3u8json.segments[0].uri ?? '', /&quality=high$/);
+assert(hlsVideoDashAudioPreview.logs.some((entry) => entry.join(' ').includes('https://cdn.example.test/video-low.m3u8?sig=synthetic')));
+assert(hlsVideoDashAudio.downloaderInputs.some((input) => input.m3u8json.segments[0].uri === 'https://cdn.example.test/video-low.ts?sig=synthetic'));
+assertMixedMuxHandoff(hlsVideoDashAudio, 'audio-token', firefoxUserAgent);
+assert.equal(hlsVideoDashAudio.timeline.find(({ kind }) => kind === 'license').backend, 'widevine');
+assert(hlsVideoDashAudio.timeline.filter((event) => event.kind === 'DELETE').length >= 2, 'mixed tracks close their independently owned sessions');
+
+const playReadyMix = await preview(1, false, false, 1, { ...hlsVideoDashAudioOptions, dryRun: false, testPlayReady: true });
+assert.equal(playReadyMix.error, undefined);
+assert.equal(playReadyMix.result, true);
+assert.deepEqual(playReadyMix.keyInputs, ['synthetic-playready-audio']);
+const playReadyLicense = playReadyMix.timeline.find(({ kind }) => kind === 'license');
+assert.equal(playReadyLicense?.backend, 'playready');
+assert.equal(playReadyLicense?.url, 'https://license.example.test/playready');
+assertMixedMuxHandoff(playReadyMix, 'audio-token', firefoxUserAgent);
+
+const dashVideoHlsAudioOptions = {
+	testNormal: true,
+	testTransfer: true,
+	testTypedRoutes: true,
+	testAudioHlsGroup: true,
+	testEpisodeVersion: true,
+	keepAllVideos: true,
+	testSubtitles: true,
+	skipsubs: false,
+	noASSConv: true,
+	tsd: false,
+	browser: 'firefox',
+	vstream: 'androidtv',
+	astream: 'web',
+	videoManifestFormat: 'dash',
+	audioManifestFormat: 'hls-group'
+};
+const dashVideoHlsAudioPreview = await preview(0, false, false, 1, { ...dashVideoHlsAudioOptions, dryRun: true });
+assert.equal(dashVideoHlsAudioPreview.result, true);
+assert(dashVideoHlsAudioPreview.logs.some((entry) => entry.join(' ').includes('expected DASH, using HLS (audio)')));
+assertSimulationStopsBeforeOutput(dashVideoHlsAudioPreview);
+
+const dashVideoHlsAudio = await preview(0, false, false, 1, { ...dashVideoHlsAudioOptions, dryRun: false });
+assert.equal(dashVideoHlsAudio.error, undefined);
+assert.equal(dashVideoHlsAudio.result, true);
+assert(dashVideoHlsAudio.logs.some((entry) => entry.join(' ').includes('expected DASH, using HLS (audio)')));
+assert.equal(dashVideoHlsAudio.downloaderInputs.length, 2, 'DASH video and HLS audio reach their transfer paths');
+const previewedDashSegment = dashVideoHlsAudioPreview.logs.find(([label]) => label === 'Video first media segment URL:')?.[1];
+const transferredDashVideo = dashVideoHlsAudio.downloaderInputs.find((input) => /\.video(?:\.enc)?\.m4s$/.test(input.output));
+assert.equal(previewedDashSegment, transferredDashVideo.m3u8json.segments[0].uri);
+assert(dashVideoHlsAudio.downloaderInputs.some((input) => input.m3u8json.segments[0].uri === 'https://audio.example.test/rendition.ts?sig=synthetic'));
+assertMixedMuxHandoff(dashVideoHlsAudio, 'video-token', firefoxUserAgent);
+
+function assertSimulationStopsBeforeOutput(simulation) {
+	assert.equal(simulation.keyInputs.length, 0);
+	assert.equal(simulation.downloaderInputs.length, 0);
+	assert.equal(simulation.subtitleWrites.size, 0);
+	assert.equal(simulation.muxInputs.length, 0);
+	assert(!simulation.effects.includes('archive'));
+	assert(!simulation.requests.some(([target]) => target.startsWith('https://subtitle.example.test/') || /\/[^/]+\.m3u8\?sig=/.test(target)));
+}
+
+function assertMixedMuxHandoff(run, dashPlaybackToken, subtitleUserAgent) {
+	assert.equal(run.muxInputs.length, 1);
+	const tracks = Array.from(run.muxInputs[0].data);
+	assert.equal(tracks.length, 3);
+	const video = tracks.find((item) => item.type === 'Video');
+	const audio = tracks.find((item) => item.type === 'Audio');
+	const subtitle = tracks.find((item) => item.type === 'Subtitle');
+	assert.equal(video?.layout, 'split');
+	assert.equal(audio?.lang.code, 'eng');
+	assert.equal(subtitle?.signs, true);
+	assert.equal(subtitle?.language.cr_locale, 'en');
+	assert.equal(run.subtitleWrites.size, 1);
+	assert.equal(run.subtitleWrites.get(subtitle.path), subtitleBody);
+	const subtitleRequests = run.requests.filter(([target]) => target.startsWith('https://subtitle.example.test/'));
+	assert.deepEqual(
+		subtitleRequests.map(([target]) => target),
+		[audioSubtitleUrl]
+	);
+	const [, method, options] = subtitleRequests[0];
+	assert.equal(method ?? 'GET', 'GET');
+	assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
+	assert.equal(options.headers['User-Agent'], subtitleUserAgent);
+	const subtitleIndex = run.timeline.findIndex(({ target }) => target === audioSubtitleUrl);
+	const muxIndex = run.timeline.findIndex(({ kind }) => kind === 'mux');
+	const archiveIndex = run.timeline.findIndex(({ kind }) => kind === 'archive');
+	const transferIndices = run.timeline.flatMap(({ kind }, i) => (kind === 'transfer' ? [i] : []));
+	assert.equal(transferIndices.length, 2);
+	const license = run.timeline.filter(({ kind }) => kind === 'license');
+	assert.equal(license.length, 1, 'only the encrypted DASH track needs a license');
+	assert.equal(license[0].headers['x-cr-content-id'], 'ID0');
+	assert.equal(license[0].headers['x-cr-video-token'], dashPlaybackToken);
+	assert.equal(license[0].headers.Authorization, 'Bearer synthetic-tv-access-token');
+	assert(run.timeline.indexOf(license[0]) < transferIndices[0]);
+	assert(transferIndices[1] < subtitleIndex && subtitleIndex < muxIndex && muxIndex < archiveIndex);
+}
+
+const savedWebProfile = savedWebSession;
+try {
+	savedWebSession = { ...savedWebProfile, web_auth_profile: legacySafariProfile };
+	assert.equal(Crunchy.prototype.subtitleUserAgent(), legacySafariProfile.userAgent);
+	savedWebSession = { ...savedWebProfile, web_auth_profile: { ...firefoxProfile, userAgent: 'invalid synthetic user agent' } };
+	assert.equal(Crunchy.prototype.subtitleUserAgent(), webProfiles.webAuthProfile('firefox').userAgent);
+} finally {
+	savedWebSession = savedWebProfile;
+}
+
+const unknownFirefoxFormat = await preview(0, false, false, 1, {
+	browser: 'firefox',
+	cstream: 'web',
+	videoManifestFormat: 'unknown',
+	audioManifestFormat: 'unknown',
+	tsd: false
+});
+assert.equal(unknownFirefoxFormat.result, false);
+assert(unknownFirefoxFormat.logs.some((entry) => /(?:Video|Video \+ audio) route web\/firefox expected DASH but received an unrecognized manifest\./.test(entry.join(' '))));
+assert.equal(unknownFirefoxFormat.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 1);
+assert(!unknownFirefoxFormat.requests.some(([target]) => /license|widevine|\.m4s|chunk\.m3u8|\/download/.test(target)));
+
+const fractionalHls = await preview(0.5, false, false, 1, { testHls: true, testDashAudio: true, browser: 'firefox', vstream: 'web', astream: 'androidtv', tsd: false });
 assert.equal(fractionalHls.error, undefined, 'a fractional HLS quality keeps the existing unavailable-quality path without a display exception');
 assert(!fractionalHls.logs.some((entry) => entry.join(' ').includes('<-- Selected')));
 

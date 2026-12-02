@@ -52,13 +52,14 @@ The local wait record is informational and best effort. It does not trigger a re
 
 Add `--tsd` **(Crunchyroll only)** to check capacity before each episode. **Even a preview with this option can close other viewers’ playback sessions if the account is full.**
 
-This example previews episode 1 of a season. Replace `SEASON_ID` with your own ID and keep any video and audio options your sign-in requires.
+These commands download episode 1 with a capacity check. Replace `SEASON_ID` with your own ID and keep any video and audio options your sign-in requires. Use the optional `--dry-run` command to inspect the stream selection with the same capacity check.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --tsd --dry-run
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --tsd
 ```
 
 </details>
@@ -68,6 +69,7 @@ This example previews episode 1 of a season. Replace `SEASON_ID` with your own I
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --tsd --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 1 --tsd
 ```
 
 </details>

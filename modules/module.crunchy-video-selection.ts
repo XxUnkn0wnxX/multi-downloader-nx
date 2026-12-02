@@ -119,6 +119,7 @@ type ProbeInput = {
 	req: Req;
 	headers: FetchParams;
 	manifestHeaders?: (url: string) => FetchParams;
+	acceptCurrentManifest?: (source: VideoSource, body: string) => boolean | 'skip-source';
 	sources: VideoSource[];
 	requested: string[];
 	ordinal: number;
@@ -245,7 +246,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				if (!lease?.token || !lease.url) throw new Error('invalid playback lease');
 				input.onAcquired?.();
 				if (downloadUrl && input.resolve) lease = { ...lease, url: input.resolve(source, lease, downloadUrl) };
-				if (!/\.mpd(?:[?#]|$)/i.test(lease.url)) throw new Error('unsupported playback manifest');
+				if (!input.acceptCurrentManifest && !/\.mpd(?:[?#]|$)/i.test(lease.url)) throw new Error('unsupported playback manifest');
 				const candidates: { family: VideoFamily; url: string }[] = [{ family: 'Current', url: lease.url }];
 				for (const url of legacyUrls(lease.url)) candidates.push({ family: /\/0\/clean\/dash\//.test(url.split(/[?#]/, 1)[0]) ? 'Legacy 0' : 'Legacy 1', url });
 				for (const candidate of candidates) {
@@ -286,6 +287,11 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 							}
 						}
 						if (body === undefined) continue;
+						if (candidate.family === 'Current' && input.acceptCurrentManifest) {
+							const accepted = input.acceptCurrentManifest(source, body);
+							if (accepted === 'skip-source') break;
+							if (!accepted) throw new Error('unsupported playback manifest');
+						}
 						const tracks = inspectVideoManifest(body, source, candidate.family, candidate.url, input.ordinal).map((track) =>
 							resolution === undefined ? track : { ...track, offlineResolution: resolution }
 						);

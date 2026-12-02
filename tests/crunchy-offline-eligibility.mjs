@@ -81,8 +81,9 @@ const deps = {
 		domain: { cr_www: 'https://www.example.test', cr_playback: 'https://play.example.test' }
 	},
 	'./modules/module.cfg-loader': { workingDir: '/synthetic', loadCRSessions: () => ({ sessions: savedSessions }) },
-	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet', chrome: 'web' } },
+	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet', web: 'web' } },
 	'./modules/module.crunchy-cli-auth': { crunchyLoginInstruction: (command) => command },
+	'./modules/module.crunchy-phone-auth': { savedWebAuthProfile: () => ({ browser: 'chrome' }) },
 	'./modules/module.crunchy-session-store': {
 		crunchySessionSlot: (session) => ({ android: 'android', device: 'androidtv', web: 'web' })[session.auth_type] ?? 'legacy'
 	},
@@ -145,7 +146,7 @@ const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 	for (const [vstream, astream] of [
 		['android', 'android'],
 		['androidtv', 'androidtv'],
-		['chrome', 'chrome'],
+		['web', 'web'],
 		['androidtv', 'android']
 	]) {
 		const configured = await service.resolveDownloadRouting({ vstream, astream, hslang: 'none' });
@@ -161,6 +162,12 @@ const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 	assert.equal(offline.video.endpoint, 'android');
 	assert.equal(offline.audio, offline.video);
 	assert.equal(options.cstream, 'chrome', 'the override does not mutate saved or caller selection');
+	for (const cstream of ['web', 'android', 'androidtab', 'androidtv']) {
+		const shared = await service.resolveDownloadRouting({ ...options, cstream });
+		assert.equal(shared.offline.owner.session, phone, `offline --cstream ${cstream} uses the phone session`);
+		assert.equal(shared.video.endpoint, 'android');
+		assert.equal(shared.audio, shared.video);
+	}
 	assert.equal((await service.resolveDownloadRouting(options)).offline.kind, 'offline');
 	assert.equal(messages.filter((line) => line.startsWith('Experimental Crunchyroll pipeline enabled.')).length, 1);
 
@@ -216,6 +223,13 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	assert(debugMessages.some((message) => message.includes('synthetic-content 1080p offline session cleanup: HTTP 204')));
 	assert(debugMessages.every((message) => !message.includes('synthetic-lease-token') && !message.includes('synthetic-phone-token')));
 	service.debug = false;
+	response = { token: 'synthetic-hls-token', url: 'https://www.example.test/manifest/download/synthetic.m3u8?sig=synthetic' };
+	const hlsLease = await eligible.acquire('synthetic-content', 720);
+	assert.equal(hlsLease.manifestUrl, response.url);
+	assert.equal(await hlsLease.close(), true, 'the returned HLS manifest retains the same owned offline lease');
+	response = { token: 'synthetic-hls-untrusted', url: 'https://other.example.test/manifest/download/synthetic.m3u8' };
+	await assert.rejects(eligible.acquire('synthetic-content', 720), /Invalid offline manifest/);
+	assert(requests.some((item) => item.method === 'DELETE' && item.url.endsWith('/synthetic-hls-untrusted')));
 	response = { token: 'synthetic-shared-token', url: 'https://www.example.test/manifest/download/synthetic.mpd' };
 	const firstLease = await eligible.acquire('synthetic-first-content', 1080);
 	const secondLease = await eligible.acquire('synthetic-second-content', 1080);
@@ -307,6 +321,7 @@ output.log('Crunchyroll offline eligibility contracts passed');
 		{ result: 'ok', offlineLic: true, qall: true, requested: ['EN'], scanned: ['EN'], notice: 1 },
 		{ result: 'ok', offlineLic: true, qall: true, requested: ['JA', 'EN'], scanned: ['EN', 'JA'], notice: 0 },
 		{ result: 'fallback', offlineLic: true, qall: false, requested: ['EN'], scanned: ['EN'], notice: 0 },
+		{ result: 'hls', offlineLic: true, qall: false, requested: ['EN'], scanned: ['EN'], notice: 0 },
 		{ result: 'unsafe', offlineLic: true, qall: false, requested: ['EN'], scanned: ['EN'], notice: 0 }
 	];
 	for (const { result, offlineLic, qall, requested, scanned, notice } of modes) {
@@ -330,6 +345,11 @@ output.log('Crunchyroll offline eligibility contracts passed');
 		};
 		selection.exports.discoverVideoCandidates = async (input) => {
 			discoveries.push(input);
+			if (result === 'hls') {
+				assert.equal(input.acceptCurrentManifest(input.sources[0], '#EXTM3U\n'), false);
+				assert(messages.at(-1).includes('expected DASH, using HLS'));
+				return { status: 'fallback', reason: 'unsupported manifest' };
+			}
 			if (discoveries.length === 1 && result !== 'ok') return { status: result, reason: 'synthetic result' };
 			return {
 				status: 'ok',

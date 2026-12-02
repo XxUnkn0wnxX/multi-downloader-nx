@@ -38,7 +38,7 @@ Print the application version. Put the service selector first, for example `aniD
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
-Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
+Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
 
 ### Fonts
 #### `--fontName`
@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Preview available qualities and stream URLs without downloading files. During download previews, authentication and token refresh still run. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Optional simulation. Show available qualities and stream URLs, then stop before licensing, downloading files or muxing. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -357,9 +357,9 @@ Use `--service crunchy` before these options. For the full help on your computer
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --device [type]` | `string` | `No` | `—` | `—` |
+| Crunchyroll | `--service crunchy --device [type] [browser]` | `string` | `No` | `—` | `—` |
 
-Crunchyroll only. Use `--device androidtv` for TV activation, or `--device android` or `--device web` to sign in through the Crunchyroll window. Web sign-in saves a browser session for Chrome or Firefox streams. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
+Crunchyroll only. Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web [firefox|chrome]` to sign in through the Crunchyroll window. Web sign-in defaults to Firefox and saves a portable web session. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
 #### `--silentAuth`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -496,21 +496,21 @@ If selected, it will prefer to keep the original Font Size defined by the servic
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --cstream ${device}` | `string` | `No` | `--cs` | [`androidtv`, `android`, `androidtab`, `chrome`, `firefox`, `none`] | `—` |
+| Crunchyroll | `--service crunchy --cstream ${device}` | `string` | `No` | `--cs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `—` |
 
 (Please use --vstream and --astream instead, this will deprecate soon)
 #### `--vstream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `chrome`, `firefox`, `none`] | `androidtv` | `vstream: ` or `vs: ` |
+| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `vstream: ` or `vs: ` |
 
 Select the video endpoint. The endpoint uses its matching saved Crunchyroll session. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--astream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `chrome`, `firefox`, `none`] | `android` | `astream: ` or `as: ` |
+| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `astream: ` or `as: ` |
 
 Select the audio endpoint independently of the video endpoint. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--tsd`
@@ -596,7 +596,7 @@ Bypass video/audio timing checks for selected dubs and all-language --qall disco
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
-CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).
+CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#experimental-android-phone-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

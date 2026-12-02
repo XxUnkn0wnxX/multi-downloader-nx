@@ -67,18 +67,18 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'auth',
 		service: ['all'],
 		docDescribe:
-			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
+			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
 		usage: ''
 	},
 	{
 		name: 'device',
-		describe: 'Crunchyroll Android TV, phone or web sign-in. Use --dry-run for a preview.',
+		describe: 'Crunchyroll Android TV, phone or web sign-in. For web, optionally choose firefox or chrome. Use --dry-run for a preview.',
 		type: 'string',
 		group: 'auth',
 		service: ['crunchy'],
 		docDescribe:
-			'Crunchyroll only. Use `--device androidtv` for TV activation, or `--device android` or `--device web` to sign in through the Crunchyroll window. Web sign-in saves a browser session for Chrome or Firefox streams. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).',
-		usage: '[type]'
+			'Crunchyroll only. Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web [firefox|chrome]` to sign in through the Crunchyroll window. Web sign-in defaults to Firefox and saves a portable web session. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).',
+		usage: '[type] [browser]'
 	},
 	{
 		name: 'dlFonts',
@@ -358,7 +358,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		alias: 'vs',
 		service: ['crunchy'],
 		type: 'string',
-		describe: 'Select a specific Crunchyroll video playback endpoint by device. Availability and quality depend on the service.',
+		describe:
+			'Select a specific Crunchyroll video playback endpoint by device. Use web for the provider-selected browser profile. Availability and quality depend on the service.',
 		docDescribe:
 			'Select the video endpoint. The endpoint uses its matching saved Crunchyroll session. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyVideoPlayStreams), 'none'],
@@ -373,7 +374,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		alias: 'as',
 		service: ['crunchy'],
 		type: 'string',
-		describe: 'Select a specific Crunchyroll audio playback endpoint by device. Available renditions and bitrate depend on the service, account, and episode.',
+		describe:
+			'Select a specific Crunchyroll audio playback endpoint by device. Use web for the provider-selected browser profile. Available renditions and bitrate depend on the service, account, and episode.',
 		docDescribe:
 			'Select the audio endpoint independently of the video endpoint. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyAudioPlayStreams), 'none'],
@@ -555,7 +557,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'boolean',
 		describe: 'Use experimental Android phone downloads.',
 		docDescribe:
-			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#preview-experimental-android-phone-downloads).',
+			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#experimental-android-phone-downloads).',
 		default: false,
 		usage: ''
 	},
@@ -567,7 +569,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'boolean',
 		describe: 'Print available qualities and stream URLs without downloading files.',
 		docDescribe:
-			'Preview available qualities and stream URLs without downloading files. During download previews, authentication and token refresh still run. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.',
+			'Optional simulation. Show available qualities and stream URLs, then stop before licensing, downloading files or muxing. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.',
 		default: false,
 		usage: ''
 	},
@@ -1218,12 +1220,20 @@ export const optionAppliesToService = (option: Pick<(typeof args)[number], 'serv
 	option.service.includes('all') || option.service.some((name) => name === service);
 
 const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>): unknown => {
+	if (['cstream', 'vstream', 'astream'].includes(option.name)) {
+		for (const key of [option.name, option.alias]) {
+			if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return normalizeLegacyStream(option.name, cfg[key]);
+		}
+	}
 	if (typeof option.default !== 'object' || option.default === null || Array.isArray(option.default)) return option.default;
 	for (const key of [(option.default as { name?: string }).name ?? option.name, option.alias]) {
-		if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return cfg[key];
+		if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return normalizeLegacyStream(option.name, cfg[key]);
 	}
 	return (option.default as { default: unknown }).default;
 };
+
+export const normalizeLegacyStream = (name: string, value: unknown): unknown =>
+	['cstream', 'vstream', 'astream'].includes(name) && (value === 'chrome' || value === 'firefox') ? 'web' : value;
 
 const getDefault = <T extends boolean | string | number | unknown[]>(name: string, cfg: Record<string, T>): T => {
 	const option = args.find((item) => item.name === name || item.alias === name);

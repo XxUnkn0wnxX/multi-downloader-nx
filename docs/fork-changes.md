@@ -24,7 +24,7 @@ This applies with `--dry-run` too. Derive the manual notice, CLI help and automa
 
 ### Fork update notices
 
-Both source and packaged CLI startup use the [fork notifier](../modules/module.fork-update.ts) before archive or episode processing. Keep the existing `--skipUpdate`, `skipUpdate: true`, preview and status guards; the code default for `skipUpdate` remains `false`. One batch invokes the check once. Preserve upstream’s updater implementation in [module.updater.ts](../modules/module.updater.ts), but route on the presence of fork metadata before its packaged-build guard. Invalid fork metadata or a failed check must never fall through to upstream’s updater.
+Both source and packaged CLI startup use the [fork notifier](../modules/module.fork-update.ts) before archive or episode processing. Keep the existing `--skipUpdate`, `skipUpdate: true`, dry-run and status guards; the code default for `skipUpdate` remains `false`. One batch invokes the check once. Preserve upstream’s updater implementation in [module.updater.ts](../modules/module.updater.ts), but route on the presence of fork metadata before its packaged-build guard. Invalid fork metadata or a failed check must never fall through to upstream’s updater.
 
 Query the configured published rolling release, require its immutable source commit and eight uploaded CLI archive/checksum pairs, then read `package.json` at that commit. The main-only release workflow publishes after successful builds; neither mutable `main` metadata nor the release title determines the available version. The installed CLI already carries its version and revision; an embedded local commit is unnecessary. A newer base version qualifies even if its revision is lower. At equal semantic version precedence, only a higher revision qualifies; an older base version never wins through a higher revision. Same-version, same-revision rebuilds do not create an update notice.
 
@@ -90,7 +90,7 @@ On Crunchyroll, `--auth` redirects the user to device or cookie sign-in. Bare `-
 
 `--token` **(Crunchyroll only)** accepts the Crunchyroll `etp_rt` UUID value directly or a path to a file containing that value or a Netscape cookies export. File names and extensions are unrestricted. Only the existing Crunchyroll web-token request is used; authentication reports failure unless both the profile and CMS token requests succeed. Keep the existing cookie-based authentication and refresh behavior. See the [browser cookie input formats](CRUNCHYROLL-AUTH.md#browser-cookie-inputs).
 
-`--device web` **(Crunchyroll only)** signs in through the Crunchyroll window. Use the browser session cookie and device ID from the same web authorization for one web-token exchange. Use the platform-specific Firefox User-Agent in both sign-in windows. Use the same Firefox profile for new cookie imports and retain the saved web identity on refresh. Verify profile and CMS access before saving to the web slot shared with `--token`. [Browser sign-in](AUTHENTICATION.md#browser-cookie)
+`--device web [firefox|chrome]` **(Crunchyroll only)** signs in through the Crunchyroll window. The optional browser name must immediately follow `web`. Bare `web` defaults to the platform-specific Firefox profile. An existing Safari profile is still readable for account requests and subtitle User-Agent selection. Web playback requires a Firefox or Chrome session. Use the browser session cookie and device ID from the same authorization for one web-token exchange. Cookie imports through `--token` use the Chrome profile. All web sign-ins and imports save to the portable web slot, and refresh preserves its identity. Verify profile and CMS access before saving to the web slot shared with `--token`. Translate saved `chrome` and `firefox` stream settings to `web`, while rejecting those retired names when explicitly passed to stream options. [Browser sign-in](AUTHENTICATION.md#browser-cookie)
 
 ### Log in to Crunchyroll with a device code
 
@@ -122,15 +122,17 @@ HIDIVE account refresh and reinitialization also require HTTPS with HTTP/2. The 
 
 ### Experimental Crunchyroll offline downloads
 
-Require an explicit CLI `--offline-lic`. Both tracks use the same saved Android phone identity. Confirm the offline viewing benefit and compatible raw video before starting. Use the download route for manifest discovery within the selected dubs. Ignore `--qall` and print one notice per command when it was enabled. Preserve the compact quality list, multi-dub pacing, audio order and subtitle selection. Keep the manifest, download token, content ID and owner together through licensing and cleanup. Close the sessions created by that operation. [Preview the offline flow](GET-STARTED.md#preview-experimental-android-phone-downloads) · [Crunchyroll implementation](../crunchy.ts)
+Require an explicit CLI `--offline-lic`. Both tracks use the same saved Android phone identity. Confirm the offline viewing benefit and compatible raw video before starting. A real download requires a Widevine CDM at startup. Use the download route for manifest discovery within the selected dubs. Ignore `--qall` and print one notice per command when it was enabled. Preserve the compact quality list, multi-dub pacing, audio order and subtitle selection. Keep the manifest, download token, content ID and owner together through licensing and cleanup. Close the sessions created by that operation. [Android phone download commands](GET-STARTED.md#experimental-android-phone-downloads) · [Crunchyroll implementation](../crunchy.ts)
 
-For each offline license, try the `www.crunchyroll.com` Widevine gateway over HTTP/2 first. An HTTP 502, 503 or 504 response without `Retry-After` or a challenge marker permits one request to the direct download-license proxy with a fresh Widevine challenge and the same content and session binding. Both requests share a 15-second deadline and honor cancellation. Previews stop after selection and session cleanup. [License helper](../modules/cdm.ts) · [License contract tests](../tests/crunchy-offline-license.mjs)
+For each offline license, try the `www.crunchyroll.com` Widevine gateway over HTTP/2 first. An HTTP 502, 503 or 504 response without `Retry-After` or a challenge marker permits one request to the direct download-license proxy with a fresh Widevine challenge and the same content and session binding. Both requests share a 15-second deadline and honor cancellation. [License helper](../modules/cdm.ts) · [License contract tests](../tests/crunchy-offline-license.mjs)
 
 ### Optional aria2c media transfers
 
 Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. aria2c uses its own HTTP/1.1 client. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. After a partial write, both backends restore the last committed byte count before retrying. A later run resumes the same rendition from that checkpoint. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
 
 ### Crunchyroll subtitle roles and subtitle-only output
+
+Fetch soft subtitles and captions from the URLs supplied by the selected playback or offline download session. Use the saved web profile's User-Agent for those file requests, with Firefox as the default. Subtitle GETs carry no account bearer token or cookie. The profile choice affects only the file request header.
 
 Keep Crunchyroll's caption collection separate from normal subtitles. The `--CC` option **(Crunchyroll only)** defaults to true; accept `--CC true`, `--CC false`, their equals forms, and bare `--CC` as true, with effective CLI/config/archive precedence. False filters provider-identified captions before fetching subtitle URLs while retaining requested regular subtitles and signs. `ccTag` only controls caption labels and filenames. Do not infer caption identity from a custom label or subtitle text.
 
@@ -182,11 +184,35 @@ Keep one account-wide clear per command, five-second polling under one 60-second
 
 `aniDL --service crunchy --check-status` **(Crunchyroll only)** is a CLI-only read action that accepts optional `--debug`. It requires an existing saved login and performs the normal token refresh first; the subsequent capacity snapshot has a 15-second deadline. It does not acquire playback or delete sessions. Report known allowance, active sessions and calculated available slots, preserving partial known values when another lookup fails; incomplete data is unknown, not zero. Return failure after a partial snapshot if a lookup fails. Report status-API HTTP/`Retry-After` observations separately from the account-bound historical playback wait record. That local informational record is best effort and does not control recovery. Neither available capacity nor an elapsed historical wait proves playback is currently allowed. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).
 
-### Preview downloads without media output
+### Stream discovery and download previews
 
-`--dry-run` is a CLI or programmatic action and is not enabled by configuration. It lists available and selected stream information for Crunchyroll, HIDIVE and ADN, then stops before license requests, media/subtitle/font downloads, chapter output, decryption, muxing and completed-download archive writes. Keep outer provider completion guards and cleanup of only the preview's own playback sessions, except for a capacity-based reset enabled by `--tsd` **(Crunchyroll only)** or `tsd: true`, including previews. The standalone font command lists planned URLs in preview mode.
+In normal downloads, Crunchyroll, HIDIVE and ADN discover and select streams, request any required licenses, transfer media, and produce the requested output. The optional `--dry-run` flag simulates stream selection and shows available and selected qualities. The details and URLs depend on the provider and selected tracks.
 
-Preview mode skips automatic updates. An explicit `--update` request prints the fork notice above and exits; archive-add actions remain rejected. Existing authentication/refresh, metadata requests and HEAD checks, logging and GUI queue progression can still occur; this is a download preview. `--debug` remains available. Normal download behavior and prerequisites must be preserved.
+On Linux or macOS, replace `SEASON_ID` and run the download command. The first command is an optional simulation.
+
+```sh
+./aniDL --service crunchy -s SEASON_ID -e 1 --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 1
+```
+
+To use the experimental Android phone download route, include `--offline-lic` in both commands:
+
+```sh
+./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
+```
+
+AniDL expects DASH on the Chrome, Firefox, Android phone, tablet and TV playback routes. Each track follows its selected route. If a DASH route returns HLS, normal downloads continue with supported HLS through video and audio transfer and muxing, including separate audio renditions and mixed HLS/DASH tracks. Dry runs reuse the returned playlist for selection. Both modes print the same short format notice.
+
+The HLS downloader accepts clear media and identity AES-128 media segments. FairPlay DRM, other SAMPLE-AES encryption, session-level keys and encrypted initialization segments stop the affected HLS transfer. AniDL identifies the affected playlist when it detects FairPlay. Dry runs check the playlists they fetch and can identify FairPlay if the master advertises it. In a two-pass download, HLS audio discovered later can use the selected Current DASH video from the same episode version. Other selections require an explicit timing override to continue.
+
+With `--offline-lic`, the Android phone download route can fall back to HLS for one selected dub, including when its catalogue contains both DASH and HLS. An offline catalogue with HLS and multiple selected dubs stops before media transfer. Clear and supported AES-128 HLS skip Widevine license acquisition.
+
+For Crunchyroll, DASH audio lists the advertised bitrates. HLS lists renditions from the selected variant’s audio group, identifies audio carried in the variant when the codecs declare it, or reports when the playlist gives no audio information.
+
+`--dry-run` is a CLI or programmatic action and is not enabled by configuration. The simulation stops before license requests, media/subtitle/font downloads, chapter output, decryption, muxing and completed-download archive writes. Keep outer provider completion guards and cleanup of the preview's own playback sessions. The explicit `--tsd` **(Crunchyroll only)** and configured `tsd: true` capacity-based reset can still affect account sessions during an episode preview; standalone CLI `--tsd` retains its explicit force-clear behavior. The standalone font command lists planned URLs in preview mode.
+
+Dry runs skip automatic update checks and reject archive-add actions. An explicit `--update` request prints the fork notice above and exits. Existing authentication/refresh, metadata requests and HEAD checks, logging and GUI queue progression can still occur; `--debug` remains available. Normal download behavior and prerequisites must be preserved.
 
 ### Crunchyroll subtitle font downloads
 

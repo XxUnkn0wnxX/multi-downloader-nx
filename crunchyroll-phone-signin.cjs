@@ -142,11 +142,13 @@ async function readSignInInput(web) {
 				url = ssoUrl(line);
 				if (web ? url?.href !== `${origin}/login` : url?.pathname !== '/en/authorize' || url.href.includes('#')) return;
 			} else {
-				if (userAgent || !/^Mozilla\/5\.0 \([\w.; ]{1,96}; rv:\d+\.0\) Gecko\/20100101 Firefox\/\d+\.0$/.test(line)) return;
+				const firefox = /^Mozilla\/5\.0 \([\w.; ]{1,96}; rv:\d+\.0\) Gecko\/20100101 Firefox\/\d+\.0$/;
+				const chrome = /^Mozilla\/5\.0 \([\w.; ]{1,96}\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/[\d.]+ Safari\/537\.36$/;
+				if (userAgent || !(firefox.test(line) || (web && chrome.test(line)))) return;
 				userAgent = line;
 			}
 		}
-		if (url) return { url, userAgent };
+		if (url && (!web || userAgent)) return { url, userAgent };
 	} finally {
 		input.close();
 	}

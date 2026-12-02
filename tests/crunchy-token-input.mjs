@@ -82,7 +82,8 @@ try {
 		{ Buffer, AbortSignal }
 	);
 	const crunchyPhoneAuth = {
-		firefoxWebAuthProfile: phoneAuth.firefoxWebAuthProfile,
+		webAuthProfile: phoneAuth.webAuthProfile,
+		savedWebAuthProfile: phoneAuth.savedWebAuthProfile,
 		loginWithPhone: async () => undefined,
 		readCrunchyWebCookies: async () => undefined,
 		refreshPhoneToken: phoneAuth.refreshPhoneToken,
@@ -92,6 +93,7 @@ try {
 		PHONE_WEBVIEW_FAILED: phoneAuth.PHONE_WEBVIEW_FAILED,
 		PHONE_BROWSER_DEVICE_MISSING: phoneAuth.PHONE_BROWSER_DEVICE_MISSING,
 		WEB_COOKIES_MISSING: phoneAuth.WEB_COOKIES_MISSING,
+		WEB_PROFILE_INVALID: phoneAuth.WEB_PROFILE_INVALID,
 		WEB_WINDOW_FAILED: phoneAuth.WEB_WINDOW_FAILED
 	};
 	const forkDisplay = compile(path.join(root, 'modules/module.fork-display.ts'), (id) => require(id));
@@ -332,7 +334,7 @@ try {
 
 	await test('actual loginWithToken sends normalized direct etp_rt and reports success', async () => {
 		logs.length = 0;
-		const profile = phoneAuth.firefoxWebAuthProfile();
+		const profile = phoneAuth.webAuthProfile('chrome');
 		const { service, calls } = makeService(successfulResponses);
 		assert.equal(await service.loginWithToken(`etp_rt=${fakeToken}`), true);
 		assert.equal(calls[0].url, 'auth');
@@ -348,7 +350,7 @@ try {
 	});
 	await test('actual loginWithToken accepts file input and reports source', async () => {
 		logs.length = 0;
-		const profile = phoneAuth.firefoxWebAuthProfile();
+		const profile = phoneAuth.webAuthProfile('chrome');
 		const { service, calls } = makeService(successfulResponses);
 		assert.equal(await service.loginWithToken(netscapePath), true);
 		assert.equal(new URLSearchParams(calls[0].options.body).get('device_type'), profile.deviceType);
@@ -362,23 +364,25 @@ try {
 	await test('web sign-in selects a Firefox User-Agent and label for the desktop platform', () => {
 		for (const [platform, arch, name, ua] of [
 			['win32', 'x64', 'Windows', 'Windows NT 10.0; Win64; x64'],
-			['darwin', 'arm64', 'Mac', 'Macintosh; Intel Mac OS X 10.15'],
+			['darwin', 'arm64', 'macOS', 'Macintosh; Intel Mac OS X 10.15'],
 			['linux', 'x64', 'Linux', 'X11; Linux x86_64'],
 			['linux', 'arm64', 'Linux', 'X11; Linux aarch64']
 		]) {
-			same(phoneAuth.firefoxWebAuthProfile(platform, arch), {
+			same(phoneAuth.webAuthProfile('firefox', platform, arch), {
+				browser: 'firefox',
+				platform,
 				deviceType: `Firefox on ${name}`,
 				userAgent: `Mozilla/5.0 (${ua}; rv:153.0) Gecko/20100101 Firefox/153.0`
 			});
 		}
-		assert.equal(phoneAuth.firefoxWebAuthProfile('freebsd', 'x64'), undefined);
+		assert.throws(() => phoneAuth.webAuthProfile('firefox', 'freebsd', 'x64'), /Cannot create/);
 	});
 	await test('web window uses its cookie and device ID once and only saves after verification', async () => {
 		const readCookies = crunchyPhoneAuth.readCrunchyWebCookies;
 		const previousPhoneClientId = api.phone_client_id;
 		const previousPhoneClientSecret = api.phone_client_secret;
 		const issuedId = '123e4567-e89b-42d3-a456-42661417c111';
-		const profile = phoneAuth.firefoxWebAuthProfile();
+		const profile = phoneAuth.webAuthProfile('firefox');
 		api.phone_client_id = '';
 		api.phone_client_secret = '';
 		try {
@@ -433,13 +437,321 @@ try {
 		}
 	});
 	await test('refreshing a Firefox login reuses the saved browser identity without opening Electron', async () => {
-		const profile = phoneAuth.firefoxWebAuthProfile('win32', 'x64');
+		const profile = phoneAuth.webAuthProfile('firefox', 'win32', 'x64');
 		const { service, calls } = makeService(successfulResponses);
-		service.token = { auth_type: 'web', web_auth_profile: profile, device_id: generatedDeviceId, refresh_token: fakeToken, expires: 0 };
+		service.token = {
+			auth_type: 'web',
+			web_auth_profile: { deviceType: profile.deviceType, userAgent: profile.userAgent },
+			device_id: generatedDeviceId,
+			refresh_token: fakeToken,
+			expires: 0
+		};
 		assert.equal(await service.refreshToken(), true);
 		assert.equal(calls[0].options.headers['User-Agent'], profile.userAgent);
 		assert.equal(new URLSearchParams(calls[0].options.body).get('device_type'), profile.deviceType);
 		same(saved.at(-1).web_auth_profile, { ...profile });
+	});
+	await test('browser identity follows its web session from the window through account checks and both playback roles', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const original = { load: cfg.loadCRSessions, cookies: crunchyPhoneAuth.readCrunchyWebCookies };
+		try {
+			for (const browser of ['firefox', 'chrome']) {
+				// The profile fixtures below also run on Linux and Windows CI.
+				const expected = phoneAuth.webAuthProfile(browser, 'darwin');
+				const legacyLabel = expected.deviceType.replace(' on macOS', ' on Mac');
+				assert.match(expected.deviceType, / on macOS$/);
+				same(phoneAuth.savedWebAuthProfile({ web_auth_profile: { userAgent: expected.userAgent, deviceType: legacyLabel } }), { ...expected, deviceType: legacyLabel });
+				const { service, calls } = makeService(successfulResponses);
+				const stored = { deviceType: expected.deviceType, userAgent: expected.userAgent };
+				same(phoneAuth.savedWebAuthProfile({ web_auth_profile: stored }), { ...expected });
+				const local = phoneAuth.webAuthProfile(browser);
+				crunchyPhoneAuth.readCrunchyWebCookies = async (profile) => {
+					same(profile, { ...local });
+					return { deviceId: generatedDeviceId, refreshToken: fakeToken };
+				};
+				assert.equal(await service.loginWithWebWindow(false, browser), true);
+				assert.deepEqual(
+					calls.map(({ options }) => options.headers['User-Agent']),
+					[local.userAgent, local.userAgent, local.userAgent]
+				);
+				const web = {
+					auth_type: 'web',
+					account_id: 'fixture-account',
+					device_id: generatedDeviceId,
+					access_token: 'web-access',
+					refresh_token: fakeToken,
+					expires: Date.now() + 60000,
+					web_auth_profile: stored
+				};
+				const phone = { ...web, auth_type: 'android', access_token: 'phone-access', device_user_agent: 'SyntheticAndroid/1' };
+				delete phone.web_auth_profile;
+				service.token = web;
+				cfg.loadCRSessions = () => ({ sessions: { web, android: phone } });
+				// Match the real saved-auth profile check including status and account.
+				service.req.getData = async (url, options) => {
+					assert.equal(url, api.profile);
+					const native = options.headers.Authorization === 'Bearer phone-access';
+					assert.equal(options.headers['User-Agent'], native ? phone.device_user_agent : expected.userAgent);
+					return { ok: true, res: new Response(JSON.stringify({ account_id: web.account_id })) };
+				};
+				for (const webRole of ['video', 'audio']) {
+					const webVideo = webRole === 'video';
+					const routing = await service.resolvePlaybackRouting({ vstream: webVideo ? 'web' : 'android', astream: webVideo ? 'android' : 'web' });
+					const owner = routing[webRole];
+					assert.equal(owner.slot, 'web');
+					assert.equal(service.playbackURL(owner, 'episode', !webVideo), `https://cr-play-service.prd.crunchyrollsvc.com/v3/episode/web/${browser}/play?queue=0`);
+					assert.equal(service.playbackHeaders(owner).headers.Authorization, 'Bearer web-access');
+					assert.equal(service.playbackHeaders(owner).headers['User-Agent'], expected.userAgent);
+					const cleanup = service.playbackTokenURL(owner, 'episode', 'fixture-lease');
+					assert.equal(service.manifestHeaders(cleanup, owner).headers['User-Agent'], expected.userAgent);
+					same(service.manifestHeaders('https://cdn.example.invalid/fixture.mpd', owner).headers, { 'User-Agent': expected.userAgent });
+					assert.equal(service.playbackHeaders(routing[webVideo ? 'audio' : 'video']).headers['User-Agent'], phone.device_user_agent);
+				}
+				cfg.loadCRSessions = () => ({ sessions: { android: phone } });
+				service.token = phone;
+				assert.equal(await service.resolvePlaybackRouting({ cstream: 'web' }), undefined);
+			}
+		} finally {
+			cfg.loadCRSessions = original.load;
+			crunchyPhoneAuth.readCrunchyWebCookies = original.cookies;
+		}
+	});
+	await test('Safari web sign-in stops before opening a window or making requests', async () => {
+		const { service, calls } = makeService(successfulResponses);
+		const originalCookies = crunchyPhoneAuth.readCrunchyWebCookies;
+		let windows = 0;
+		try {
+			crunchyPhoneAuth.readCrunchyWebCookies = async () => {
+				windows++;
+			};
+			for (const dryRun of [false, true]) assert.equal(await service.loginWithWebWindow(dryRun, 'safari'), false);
+			assert.equal(windows, 0);
+			assert.equal(calls.length, 0);
+		} finally {
+			crunchyPhoneAuth.readCrunchyWebCookies = originalCookies;
+		}
+	});
+	await test('all playback endpoint pairs and shared cstream routes keep their owner URL, token and User-Agent', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLoad = cfg.loadCRSessions;
+		const webProfile = phoneAuth.webAuthProfile('firefox', 'darwin');
+		const tv = {
+			auth_type: 'device',
+			account_id: 'fixture-account',
+			device_id: 'fixture-tv-device',
+			device_user_agent: 'SyntheticAndroidTV/1',
+			access_token: 'fixture-tv-access',
+			refresh_token: 'fixture-tv-refresh',
+			expires: Date.now() + 60000
+		};
+		const phone = {
+			auth_type: 'android',
+			account_id: 'fixture-account',
+			device_id: 'fixture-phone-device',
+			device_user_agent: 'SyntheticAndroidPhone/1',
+			access_token: 'fixture-phone-access',
+			refresh_token: 'fixture-phone-refresh',
+			expires: Date.now() + 60000
+		};
+		const web = {
+			auth_type: 'web',
+			account_id: 'fixture-account',
+			device_id: 'fixture-web-device',
+			access_token: 'fixture-web-access',
+			refresh_token: 'fixture-web-refresh',
+			expires: Date.now() + 60000,
+			web_auth_profile: { deviceType: webProfile.deviceType, userAgent: webProfile.userAgent }
+		};
+		const sessions = { androidtv: tv, android: phone, web };
+		const expected = {
+			androidtv: {
+				slot: 'androidtv',
+				auth: 'Bearer fixture-tv-access',
+				ua: tv.device_user_agent,
+				video: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/tv/android_tv/play?queue=0',
+				audio: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/tv/android_tv/play?queue=0'
+			},
+			android: {
+				slot: 'android',
+				auth: 'Bearer fixture-phone-access',
+				ua: phone.device_user_agent,
+				video: 'https://www.crunchyroll.com/playback/v3/fixture-content/android/phone/play?queue=false',
+				audio: 'https://www.crunchyroll.com/playback/v3/fixture-content/android/phone/play?queue=false'
+			},
+			androidtab: {
+				slot: 'android',
+				auth: 'Bearer fixture-phone-access',
+				ua: phone.device_user_agent,
+				video: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/android/tablet/play?queue=0',
+				audio: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/android/tablet/play?queue=0'
+			},
+			web: {
+				slot: 'web',
+				auth: 'Bearer fixture-web-access',
+				ua: webProfile.userAgent,
+				video: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/web/firefox/play?queue=0',
+				audio: 'https://cr-play-service.prd.crunchyrollsvc.com/v3/fixture-content/web/firefox/play?queue=0'
+			}
+		};
+		try {
+			cfg.loadCRSessions = () => ({ sessions });
+			for (const videoEndpoint of Object.keys(expected)) {
+				for (const audioEndpoint of Object.keys(expected)) {
+					const { service, calls } = makeService({ [api.profile]: jsonResponse({ account_id: 'fixture-account' }) });
+					service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+					const routing = await service.resolvePlaybackRouting({ vstream: videoEndpoint, astream: audioEndpoint });
+					assert(routing, `${videoEndpoint}/${audioEndpoint} resolves`);
+					for (const [role, endpoint] of [
+						['video', videoEndpoint],
+						['audio', audioEndpoint]
+					]) {
+						const owner = routing[role];
+						const want = expected[endpoint];
+						assert.equal(owner.slot, want.slot, `${role} ${endpoint} owner slot`);
+						assert.equal(service.playbackURL(owner, 'fixture-content', role === 'audio'), want[role], `${role} ${endpoint} v3 URL`);
+						assert.equal(service.playbackHeaders(owner).headers.Authorization, want.auth, `${role} ${endpoint} access token`);
+						assert.equal(service.playbackHeaders(owner).headers['User-Agent'], want.ua, `${role} ${endpoint} User-Agent`);
+					}
+					assert.equal(
+						routing.video === routing.audio,
+						videoEndpoint === audioEndpoint,
+						'same endpoint shares one owner; separate endpoints retain separate route owners'
+					);
+					assert(
+						calls.every(({ url }) => url === api.profile),
+						'routing makes only synthetic profile checks, never playback or media requests'
+					);
+				}
+			}
+			for (const alias of Object.keys(expected)) {
+				const { service } = makeService({ [api.profile]: jsonResponse({ account_id: 'fixture-account' }) });
+				service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+				const routing = await service.resolvePlaybackRouting({ cstream: alias });
+				assert(routing);
+				assert.equal(routing.video, routing.audio, `${alias} cstream shares one owner`);
+				assert.equal(service.playbackURL(routing.video, 'fixture-content'), expected[alias].video);
+				assert.equal(service.playbackURL(routing.audio, 'fixture-content', true), expected[alias].audio);
+			}
+			for (const alias of ['chrome', 'firefox']) {
+				const { service } = makeService({ [api.profile]: jsonResponse({ account_id: 'fixture-account' }) });
+				service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+				const routing = await service.resolvePlaybackRouting({ cstream: alias });
+				assert(routing);
+				assert.equal(service.playbackURL(routing.video, 'fixture-content'), expected.web.video, `${alias} legacy cstream alias resolves to Safari web`);
+				assert.equal(service.playbackHeaders(routing.video).headers['User-Agent'], webProfile.userAgent);
+			}
+		} finally {
+			cfg.loadCRSessions = originalLoad;
+		}
+	});
+	await test('offline routing overrides every endpoint pair to the saved Android phone and fails without it', async () => {
+		const cfg = stubs['./modules/module.cfg-loader'];
+		const originalLoad = cfg.loadCRSessions;
+		const phone = {
+			auth_type: 'android',
+			account_id: 'fixture-account',
+			device_id: 'fixture-phone-device',
+			device_user_agent: 'SyntheticAndroidPhone/1',
+			access_token: 'fixture-phone-access',
+			refresh_token: 'fixture-phone-refresh',
+			expires: Date.now() + 60000
+		};
+		const endpoints = ['androidtv', 'android', 'androidtab', 'web'];
+		const web = {
+			...phone,
+			auth_type: 'web',
+			web_auth_profile: {
+				browser: 'safari',
+				deviceType: 'Safari on macOS',
+				userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15'
+			}
+		};
+		try {
+			cfg.loadCRSessions = () => ({ sessions: { android: phone, web } });
+			for (const videoEndpoint of endpoints) {
+				for (const audioEndpoint of endpoints) {
+					const { service, calls } = makeService({ [api.profile]: jsonResponse({ account_id: 'fixture-account' }) });
+					service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+					const routing = await service.resolvePlaybackRouting({ vstream: videoEndpoint, astream: audioEndpoint, offlineLic: true });
+					assert(routing, `offline ${videoEndpoint}/${audioEndpoint} resolves to phone`);
+					for (const owner of [routing.video, routing.audio]) {
+						assert.equal(owner.endpoint, 'android');
+						assert.equal(owner.slot, 'android');
+						assert.equal(owner.session, phone);
+						assert.equal(service.playbackURL(owner, 'fixture-offline'), 'https://www.crunchyroll.com/playback/v3/fixture-offline/android/phone/play?queue=false');
+						assert.equal(service.playbackHeaders(owner).headers.Authorization, 'Bearer fixture-phone-access');
+						assert.equal(service.playbackHeaders(owner).headers['User-Agent'], phone.device_user_agent);
+					}
+					assert.equal(routing.video, routing.audio, 'offline video and audio share the phone owner');
+					assert(
+						calls.every(({ url }) => url === api.profile),
+						'offline routing stays at synthetic saved-profile checks'
+					);
+				}
+			}
+			logs.length = 0;
+			cfg.loadCRSessions = () => ({ sessions: {} });
+			const { service, calls } = makeService({});
+			service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+			assert.equal(await service.resolvePlaybackRouting({ vstream: 'web', astream: 'androidtv', offlineLic: true }), undefined);
+			assert.equal(calls.length, 0, 'missing-phone failure stops before any request');
+			assert(logs.some(([level, message]) => level === 'error' && message.includes('Video endpoint "android" has no valid Android phone session')));
+		} finally {
+			cfg.loadCRSessions = originalLoad;
+		}
+	});
+	await test('a copied Windows web session preserves its original UA, device ID and label on first use and refresh', async () => {
+		const { service, calls } = makeService(successfulResponses);
+		const expected = phoneAuth.webAuthProfile('chrome', 'win32');
+		expected.userAgent = expected.userAgent.replace('Chrome/156.', 'Chrome/151.');
+		const oldProfile = { userAgent: expected.userAgent, deviceType: expected.deviceType };
+		const token = { auth_type: 'web', device_id: generatedDeviceId, refresh_token: fakeToken, expires: 0, web_auth_profile: oldProfile };
+		service.token = token;
+		assert.equal(service.deviceHeaders()['User-Agent'], expected.userAgent);
+		assert.equal(token.web_auth_profile, oldProfile);
+		assert.equal(await service.refreshToken(), true);
+		assert.equal(saved.at(-1).device_id, generatedDeviceId);
+		same(saved.at(-1).web_auth_profile, { ...expected });
+		assert(calls.every(({ options }) => options.headers['User-Agent'] === expected.userAgent));
+		assert.equal(service.playbackHeaders(service.playbackAuth('web', service.token)).headers['User-Agent'], expected.userAgent);
+		same(phoneAuth.savedWebAuthProfile({ web_auth_profile: { userAgent: expected.userAgent } }), { ...expected });
+		assert.throws(() => phoneAuth.savedWebAuthProfile({ web_auth_profile: { ...oldProfile, deviceType: 'Firefox on Mac' } }), /Unrecognized saved/);
+		const failed = makeService({ auth: { ok: false, res: new Response('', { status: 503 }) } });
+		failed.service.token = token;
+		const saves = saved.length;
+		assert.equal(await failed.service.refreshToken(), false);
+		assert.equal(saved.length, saves);
+		assert.equal(failed.service.token.web_auth_profile, oldProfile);
+	});
+	await test('the standalone Electron helper applies each allowed web UA before opening a page', async () => {
+		const source = fs.readFileSync(path.join(root, 'crunchyroll-phone-signin.cjs'), 'utf8');
+		const readUA = (lines, web = true) =>
+			new Promise((resolve) => {
+				const app = { setPath() {}, enableSandbox() {}, whenReady: async () => {}, exit: () => resolve(undefined) };
+				const session = {
+					fromPartition: () => ({
+						setUserAgent: (ua) => {
+							resolve(ua);
+							throw Error('fixture window complete');
+						}
+					})
+				};
+				const url = web ? 'https://sso.crunchyroll.com/login' : 'https://sso.crunchyroll.com/en/authorize';
+				vm.runInNewContext(source, {
+					require: (id) => (id === 'electron' ? { app, session } : require(id)),
+					Buffer,
+					URL,
+					process: { platform: 'win32', argv: ['electron', 'helper', work, ...(web ? ['--web-sign-in'] : [])], env: { ANIDL_WINDOW_REQUEST: [url, ...lines].join('\n') } }
+				});
+			});
+		for (const browser of ['chrome', 'firefox']) {
+			const { userAgent } = phoneAuth.webAuthProfile(browser, 'darwin');
+			assert.equal(await readUA([userAgent]), userAgent);
+			assert.equal(await readUA([userAgent], false), browser === 'firefox' ? userAgent : undefined);
+		}
+		assert.equal(await readUA([]), undefined);
+		assert.equal(await readUA(['unknown-browser']), undefined);
+		assert.equal(await readUA(['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15']), undefined);
 	});
 	await test('actual loginWithToken fails without profile success', async () => {
 		logs.length = 0;
@@ -1422,7 +1734,7 @@ try {
 				if (role === 'owner') assert.equal(await service.refreshPlaybackOwner({ session: tv, slot: 'androidtv' }), false);
 				else if (role === 'regular') assert.equal(await service.refreshToken(), false);
 				else {
-					parsedArgv = { e: 'EPISODE01', vstream: 'androidtv', astream: role === 'audio' ? 'chrome' : 'androidtv', dubLang: ['eng'] };
+					parsedArgv = { e: 'EPISODE01', vstream: 'androidtv', astream: role === 'audio' ? 'web' : 'androidtv', dubLang: ['eng'] };
 					assert.equal(await service.cli(), false);
 				}
 				const errors = logs.filter(([level]) => level === 'error').map(([, message]) => message);
@@ -2087,7 +2399,7 @@ try {
 									end(line) {
 										const [url, userAgent] = line.trim().split('\n');
 										launched = new URL(url);
-										assert.equal(userAgent, phoneAuth.firefoxWebAuthProfile('darwin', 'x64').userAgent);
+										assert.equal(userAgent, phoneAuth.webAuthProfile('firefox', 'darwin', 'x64').userAgent);
 										if (web) {
 											const exit = { cancelled: 2, 'missing-device': 4 }[result];
 											const cookie = result === 'invalid-cookie' ? 'not-a-cookie' : fakeToken;
@@ -2130,13 +2442,13 @@ try {
 	}
 	await test('web window passes only a private, validated cookie pair from the official login route', async () => {
 		const fixture = makePhoneFlow();
-		same(await fixture.flow.readCrunchyWebCookies(), { refreshToken: fakeToken, deviceId: issuedBrowserId });
+		same(await fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), { refreshToken: fakeToken, deviceId: issuedBrowserId });
 		assert.equal(fixture.launched.href, 'https://sso.crunchyroll.com/login');
 		fixture.result = 'cancelled';
-		assert.equal(await fixture.flow.readCrunchyWebCookies(), undefined);
+		assert.equal(await fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), undefined);
 		for (const mode of ['missing-device', 'invalid-cookie']) {
 			fixture.result = mode;
-			await assert.rejects(fixture.flow.readCrunchyWebCookies(), { message: fixture.flow.WEB_COOKIES_MISSING });
+			await assert.rejects(fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), { message: fixture.flow.WEB_COOKIES_MISSING });
 		}
 		assert(fixture.profiles.every((profile) => !fs.existsSync(profile)));
 		assert(!fixture.outputText.includes(fakeToken));
@@ -3202,7 +3514,7 @@ try {
 		const oldSave = cfg.saveCRTokenAtomic;
 		const { service } = makeService({});
 		const session = { auth_type: 'web', account_id: 'fixture-account', device_id: 'web-device', access_token: 'expired', refresh_token: 'old-web', expires: 0 };
-		const owner = { slot: 'web', endpoint: 'chrome', session };
+		const owner = { slot: 'web', endpoint: 'web', session };
 		const controller = new AbortController();
 		let requests = 0;
 		let persisted;
@@ -3251,7 +3563,7 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			assert.deepEqual(phoneFixture.outputText.trim().split('\n'), [
 				'Dry run: the Crunchyroll sign-in window would open.',
-				`Sign-in window User-Agent: ${phoneAuth.firefoxWebAuthProfile('darwin', 'x64').userAgent}`
+				`Sign-in window User-Agent: ${phoneAuth.webAuthProfile('firefox', 'darwin', 'x64').userAgent}`
 			]);
 			assert.equal(phoneFixture.preparations, 0);
 			assert.equal(phoneFixture.launched, undefined);
@@ -4019,7 +4331,7 @@ try {
 				service.getCMStoken = async () => true;
 				assert.equal(await service.refreshToken(), true);
 				assert.equal(calls[0].url, api.auth);
-				assert.equal(calls[0].options.headers['User-Agent'], mode === 'web' ? 'web' : 'native');
+				assert.equal(calls[0].options.headers['User-Agent'], mode === 'web' ? phoneAuth.webAuthProfile('chrome', 'win32').userAgent : 'native');
 			}
 		} finally {
 			for (const key of Object.keys(api)) delete api[key];

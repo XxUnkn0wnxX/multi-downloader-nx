@@ -192,13 +192,22 @@ export async function parse(
 	manifest: string,
 	language?: LanguageItem,
 	url?: string,
-	parseOptions: { videoOnly?: boolean; noNetwork?: boolean; onSkipped?: (reason: string) => void; selection?: TrackSelection; signal?: AbortSignal } = {}
+	parseOptions: {
+		videoOnly?: boolean;
+		audioOnly?: boolean;
+		manifestUrl?: string;
+		noNetwork?: boolean;
+		onSkipped?: (reason: string) => void;
+		selection?: TrackSelection;
+		userAgent?: string;
+		signal?: AbortSignal;
+	} = {}
 ) {
 	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection);
 	if (!manifest.includes('BaseURL') && url) {
 		manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
 	}
-	const manifestUrl = parseOptions.selection?.manifestUrl;
+	const manifestUrl = parseOptions.selection?.manifestUrl ?? parseOptions.manifestUrl;
 	const parsed = manifestUrl
 		? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
 		: mpdParse(manifest);
@@ -213,6 +222,7 @@ export async function parse(
 			if (playlist.sidx && playlist.segments.length == 0) {
 				const options: FetchParams = {
 					method: 'head',
+					...(parseOptions.userAgent ? { headers: { 'User-Agent': parseOptions.userAgent } } : {}),
 					...(parseOptions.selection && parseOptions.signal ? { signal: parseOptions.signal } : {})
 				};
 				const itemReq = await getReq().getData(playlist.sidx.uri, options);
@@ -291,7 +301,7 @@ export async function parse(
 	}
 
 	// Video Loop
-	for (const playlist of parseOptions.selection?.kind === 'audio' ? [] : parsed.playlists) {
+	for (const playlist of parseOptions.audioOnly || parseOptions.selection?.kind === 'audio' ? [] : parsed.playlists) {
 		const host = new URL(playlist.resolvedUri).hostname;
 		if (!Object.prototype.hasOwnProperty.call(ret, host)) ret[host] = { audio: [], video: [] };
 
@@ -302,6 +312,7 @@ export async function parse(
 			}
 			const options: FetchParams = {
 				method: 'head',
+				...(parseOptions.userAgent ? { headers: { 'User-Agent': parseOptions.userAgent } } : {}),
 				...(parseOptions.selection && parseOptions.signal ? { signal: parseOptions.signal } : {})
 			};
 			const itemReq = await getReq().getData(playlist.sidx.uri, options);

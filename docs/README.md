@@ -16,13 +16,13 @@ This fork follows [anidl/multi-downloader-nx](https://github.com/anidl/multi-dow
 
 Download the **Nightly Fork** CLI archive for your operating system and processor, then extract the whole archive. Builds target Windows, macOS, Linux and Alpine on x64 and arm64. Each includes its Node.js runtime. The macOS package uses Node 22 for Big Sur compatibility, and the other packages use Node 24. [Download the Nightly CLI](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
 
-Start with **Getting Started** to open a terminal, sign in and preview one Crunchyroll episode. The guide shows which command to copy on Windows, Linux or macOS and which tools you need to save the finished file. [Open the first-download walkthrough](GET-STARTED.md)
+Start with **Getting Started** to open a terminal, sign in and download a Crunchyroll episode. The guide covers the tools and commands for Windows, Linux and macOS. [Open the first-download walkthrough](GET-STARTED.md)
 
 ## Services
 
 ### Crunchyroll
 
-Use `--service crunchy --device {type}` **(Crunchyroll only)** to sign in. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
+Use `--service crunchy --device {type}` **(Crunchyroll only)** to sign in. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. Use `--device web [firefox|chrome]` to select the web browser profile; bare `web` defaults to Firefox. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
 
 <details>
 <summary><strong>Bitrate Q&amp;A</strong></summary>
@@ -37,18 +37,20 @@ Use `--service crunchy --device {type}` **(Crunchyroll only)** to sign in. Repla
 
 **Can I keep English audio and look for better video?** **(Crunchyroll only)** Yes. `--dubLang eng` keeps English audio, `--qall` checks video across all available dubs, and `-q 0` picks the best compatible stream it finds. Use `--qall` sparingly. The extra requests can trigger rate limits that interrupt normal viewing.
 
-Replace `SEASON_ID` with your season ID to preview the choice for episode 6. Remove `--dry-run` to download it.
+Replace `SEASON_ID` with your season ID to download episode 6 with English audio. Run the optional `--dry-run` command first if you want to inspect the choice.
 
 **Windows (PowerShell; also works in Command Prompt)**
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0 --dry-run
+.\aniDL.exe --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0
 ```
 
 **Linux and macOS**
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0 --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 6 --dubLang eng --qall -q 0
 ```
 
 </details>
@@ -61,11 +63,11 @@ Use `--service hidive --auth` and enter your username or email and password when
 
 Use `--service adn --auth` and enter your username or email and password when prompted. Search the French catalog by default, or choose German (`--locale de`) or Polish (`--locale pl`). Select episodes by show ID. [ADN sign-in](AUTHENTICATION.md#hidive-and-adn)
 
-## Search and preview
+## Find and download an episode
 
-The walkthrough takes you from a series search to a season ID, then shows the preview and its matching download command. [Find and download one episode](GET-STARTED.md#find-and-download-one-episode)
+The walkthrough takes you from a series search to a season ID and the download command. [Find and download one episode](GET-STARTED.md#find-and-download-one-episode)
 
-A download preview (`--dry-run`) works on all three services. It contacts the service for metadata and can refresh your login. It stops before downloading media, subtitles or fonts, muxing the output or marking an episode as downloaded.
+The optional `--dry-run` flag shows the stream selection on all three services. It can contact the service for metadata and refresh your login. It stops before downloading media, subtitles or fonts, muxing the output or marking an episode as downloaded.
 
 ## Build from source
 

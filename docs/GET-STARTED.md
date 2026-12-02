@@ -2,7 +2,7 @@
 
 [🏠 README](README.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [CLI reference](ARGUMENTS.md)
 
-You’ll open AniDL, sign in to Crunchyroll and preview one episode before downloading it.
+You’ll open AniDL, sign in to Crunchyroll and download one episode. You can preview the stream selection with `--dry-run`.
 
 [💻 Open AniDL](#open-anidl) · [🧰 Download tools](#download-tools) · [🔑 Choose your sign-in](#choose-your-sign-in) · [📥 Find and download an episode](#find-and-download-one-episode) · [🛠️ Troubleshooting](#troubleshooting)
 
@@ -48,7 +48,7 @@ These examples use the standalone CLI. If you built from source, use `node lib/i
 
 ## Download tools
 
-To preview first, go straight to [Choose your sign-in](#choose-your-sign-in). Before downloading your first video, install the tools for your operating system and processor. For encrypted streams, you’ll also need your own [CDM device files](../widevine/README.md).
+Before downloading your first video, install the tools for your operating system and processor. For encrypted streams, you’ll also need your own [CDM device files](../widevine/README.md).
 
 | Tool | What to download |
 | --- | --- |
@@ -116,11 +116,11 @@ Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. 
 | Default video and audio | [Android TV](AUTHENTICATION.md#android-tv) and [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | No extra options needed |
 | Android TV only | [Android TV](AUTHENTICATION.md#android-tv) | `--vstream androidtv --astream androidtv` |
 | Android phone only | [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | `--vstream android --astream android` |
-| Web only | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream chrome --astream chrome` |
+| Web only | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream web --astream web` |
 
-The phone session also supports `androidtab`, and the browser session also supports `firefox`. Available quality depends on the episode, account and service response.
+The phone session also supports `androidtab`. The web route uses the browser profile selected at sign-in; bare `--device web` defaults to Firefox. Available quality depends on the episode, account and service response.
 
-🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A working web login can still be used for Chrome or Firefox streams. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
+🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A saved web login can be used through the `web` stream route from another host or operating system. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
 
 Once you have signed in, return here to find an episode.
 
@@ -176,38 +176,17 @@ Replace `SEASON_ID` with the season ID you copied. AniDL lists the episodes in t
 
 AniDL prints “Episodes not selected!” after the list because this command only lists episodes. Note the episode selection number shown in the list. Replace `SEASON_ID` and `1` in the following commands with your own season ID and episode selection number.
 
-### Preview the episode
+### Download the episode
 
-Signed in with **both Android TV and Android phone**? Run the preview below. If you used just one method, go straight to the [single-login commands](#if-you-signed-in-with-one-method).
+If you signed in with **both Android TV and Android phone**, use the commands below. Check the [download tools](#download-tools) and [CDM setup](../widevine/README.md) first. If you used one sign-in method, use the [single-login commands](#if-you-signed-in-with-one-method).
+
+Run the download command for your platform. To inspect the episode and stream choices first, run the optional command ending in `--dry-run`.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --dry-run
-```
-
-</details>
-
-<details>
-<summary>💻 Linux and macOS — Terminal</summary>
-
-```sh
-./aniDL --service crunchy -s SEASON_ID -e 1 --dry-run
-```
-
-</details>
-
-The preview contacts Crunchyroll and shows the available and selected streams. It stops before downloading media. Check that it identifies the episode and the video and audio you expect.
-
-### Download the episode
-
-First check the [download tools](#download-tools) and [CDM files](../widevine/README.md). Then run the same command without `--dry-run`.
-
-<details>
-<summary>🪟 Windows — PowerShell</summary>
-
-```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1
 ```
 
@@ -217,6 +196,7 @@ First check the [download tools](#download-tools) and [CDM files](../widevine/RE
 <summary>💻 Linux and macOS — Terminal</summary>
 
 ```sh
+./aniDL --service crunchy -s SEASON_ID -e 1 --dry-run
 ./aniDL --service crunchy -s SEASON_ID -e 1
 ```
 
@@ -226,7 +206,7 @@ By default, AniDL writes downloads to the `videos` folder beside the application
 
 ### If you signed in with one method
 
-These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with. Replace `SEASON_ID` and the episode number in each command. Run **Preview** first. Once the episode, video and audio look right, check the [download tools](#download-tools) and run **Download**. The download goes to `videos/` by default.
+These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with, replace `SEASON_ID` and the episode number, and run **Download** after checking the [download tools](#download-tools). Use **Preview** if you want to inspect the episode and stream choices first. The download goes to `videos/` by default.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -258,13 +238,13 @@ Download
 **Web sign-in or cookie import** · Preview
 
 ```powershell
-.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream web --astream web --dry-run
 ```
 
 Download
 
 ```powershell
-.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --vstream web --astream web
 ```
 
 </details>
@@ -299,13 +279,13 @@ Download
 **Web sign-in or cookie import** · Preview
 
 ```sh
-./aniDL --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 1 --vstream web --astream web --dry-run
 ```
 
 Download
 
 ```sh
-./aniDL --service crunchy -s SEASON_ID -e 1 --vstream chrome --astream chrome
+./aniDL --service crunchy -s SEASON_ID -e 1 --vstream web --astream web
 ```
 
 </details>
@@ -348,7 +328,7 @@ Use `skipUpdate: true` in the defaults or `--skipUpdate` on a command to disable
 
 ## Crunchyroll CLI
 
-Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then [preview one episode](#preview-the-episode) before changing the stream or language options below.
+Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then use the [episode download commands](#download-the-episode) with the stream or language options below.
 
 ## Crunchyroll streams and quality
 
@@ -360,35 +340,37 @@ AniDL chooses video and audio connections separately. With the defaults, it uses
 | --- | --- |
 | `androidtv` | [`--device androidtv`](AUTHENTICATION.md#android-tv) |
 | `android` or `androidtab` | [`--device android`](AUTHENTICATION.md#android-phone-or-tablet) |
-| `chrome` or `firefox` | [`--device web` or `--token`](AUTHENTICATION.md#browser-cookie) |
+| `web` | [`--device web [firefox|chrome]` or `--token`](AUTHENTICATION.md#browser-cookie) |
 
 If AniDL reports a missing login for video or audio, follow the named sign-in method and retry the command. Available quality depends on the episode, account and Crunchyroll's response.
 
-### Preview experimental Android phone downloads
+### Experimental Android phone downloads
 
 `--offline-lic` uses the saved Android phone sign-in for both video and audio. Pass it explicitly on the CLI to override `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. Use regular streaming for `--novids` or `--keepAllVideos`. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
 
-Replace `SEASON_ID` with the season ID. The preview ends after stream selection and session cleanup, before license requests or media output.
+Replace `SEASON_ID` and the episode number, then run the download command. The optional `--dry-run` command stops after stream selection and session cleanup, before licensing or transfer.
 
 **Windows**
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
+.\aniDL.exe --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
 
 **Linux and macOS**
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
+./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
 
 Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list. If `--qall` is enabled, AniDL prints a notice and continues with the selected dubs because the wider scan makes too many requests.
 
-A download with `--offline-lic` requires a Widevine CDM. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
+A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
 
 ### Choose audio and quality
 
-By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest compatible video quality. To change that for one download, add an option to your [preview command](#preview-the-episode).
+By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest compatible video quality. To change either for one episode, add the option to your [download command](#download-the-episode).
 
 - Use `--dubLang jpn,eng` to request specific audio languages. Each requested dub must be available for that episode.
 - Use `--allDubs` to download the dubs available for each episode, even when a configured dub is missing.

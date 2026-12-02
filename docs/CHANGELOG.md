@@ -6,17 +6,20 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ### Nightly Rev10 — Crunchyroll sign-in and optional aria2c downloads
 
+- Crunchyroll web streams now use the `web` endpoint key. `--device web` defaults to Firefox, with an optional immediate `firefox` or `chrome` profile operand. Saved legacy `chrome` and `firefox` stream values are read as `web`; the saved web session remains portable across hosts.
+
 The endpoint migration, offline downloads and HIDIVE session updates below apply to `endpoints-update` builds.
 
-- **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. The new `--device web` signs in for Chrome or Firefox streams without requiring a cookie export. Both use the sign-in window included with supported desktop builds. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
-- On `endpoints-update`, `--token` and `--device web` use the same platform-specific Firefox profile and the shorter `Firefox on Mac` label or its platform equivalent. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
+- **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. `--device web [firefox|chrome]` signs in through the included desktop window, defaults to Firefox, and saves a portable session for the `web` stream route. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
+- On `endpoints-update`, `--token` cookie imports use the Chrome profile; `--device web` uses its selected profile. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
 - `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. On `endpoints-update`, a blank line separates the Crunchyroll session checks. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
 - Crunchyroll account and catalog requests move to `www.crunchyroll.com`. `--new` now uses V2 browse and keeps its 50-item request size and existing page step. [API origins and browse](fork-changes.md#crunchyroll-api-origins-and-browse)
-- `--offline-lic` opts into experimental Android phone downloads with Widevine. The `www` license gateway is primary, with one backup request for eligible gateway failures. [Preview the offline flow](GET-STARTED.md#preview-experimental-android-phone-downloads)
+- `--offline-lic` opts into experimental Android phone downloads. For Widevine licensing, the `www` gateway is primary, with one backup request for eligible gateway failures. [Android phone download commands](GET-STARTED.md#experimental-android-phone-downloads)
 - The CLI runs one command per service at a time. A second command for the same service exits immediately. Different services can run together, and a new command can reclaim the lock after a crash.
 - The built-in downloader uses HTTP/1.1 for Crunchyroll and HIDIVE DASH segments. Crunchyroll account requests and HIDIVE session renewal require HTTP/2. [Provider transport](fork-changes.md#prefer-http2-for-provider-requests)
 - Crunchyroll and HIDIVE can use aria2c for eligible media downloads. `--threads` sets the connection limit per segment and defaults to four. [Install aria2c](GET-STARTED.md#download-tools) · [Connection settings](ARGUMENTS.md#--threads)
-- Crunchyroll reports the playlist used by each track and scopes skip notices to disabled tracks or the relevant pass. Previews report stream selection.
+- Crunchyroll reports the playlist used by each track and scopes skip notices to disabled tracks or the relevant pass.
+- Crunchyroll downloads clear and identity AES-128 HLS video and audio, including separate renditions, mixed HLS/DASH playback, and single-dub offline fallback. Safari web playback has been retired. If a fallback playlist uses FairPlay DRM, AniDL identifies the affected track and stops. `--dry-run` optionally simulates stream selection. [Stream discovery and downloads](fork-changes.md#stream-discovery-and-download-previews)
 
 ## 2026-11-28
 

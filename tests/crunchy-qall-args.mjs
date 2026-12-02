@@ -16,7 +16,10 @@ const languages = [
 	{ code: 'jpn', cr_locale: 'ja-JP' }
 ];
 const languageData = { dubLanguageCodes: ['eng', 'hin', 'zho', 'chi', 'jpn'], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
-const enums = { CrunchyVideoPlayStreams: {}, CrunchyAudioPlayStreams: {} };
+const enums = {
+	CrunchyVideoPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' },
+	CrunchyAudioPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' }
+};
 const compiledSources = new Map();
 
 function compile(file, deps = {}, overrides = {}) {
@@ -125,7 +128,7 @@ for (const { name, runtime, expected } of [
 		assert(decision.message.includes(example), `${name}: missing compact example ${example}`);
 		if (argv.auth) {
 			assert.match(decision.message, /Run the same command again, replacing/);
-			assert.deepEqual(decision.message.match(/^ {2}--device .+$/gm), ['  --device androidtv', '  --device android', '  --device web']);
+			assert.deepEqual(decision.message.match(/^ {2}--device .+$/gm), ['  --device androidtv', '  --device android', '  --device web [firefox|chrome]']);
 		} else {
 			const lines = decision.message.split('\n');
 			assert.equal(lines.length, argv.device ? 8 : 5, 'show one labeled example per sign-in option');
@@ -134,7 +137,7 @@ for (const { name, runtime, expected } of [
 			if (argv.device) {
 				assert.match(lines[3], /Crunchyroll window/);
 				assert.match(lines[6], /Web browser/);
-				assert.equal(lines[7], '  --device web');
+				assert.equal(lines[7], '  --device web [firefox|chrome]');
 			} else assert.match(lines[3], /etp_rt/);
 		}
 		assert.doesNotMatch(decision.message, /--service|(?:^|\n)\s*(?:anidl|aniDL\.exe|node|pnpm exec tsx)\s+--|\/synthetic\/|\/unrelated\/|node_modules|\.\.\/|C:\/synthetic/i);
@@ -145,7 +148,7 @@ for (const { name, runtime, expected } of [
 	assert.equal(unscoped.crunchyLoginInstruction('--device androidtv'), `Run:\n  ${expected} --service crunchy --device androidtv`);
 }
 
-const { args, groups, configuredDefault, getDefault, optionAppliesToService } = compile('modules/module.args.ts', {
+const { args, groups, configuredDefault, getDefault, normalizeLegacyStream, optionAppliesToService } = compile('modules/module.args.ts', {
 	'./module.langsData': languageData,
 	'../@types/enums': enums,
 	'../package.json': JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
@@ -173,7 +176,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 		'modules/module.app-args.ts',
 		{
 			'node:fs': { existsSync: (file) => ['-cookies.txt', '--debug'].includes(file) },
-			'./module.args': { args, groups, configuredDefault, optionAppliesToService },
+			'./module.args': { args, groups, configuredDefault, normalizeLegacyStream, optionAppliesToService },
 			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 			'./log': { console: { ...output, error: (message) => errors.push(message) } },
 			'./module.langsData': languageData,
@@ -191,6 +194,21 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 	if (!override) return parsed;
 	appArgs.overrideArguments(config, override, isGUI);
 	return appArgs.argvC;
+}
+
+function throwsCliError(action, pattern) {
+	const originalExit = process.exit;
+	const originalStderrWrite = process.stderr.write;
+	try {
+		process.exit = (code) => {
+			throw Error(`exit ${code}`);
+		};
+		process.stderr.write = () => true;
+		assert.throws(action, pattern);
+	} finally {
+		process.exit = originalExit;
+		process.stderr.write = originalStderrWrite;
+	}
 }
 
 const archivedSeason = { but: true, all: false, service: 'hidive', e: '4', s: '120' };
@@ -245,6 +263,43 @@ for (const type of ['android', 'androidtv']) {
 	assert.equal(parse(['--device', type]).device, type);
 	assert.equal(parse([`--device=${type}`]).device, type);
 }
+assert.equal(parse(['--device', 'web']).device, 'web');
+for (const browser of ['firefox', 'chrome']) {
+	const parsed = parse(['--device', 'web', browser]);
+	assert.equal(parsed.device, 'web');
+	assert.equal(parsed.webProfile, browser, `${browser} is parsed as the immediate optional web profile`);
+}
+for (const args of [
+	['--device', 'web', 'safari'],
+	['--device=web', 'safari', '--dry-run']
+]) {
+	throwsCliError(() => parse(args), /exit 1/);
+}
+throwsCliError(() => parse(['--device', 'web', 'unknown']), /exit 1/);
+throwsCliError(() => parse(['--device', 'android', 'firefox']), /exit 1/);
+throwsCliError(() => parse(['--device', 'web', '--device', 'web']), /exit 1/);
+throwsCliError(() => parse(['--device', 'web', '--web-profile', 'firefox']), /exit 1/);
+throwsCliError(() => parse(['--vstream', 'chrome']), /exit 1/);
+for (const field of ['vstream', 'astream', 'cstream']) {
+	assert.equal(
+		configuredDefault(
+			args.find((item) => item.name === field),
+			{ [field]: 'chrome' }
+		),
+		'web'
+	);
+	assert.equal(
+		configuredDefault(
+			args.find((item) => item.name === field),
+			{ [field]: 'firefox' }
+		),
+		'web'
+	);
+}
+const migratedStreamConfig = parse([], { vstream: 'chrome', astream: 'firefox' });
+assert.equal(migratedStreamConfig.vstream, 'web');
+assert.equal(migratedStreamConfig.astream, 'web');
+assert.equal(parse([], {}, { vstream: 'firefox' }, true).vstream, 'web', 'GUI/archive overrides normalize retired web stream names');
 assert.equal(parse(['--token', 'my cookies.txt']).token, 'my cookies.txt');
 assert.equal(parse(['--token', '-cookies.txt']).token, '-cookies.txt');
 assert.equal(parse(['--token', '--debug']).debug, true);
@@ -607,7 +662,7 @@ const providerBlock = (text, service) => {
 };
 const globalReference = docs.split(/<details>/)[0];
 const providerReferences = Object.fromEntries(['crunchy', 'hidive', 'adn'].map((service) => [service, providerBlock(docs, service)]));
-assert.match(providerReferences.crunchy, /`--service crunchy --device \[type\]`/);
+assert.match(providerReferences.crunchy, /`--service crunchy --device \[type\] \[browser\]`/);
 for (const option of args) {
 	const flag = (option.name.length === 1 ? '-' : '--') + option.name;
 	assert.equal(headings(globalReference).includes(flag), optionAppliesToService(option), `global reference placement for ${flag}`);

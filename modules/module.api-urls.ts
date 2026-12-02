@@ -48,7 +48,6 @@ export type APIType = {
 
 	// Browser-cookie client (etp_rt login with --token)
 	web_basic_auth_token: string;
-	crunchyWebUserAgent: string;
 	crunchyWebAuthHeader: Record<string, string>;
 
 	// ## HIDIVE
@@ -106,7 +105,6 @@ const api: APIType = {
 
 	// Browser-cookie client (etp_rt login with --token)
 	web_basic_auth_token: 'bm9haWhkZXZtXzZpeWcwYThsMHE6',
-	crunchyWebUserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
 	crunchyWebAuthHeader: {},
 
 	// ## HIDIVE
@@ -155,7 +153,6 @@ api.crunchyWebAuthHeader = {
 	Accept: 'application/json',
 	'Accept-Charset': 'UTF-8',
 	'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-	'User-Agent': api.crunchyWebUserAgent,
 	Origin: domain.cr_www,
 	Referer: `${domain.cr_www}/`
 };

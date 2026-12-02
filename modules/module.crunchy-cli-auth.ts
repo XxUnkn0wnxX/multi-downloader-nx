@@ -1,9 +1,17 @@
 import path from 'path';
 
+export type WebBrowser = 'firefox' | 'chrome';
+export const WEB_BROWSER_INVALID = 'Invalid browser profile for --device. Use --device web [firefox|chrome].';
+
+export function isWebBrowser(value: unknown): value is WebBrowser {
+	return value === 'firefox' || value === 'chrome';
+}
+
 export type CrunchyCliAuth = {
 	service?: string;
 	auth?: boolean;
 	device?: string | boolean;
+	webProfile?: string;
 	token?: unknown;
 	silentAuth?: boolean;
 	username?: string;
@@ -19,7 +27,7 @@ Android phone or tablet — sign in through the Crunchyroll window
   --device android
 
 Web browser — sign in through the Crunchyroll window
-  --device web`;
+  --device web [firefox|chrome]`;
 
 /** Keep command examples shareable when a shell alias expands to an absolute script path. */
 export function cliInvocation(): string {
@@ -41,6 +49,7 @@ export function crunchyLoginInstruction(options: string): string {
 
 export function crunchyCliAuthDecision(argv: CrunchyCliAuth): CrunchyCliAuthDecision {
 	const present = (value: unknown) => value !== undefined && value !== false;
+	if (argv.webProfile !== undefined && (argv.device !== 'web' || !isWebBrowser(argv.webProfile))) return { kind: 'error', message: WEB_BROWSER_INVALID };
 	if (argv.service && argv.service !== 'crunchy') {
 		if (argv.crunchyAuthExplicit && (present(argv.device) || present(argv.token)))
 			return { kind: 'error', message: '--device and --token are only supported for Crunchyroll.' };

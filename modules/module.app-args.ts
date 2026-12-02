@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { Command, Help } from 'commander';
-import { args, AvailableMuxer, configuredDefault, groups, optionAppliesToService } from './module.args';
-import { leadingCliService } from './module.crunchy-cli-auth';
+import { args, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService } from './module.args';
+import { isWebBrowser, leadingCliService, WEB_BROWSER_INVALID, type WebBrowser } from './module.crunchy-cli-auth';
 import { LanguageItem } from './module.langsData';
 import { DownloadInfo } from '../@types/messageHandler';
 import { HLSCallback } from './hls-download';
@@ -32,6 +32,7 @@ export let argvC: {
 	password: string | undefined;
 	token: string | true | undefined;
 	device: string | boolean | undefined;
+	webProfile?: WebBrowser;
 	silentAuth: boolean;
 	requestedActionOrSelector?: boolean;
 	crunchyAuthExplicit?: boolean;
@@ -126,6 +127,8 @@ const processArgv = (program: Command, requireSingleService = false) => {
 	const argv = process.argv.slice(0, 2);
 	let requiredOperand = false;
 	let sawService = false;
+	let sawDevice = false;
+	let webProfile: string | undefined;
 	const push = (arg: string) => {
 		argv.push(arg);
 		if (requiredOperand) {
@@ -151,13 +154,34 @@ const processArgv = (program: Command, requireSingleService = false) => {
 	for (let i = 2; i < process.argv.length; i++) {
 		const arg = process.argv[i];
 
-		if (arg === '--' && !requiredOperand) return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length };
+		if (arg === '--' && !requiredOperand) return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length, webProfile };
 		if (requireSingleService && /^--?service(?:=|$)/.test(arg)) {
 			if (sawService) program.error(singleServiceError);
 			sawService = true;
 		}
 
 		const next = process.argv[i + 1];
+		const isDeviceOption = arg === '--device' || arg === '-device' || arg.startsWith('--device=');
+		if (isDeviceOption) {
+			if (sawDevice) program.error('Use --device only once per command.');
+			sawDevice = true;
+		}
+		const deviceValue = arg === '--device' || arg === '-device' ? next : arg.startsWith('--device=') ? arg.slice('--device='.length) : undefined;
+		const profileIndex = arg === '--device' || arg === '-device' ? i + 2 : i + 1;
+		const profileValue = process.argv[profileIndex];
+		if (deviceValue === 'web' && profileValue && !profileValue.startsWith('-')) {
+			webProfile = profileValue;
+			push('--device=web');
+			i = profileIndex;
+			continue;
+		}
+		if (deviceValue !== undefined && deviceValue !== 'web' && isWebBrowser(profileValue)) {
+			webProfile = profileValue;
+			push(arg);
+			if (arg === '--device' || arg === '-device') push(String(next));
+			i = profileIndex;
+			continue;
+		}
 		if ((arg === '--token' || arg === '-token') && next?.startsWith('-') && next !== '--') {
 			const flag = next.split('=', 1)[0];
 			const long = flag.replace(/^-(?=[a-zA-Z]{2,}$)/, '--');
@@ -202,7 +226,7 @@ const processArgv = (program: Command, requireSingleService = false) => {
 		push(arg);
 	}
 
-	return { argv, delimiterIndex: undefined };
+	return { argv, delimiterIndex: undefined, webProfile };
 };
 
 // Preserve explicit empty selectors and positional arguments for standalone actions.
@@ -317,6 +341,21 @@ const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
 	}
 };
 
+const validateWebProfile = (program: Command, parsed: ArgvType, profile?: string) => {
+	if (profile === undefined) return;
+	if (parsed.device !== 'web' || !isWebBrowser(profile)) {
+		console.error(WEB_BROWSER_INVALID);
+		process.exit(1);
+	}
+	parsed.webProfile = profile;
+};
+
+const rejectDevicePositionals = (program: Command) => {
+	if (program.getOptionValueSource('device') === 'cli' && program.args.length) {
+		program.error(`Unexpected argument after --device: ${program.args.join(' ')}`);
+	}
+};
+
 export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth without other options.';
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
@@ -351,9 +390,12 @@ const appArgv = (
 	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error('--check-status requires only --service crunchy and optional --debug');
 	const defaults = authStatus === 'valid' ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
 	const argv = getCommander(defaults, isGUI, !isGUI, currentCliService(isGUI));
-	argv.parse(processArgv(argv, !isGUI).argv);
+	const processed = processArgv(argv, !isGUI);
+	argv.parse(processed.argv);
 	const parsed = argv.opts() as ArgvType;
+	validateWebProfile(argv, parsed, processed.webProfile);
 	if (!isGUI) validateServiceOptions(argv, parsed.service);
+	rejectDevicePositionals(argv);
 	if (!isGUI && parsed.version) {
 		global.console.log(pj.version);
 		process.exit(0);
@@ -377,28 +419,36 @@ const appArgv = (
 
 const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<typeof argvC>, isGUI = false) => {
 	const argv = getCommander(cfg, isGUI, false, currentCliService(isGUI));
-	const { argv: baseArgv, delimiterIndex } = processArgv(argv);
+	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile } = processArgv(argv);
 	const overrides: string[] = [];
+	let overrideWebProfile: string | undefined;
 
 	for (const [rawKey, val] of Object.entries(override)) {
 		if (val === undefined) continue;
+		if (rawKey === 'webProfile') {
+			overrideWebProfile = String(val);
+			continue;
+		}
 		const item = args.find((arg) => arg.name === rawKey || arg.alias === rawKey || declaredOption(argv, arg.name)?.attributeName() === rawKey);
 		const key = item?.name ?? rawKey;
-		if (typeof val === 'boolean') {
+		const normalizedVal = normalizeLegacyStream(key, val);
+		if (typeof normalizedVal === 'boolean') {
 			if (key === 'CC') {
 				overrides.push('--CC', String(val));
 				continue;
 			}
-			if (!val && key === 'qall') overrides.push('--no-qall');
-			if (val) overrides.push(key.length > 1 ? `--${key}` : `-${key}`);
+			if (!normalizedVal && key === 'qall') overrides.push('--no-qall');
+			if (normalizedVal) overrides.push(key.length > 1 ? `--${key}` : `-${key}`);
 		} else {
-			overrides.push(key.length > 1 ? `--${key}` : `-${key}`, String(val));
+			overrides.push(key.length > 1 ? `--${key}` : `-${key}`, String(normalizedVal));
 		}
 	}
 
 	baseArgv.splice(delimiterIndex ?? baseArgv.length, 0, ...overrides);
 	const data = argv.parse(baseArgv);
 	const parsed = data.opts() as ArgvType;
+	validateWebProfile(data, parsed, overrideWebProfile ?? cliWebProfile);
+	rejectDevicePositionals(data);
 	// Archive replay must honor its exclusions even when --all is set on the CLI or in the defaults.
 	if (override.all === false) parsed.all = false;
 
@@ -461,6 +511,10 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			if (item.name === 'service' && requireSingleService && program.getOptionValueSource('service') === 'cli') program.error(singleServiceError);
 			if (['CC', 'device', 'token'].includes(item.name)) return value;
 			if (item.transformer) return item.transformer(value);
+			if (['cstream', 'vstream', 'astream'].includes(item.name) && item.choices && !item.choices.includes(value)) {
+				const hint = ['chrome', 'firefox'].includes(value) ? ' Use web and choose the browser at sign-in with --device web <browser>.' : '';
+				program.error(`Invalid value '${value}' for --${item.name}. Allowed: ${item.choices.join(', ')}.${hint}`);
+			}
 
 			// Prevent from passing other options als value for option
 			if (value && typeof value === 'string' && value.startsWith('-') && optionNames.includes(value)) return undefined;
@@ -496,12 +550,6 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 				return value;
 			}
 
-			if (item.choices && !(isGUI && item.name === 'service')) {
-				if (!item.choices.includes(value)) {
-					console.error(`Invalid value '${value}' for --${item.name}. Allowed: ${item.choices.join(', ')}`);
-					process.exit(1);
-				}
-			}
 			return value;
 		});
 

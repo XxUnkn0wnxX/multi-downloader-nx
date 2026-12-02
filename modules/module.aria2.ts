@@ -10,6 +10,7 @@ type Aria2Options = {
 	retries: number;
 	timeout: number;
 	directory: string;
+	userAgent?: string;
 	signal?: AbortSignal;
 	trace?: (url: string) => (result: string) => void;
 };
@@ -42,7 +43,7 @@ export function isAria2Url(uri: string): boolean {
 
 export async function downloadAria2Parts(
 	urls: string[],
-	{ executable, safeOptions, concurrency, threads, retries, timeout, directory: parent, signal, trace }: Aria2Options
+	{ executable, safeOptions, concurrency, threads, retries, timeout, directory: parent, userAgent, signal, trace }: Aria2Options
 ): Promise<Buffer[]> {
 	if (signal?.aborted) throw new Error('Media download cancelled.');
 	if (!urls.length || !urls.every(isAria2Url)) throw new Error('Invalid aria2c segment URLs.');
@@ -65,6 +66,7 @@ export async function downloadAria2Parts(
 		'--no-conf=true',
 		'--no-netrc=true',
 		...safeOptions,
+		...(userAgent ? ['--user-agent=' + userAgent] : []),
 		'--auto-file-renaming=false',
 		'--check-certificate=true',
 		'--quiet=true'

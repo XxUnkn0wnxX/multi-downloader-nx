@@ -53,6 +53,7 @@ export type HLSOptions = {
 	fsRetryTime?: number;
 	override?: 'Y' | 'y' | 'N' | 'n' | 'C' | 'c';
 	callback?: HLSCallback;
+	userAgent?: string;
 	signal?: AbortSignal;
 };
 
@@ -81,6 +82,7 @@ type Data = {
 	bytesDownloaded: number;
 	waitTime: number;
 	callback?: HLSCallback;
+	userAgent?: string;
 	signal?: AbortSignal;
 	override?: string;
 	dateStart: number;
@@ -122,6 +124,7 @@ class hlsDownload {
 			waitTime: options.fsRetryTime ?? 1000 * 5,
 			callback: options.callback,
 			signal: options.signal,
+			userAgent: options.userAgent,
 			override: options.override,
 			dateStart: 0
 		};
@@ -367,6 +370,7 @@ class hlsDownload {
 				timeout,
 				directory: path.dirname(path.resolve(this.data.outputFile)),
 				signal: this.data.signal,
+				userAgent: this.data.userAgent,
 				trace: request.experimentalHttpTrace ? (uri: string) => reqModule.startHttpTrace('GET', uri, 'aria2c queue') : undefined
 			};
 	}
@@ -490,6 +494,7 @@ class hlsDownload {
 				p,
 				sURI,
 				{
+					...(this.data.userAgent ? { 'User-Agent': this.data.userAgent } : {}),
 					...(seg.byterange
 						? {
 								Range: `bytes=${seg.byterange.offset}-${seg.byterange.offset + seg.byterange.length - 1}`
@@ -521,7 +526,7 @@ class hlsDownload {
 		const kURI = extFn.getURI(key.uri, this.data.baseurl);
 		if (!this.data.keys[kURI]) {
 			try {
-				const rkey = await extFn.getData(segIndex, kURI, {}, segOffset, true, false, this.data.signal);
+				const rkey = await extFn.getData(segIndex, kURI, this.data.userAgent ? { 'User-Agent': this.data.userAgent } : {}, segOffset, true, false, this.data.signal);
 				return rkey;
 			} catch (error: any) {
 				error.p = segIndex;

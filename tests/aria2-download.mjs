@@ -78,6 +78,11 @@ const childProcess = {
 };
 
 const aria2 = compile('module.aria2.ts', { 'node:child_process': childProcess });
+const { parseHlsTransferPlaylist } = compile('module.crunchy-manifests.ts', {
+	'./module.transform-mpd': {},
+	'./module.crunchy-video-catalog': {},
+	'./log': { console: output }
+});
 const { default: Download } = compile(
 	'hls-download.ts',
 	{
@@ -138,6 +143,7 @@ const { default: Download } = compile(
 
 const uri = (segment) => `https://media.example.invalid/${segment}?signed=private-fixture-query`;
 const playlist = { segments: Array.from({ length: 5 }, (_, index) => ({ uri: uri(index), ...(index === 0 ? { map: { uri: uri('init') } } : {}) })) };
+const suppliedUserAgent = 'AniDL synthetic media client/1.0';
 const download = (output, options) => new Download({ output, threads: 2, aria2c: 'aria2-fixture', m3u8json: playlist, mediaHttp1: true, ...options }).download();
 const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8'));
 
@@ -174,7 +180,7 @@ try {
 	}
 	const track = path.join(work, 'track.m4s');
 	failOn = '/4';
-	assert.equal((await download(track)).ok, false);
+	assert.equal((await download(track, { userAgent: suppliedUserAgent })).ok, false);
 	assert.equal(fs.readFileSync(track, 'utf8'), 'init|0|1|2|3|');
 	const { playlist: identity, ...checkpoint } = receipt(track);
 	assert.match(identity, /^[a-f0-9]{64}$/);
@@ -183,6 +189,9 @@ try {
 		jobs.map(({ urls }) => urls.length),
 		[1, 4, 1]
 	);
+	assert(jobs.slice(0, 3).every(({ args }) => args.includes(`--user-agent=${suppliedUserAgent}`)));
+	assert.deepEqual(jobs[0].urls, [uri('init')], 'aria2 applies the supplied User-Agent to initialization media');
+	assert.deepEqual(jobs[1].urls, [uri(0), uri(1), uri(2), uri(3)], 'aria2 applies the supplied User-Agent to media parts');
 	assert(jobs[1].args.includes('--max-concurrent-downloads=2'));
 	assert(jobs[1].args.includes('--max-tries=10'));
 	assert(jobs[1].args.includes('--retry-wait=1'));
@@ -311,6 +320,13 @@ try {
 	assert.deepEqual(fs.readFileSync(interrupted), fs.readFileSync(uninterrupted));
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/key' && !mediaHttp1));
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/aes0' && mediaHttp1));
+	const parsedAes = parseHlsTransferPlaylist(
+		'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1234\n#EXT-X-KEY:METHOD=AES-128,URI="key"\n#EXTINF:4,\naes0\n#EXTINF:4,\naes1\n#EXT-X-ENDLIST\n',
+		'https://media.example.invalid/master.m3u8'
+	);
+	const parsedAesOutput = path.join(work, 'parsed-hls-encrypted');
+	assert.equal((await download(parsedAesOutput, { aria2c: undefined, m3u8json: parsedAes, threads: 1 })).ok, true);
+	assert.equal(fs.readFileSync(parsedAesOutput, 'utf8'), 'aes0 authenticated test bytesaes1 authenticated test bytes');
 
 	const started = jobs.length;
 	for (const [name, options] of [
@@ -331,8 +347,12 @@ try {
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/init' && mediaHttp1));
 	assert(nativeRequests.some(({ headers, mediaHttp1 }) => headers.Range === 'bytes=5-11' && mediaHttp1));
 	const defaultStart = nativeRequests.length;
-	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false })).ok, true);
-	assert(nativeRequests.slice(defaultStart).every(({ mediaHttp1 }) => !mediaHttp1));
+	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false, userAgent: suppliedUserAgent })).ok, true);
+	const nativeMedia = nativeRequests.slice(defaultStart);
+	assert(nativeMedia.every(({ mediaHttp1 }) => !mediaHttp1));
+	assert(nativeMedia.every(({ headers }) => headers['User-Agent'] === suppliedUserAgent));
+	assert(nativeMedia.some(({ uri: requestUri }) => new URL(requestUri).pathname === '/init'));
+	assert(nativeMedia.some(({ uri: requestUri }) => new URL(requestUri).pathname === '/0'));
 
 	const http1RetryStart = nativeRequests.length;
 	const http1WaitStart = fsWaits.length;

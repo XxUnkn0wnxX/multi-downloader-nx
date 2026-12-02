@@ -10,7 +10,7 @@ Start Crunchyroll CLI commands with `--service crunchy` and specify the service 
 | --- | --- | --- |
 | `--device android` | Email and password in the Crunchyroll sign-in window | Matching callback and browser device ID, usable tokens, profile lookup and CMS authorization |
 | `--device androidtv` | User code entered on the TV activation page | Provider approval, usable tokens, profile lookup and fresh CMS authorization |
-| `--device web` | Sign-in completed in the Crunchyroll window | Web session cookie and device ID from the same login, successful exchange, profile lookup and fresh CMS authorization |
+| `--device web [firefox|chrome]` | Sign-in completed in the Crunchyroll window | Web session cookie and device ID from the same login, successful exchange, profile lookup and fresh CMS authorization |
 | `--token` | Browser cookie value or cookies file | Successful web-cookie exchange, profile lookup and fresh CMS authorization |
 
 Device sign-in previews **(Crunchyroll only)** show the terminal prompts and then cancel automatically.
@@ -54,7 +54,7 @@ Saved TV sessions refresh through `www.crunchyroll.com`. A successful refresh re
 
 ## Browser cookie inputs
 
-Both `--device web` and `--token` **(Crunchyroll only)** use `web_basic_auth_token` and save to the same web session used by Chrome and Firefox streams. New web sign-ins use a platform-specific Firefox label and User-Agent for the token exchange and save that profile for refresh. The phone client ID and secret apply only to Android phone sign-in and refresh. For a window sign-in failure, check whether the window supplied the cookies, then whether exchange, profile and CMS checks passed. For an import failure, check the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
+Both `--device web [firefox|chrome]` and `--token` **(Crunchyroll only)** use `web_basic_auth_token` and save to the same portable web session selected by `--vstream web` and `--astream web`. Bare `--device web` defaults to the platform-specific Firefox profile. `--device web chrome` and cookie imports use the Chrome profile. Refresh retains the saved web identity. A saved Safari session remains readable for account requests and its User-Agent can be used for subtitle requests. Sign in with Firefox or Chrome to use web playback. The phone client ID and secret apply only to Android phone sign-in and refresh. For a window sign-in failure, check whether the window supplied the cookies, then whether exchange, profile and CMS checks passed. For an import failure, check the input format below. [User walkthrough](AUTHENTICATION.md#browser-cookie)
 
 | Input passed to `--token` **(Crunchyroll only)** | Accepted format |
 | --- | --- |

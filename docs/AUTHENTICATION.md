@@ -79,7 +79,7 @@ On Windows, this setup requires Windows PowerShell 5.0 or newer, which comes wit
 
 ### Browser sign-in or cookie import
 
-From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a session for Chrome or Firefox streams. It shares the [Android phone sign-in window](#android-phone-or-tablet). A successful sign-in shows your account and ends with “Session saved.”
+From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a web session. Choose the browser profile with the optional immediate operand `firefox` or `chrome`. Bare `--device web` uses the platform-specific Firefox profile. Cookie imports with `--token` use the Chrome profile. Firefox and Chrome web sessions are portable across hosts and used with `--vstream web` or `--astream web`. If you previously saved a Safari session, sign in with Firefox or Chrome to use web playback. A successful sign-in shows your account and ends with “Session saved.” [Android phone sign-in window](#android-phone-or-tablet)
 
 On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
 

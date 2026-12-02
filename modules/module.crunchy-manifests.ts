@@ -1,4 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom';
+import { Parser, type Manifest } from 'm3u8-parser';
 import { console } from './log';
 import { FetchParams, Req } from './module.fetch';
 import { LanguageItem } from './module.langsData';
@@ -8,6 +9,99 @@ import { VIDEO_SELECTION_DEFAULTS } from './module.crunchy-video-catalog';
 type Family = 'Current' | 'Legacy 0' | 'Legacy 1';
 type Video = MPDParsed[string]['video'][number];
 export type Quality = Video & { family: Family; server: string; resolutionText: string };
+
+export function dashAudioQualities(playlists: MPDParsed, ordinal: number, quality: number) {
+	const servers = Object.keys(playlists);
+	const requested = servers[ordinal - 1];
+	const server = requested && playlists[requested].audio.length ? requested : servers.find((name) => playlists[name].audio.length);
+	const audios = (server ? playlists[server].audio : [])
+		.map((item) => ({ ...item, resolutionText: `${Math.round(item.bandwidth / 1000)} kb/s` }))
+		.sort((a, b) => a.bandwidth - b.bandwidth);
+	const selected = (quality === 0 ? audios.length : Math.min(quality, audios.length)) - 1;
+	return { server, audios, selected };
+}
+
+export function formatDashAudioQualities({ server, audios, selected }: ReturnType<typeof dashAudioQualities>, language: string, enabled: boolean) {
+	const lines = audios.map((audio, index) => {
+		const code = audio.language?.code && audio.language.code !== 'und' ? audio.language.code : language || 'und';
+		const marker = enabled && index === selected ? ` <-- Selected\n        Audio Server: ${server}` : '';
+		return `    [${index + 1}] ${audio.resolutionText} [A:${code}]${marker}`;
+	});
+	return `Available Audio Qualities:\n${lines.join('\n')}`;
+}
+
+export function selectHlsAudio(manifest: Manifest, variant: NonNullable<Manifest['playlists']>[number] | undefined, requested?: LanguageItem) {
+	const groups = manifest.mediaGroups?.AUDIO ?? {};
+	const groupId = variant?.attributes.AUDIO;
+	const entries = Object.entries(groupId ? (groups[groupId] ?? {}) : {});
+	const tags = [requested?.cr_locale, requested?.locale, requested?.code].filter(Boolean).map((tag) => tag!.toLowerCase());
+	const matches = entries.filter(([, track]) => typeof track.language === 'string' && tags.includes(track.language.toLowerCase()));
+	// Without LANGUAGE, use the playlist default only when no conflicting language is declared.
+	const candidates = matches.length ? matches : entries.filter(([, track]) => !track.language || !tags.length);
+	const selected = candidates.find(([, track]) => track.default) ?? candidates.find(([, track]) => track.autoselect) ?? candidates[0];
+	return { entries, groupId, matches, selected };
+}
+
+export function formatHlsAudio(manifest: Manifest, variant: NonNullable<Manifest['playlists']>[number] | undefined, requested?: LanguageItem): string {
+	const { entries, groupId, matches, selected } = selectHlsAudio(manifest, variant, requested);
+	if (!entries.length) {
+		if (groupId) return `Audio: HLS variant references an unavailable audio group (${groupId}).`;
+		if (/(?:^|,)\s*(?:mp4a|ac-3|ec-3|opus|flac|alac)(?:[.,]|$)/i.test(variant?.attributes.CODECS ?? ''))
+			return 'Audio: carried in the selected HLS variant (no separate audio playlist).';
+		return 'Audio: the HLS manifest does not identify an audio rendition for this variant.';
+	}
+	const lines = entries.map(([name, track], index) => {
+		const code = matches.some(([matched]) => matched === name) ? requested?.code : track.language;
+		return `    [${index + 1}] ${name} [A:${code || 'und'}] (${track.uri ? 'separate playlist' : 'in-band'})${name === selected?.[0] ? ' <-- Selected' : ''}`;
+	});
+	if (!selected) lines.push('    The requested audio language is not advertised in this group.');
+	return `Available Audio Renditions (HLS):\n${lines.join('\n')}`;
+}
+
+/** Only forward playlists the shared segment downloader can actually decrypt. */
+export function assertSupportedHlsEncryption(body: string): void {
+	for (const line of body.split(/\r?\n/)) {
+		const keyTag = /^\s*#EXT-X-(SESSION-)?KEY:/i.exec(line);
+		if (!keyTag) continue;
+		const attrs = line.slice(line.indexOf(':') + 1);
+		const method = /(?:^|,)\s*METHOD=([^,]+)/i.exec(attrs)?.[1]?.trim().toUpperCase();
+		const format = /(?:^|,)\s*KEYFORMAT=(?:"([^"]+)"|([^,]+))/i.exec(attrs);
+		const keyFormat = (format?.[1] ?? format?.[2] ?? 'identity').trim().toLowerCase();
+		if (keyFormat === 'com.apple.streamingkeydelivery' || (method?.startsWith('SAMPLE-AES') && /(?:^|,)\s*URI="?skd:\/\//i.test(attrs)))
+			throw new Error('AniDL does not support FairPlay DRM.');
+		if (keyTag[1]) throw new Error('HLS session-level encryption is not supported');
+		if (method !== 'NONE' && (method !== 'AES-128' || keyFormat !== 'identity')) throw new Error('HLS encryption method or key format is not supported');
+		if (method === 'AES-128' && !/(?:^|,)\s*URI=(?:"[^"]+"|[^,\s"]+)/i.test(attrs)) throw new Error('HLS AES-128 key URI is missing');
+	}
+}
+
+export function parseHlsTransferPlaylist(body: string, playlistUrl: string): Manifest {
+	assertSupportedHlsEncryption(body);
+	const parser = new Parser();
+	parser.push(body);
+	parser.end();
+	const manifest = parser.manifest;
+	if (!/^\s*#EXTM3U(?:\s|$)/.test(body) || !manifest.segments?.length || manifest.playlists?.length || manifest.contentProtection)
+		throw new Error('HLS media playlist is missing, invalid or uses unsupported protection');
+	const absolute = (uri: string) => {
+		if (typeof uri !== 'string' || !uri.trim()) throw new Error('HLS playlist contains an empty URI');
+		const resolved = new URL(uri, playlistUrl);
+		if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') throw new Error('HLS playlist contains an unsupported URI');
+		return resolved.href;
+	};
+	for (const segment of manifest.segments) {
+		segment.uri = absolute(segment.uri);
+		if (segment.map) {
+			if (segment.key) throw new Error('Encrypted HLS initialization segments are not supported');
+			segment.map.uri = absolute(segment.map.uri);
+		}
+		if (segment.key) {
+			if (segment.key.method !== 'AES-128' || !segment.key.uri) throw new Error('HLS segment encryption is not supported');
+			segment.key.uri = absolute(segment.key.uri);
+		}
+	}
+	return manifest;
+}
 
 export function legacyUrls(url: string): string[] {
 	const match = /^(https?:\/\/[^/?#]+)([^?#]*)([?#][\s\S]*)?$/.exec(url);
