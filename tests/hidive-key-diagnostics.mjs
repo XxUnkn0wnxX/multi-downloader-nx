@@ -10,8 +10,15 @@ import ts from 'typescript';
 import { Response } from 'undici';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const source = fs.readFileSync(path.join(root, 'hidive.ts'), 'utf8');
-const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
+function compile(file) {
+	const source = fs.readFileSync(path.join(root, file), 'utf8');
+	return ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
+}
+const code = compile('hidive.ts');
+const settings = {};
+vm.runInNewContext(compile('modules/module.api-urls.ts'), { exports: settings });
+const apiBase = settings.api.hd_new_api;
+assert.equal(apiBase, 'https://hidive.api.onvesper.com/api');
 const key = 'synthetic-api-key';
 const secrets = [key, 'synthetic-password', 'synthetic-auth', 'synthetic-refresh'];
 const notice = 'An AniDL maintainer needs to update hd_new_apiKey.';
@@ -28,7 +35,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		'node:timers/promises': { setTimeout: async (milliseconds) => waits.push([milliseconds, requests.length]) },
 		'./modules/log': { console: fakeConsole },
 		'./modules/module.cfg-loader': { loadCfg: () => ({ cli: {} }), loadNewHDToken: () => token, saveNewHDToken: (value) => saves.push(value) },
-		'./modules/module.api-urls': { api: { hd_new_api: 'https://hidive.invalid', hd_new_apiKey: apiKey, hd_new_version: 'test' } },
+		'./modules/module.api-urls': { api: { hd_new_api: apiBase, hd_new_apiKey: apiKey, hd_new_version: 'test' } },
 		'./modules/module.fetch': {
 			Req: class {
 				async getData(url, options) {
@@ -47,10 +54,14 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	return { service: new module.exports.default(true), logs, requests, saves, waits };
 }
 const failure = (status, body = '') => ({ ok: false, res: new Response(body, { status }) });
-const success = (body = {}) => ({ ok: true, res: new Response(JSON.stringify(body)) });
+const success = (body = {}, status = 200) => ({ ok: true, res: new Response(JSON.stringify(body), { status }) });
 const expired = () => failure(401, '{"error":"invalid_token"}');
-const renewed = () => success({ authorisationToken: 'synthetic-renewed', refreshToken: 'synthetic-renewed-refresh' });
-const paths = (f) => f.requests.map((request) => new URL(request.url).pathname);
+const renewed = (status = 200) => success({ authorisationToken: 'synthetic-renewed', refreshToken: 'synthetic-renewed-refresh' }, status);
+const paths = (f) =>
+	f.requests.map(({ url }) => {
+		assert(url.startsWith(apiBase + '/'));
+		return url.slice(apiBase.length);
+	});
 const refresh = '/v2/token/refresh';
 const guest = '/v2/login/guest/checkin';
 const init = '/v1/init/';
@@ -221,10 +232,16 @@ for (const token of [{}, { authorisationToken: 'synthetic-auth', refreshToken: '
 	assert(f.logs.every((line) => line.includes('--service hidive --auth')));
 }
 {
-	const f = fixture(key, [renewed()]);
+	const claim = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+	const currentToken = { authorisationToken: `synthetic.${claim}.signature`, refreshToken: 'synthetic-refresh' };
+	const f = fixture(key, [renewed(201)], currentToken);
 	assert.equal(await f.service.checkAuth(), true);
 	assert.deepEqual(paths(f), [refresh]);
 	assert.equal(f.requests[0].requireHttp2, true);
+	assert.equal(f.requests[0].method, 'POST');
+	assert.equal(f.requests[0].headers.Authorization, `Bearer ${currentToken.authorisationToken}`);
+	assert.deepEqual(JSON.parse(f.requests[0].body), { refreshToken: currentToken.refreshToken });
+	assert.equal(f.saves.length, 1);
 	assert.equal(f.saves[0].authorisationToken, 'synthetic-renewed');
 	assert.equal(f.saves[0].guest, false);
 }
@@ -251,12 +268,45 @@ for (const [result, newSignIn] of [
 	assert(!f.logs.some((line) => line.includes('--service hidive --auth')));
 }
 for (const authenticated of [false, true]) {
-	const login = authenticated ? renewed() : expired();
-	const f = fixture(key, [success({ authorisationToken: 'synthetic-bootstrap' }), login]);
+	const login = authenticated ? renewed(201) : expired();
+	const f = fixture(key, [success({ authorisationToken: 'synthetic-bootstrap' }, 201), login]);
 	assert.equal((await f.service.doAuth({ username: 'synthetic-user', password: 'synthetic-password' })).isOk, authenticated);
 	assert.deepEqual(paths(f), [guest, '/v2/login']);
+	assert.deepEqual(
+		f.requests.map((request) => request.method),
+		['POST', 'POST']
+	);
+	assert.equal(f.requests[0].headers.Authorization, undefined);
 	assert.equal(f.requests[1].headers.Authorization, 'Bearer synthetic-bootstrap');
+	assert.deepEqual(JSON.parse(f.requests[1].body), { id: 'synthetic-user', secret: 'synthetic-password' });
 	assert.equal(f.saves.length, Number(authenticated));
 	if (authenticated) assert.equal(f.saves[0].guest, false);
 }
-output.log('HIDIVE key diagnostics and session recovery passed');
+{
+	const playerUrlCallback = 'https://player.example.test/episode/34?ticket=synthetic';
+	const f = fixture(key, [
+		success({ id: 12, seasons: [{ id: 23 }] }),
+		success({ id: 23, paging: { moreDataAvailable: true, lastSeen: 33 } }),
+		success({ id: 23, episodes: [{ id: 34 }], paging: { moreDataAvailable: false } }),
+		success({ id: 34, playerUrlCallback }),
+		success({ dash: [{ url: 'https://cdn.example.test/stream.mpd' }] })
+	]);
+	const series = (await f.service.getSeries(12)).value;
+	const season = (await f.service.getSeason(series.seasons[0].id)).value;
+	const nextPage = (await f.service.getSeason(season.id, season.paging.lastSeen)).value;
+	const episode = await f.service.getEpisodeData(nextPage.episodes[0].id);
+	assert.deepEqual(paths(f), ['/v4/series/12?rpp=20', '/v4/season/23?rpp=20', '/v4/season/23?rpp=20&lastSeen=33', '/v4/vod/34?includePlaybackDetails=URL']);
+	assert(f.requests.every((r) => r.method === 'GET' && r.headers.Authorization === 'Bearer synthetic-auth' && r.headers['X-Api-Key'] === key));
+	const playback = await f.service.getEpisodePlayback(episode);
+	assert.equal(playback.dash[0].url, 'https://cdn.example.test/stream.mpd');
+	assert.equal(f.requests.length, 5);
+	assert.equal(f.requests[4].url, playerUrlCallback);
+	assert.deepEqual(f.requests[4].headers, {});
+}
+{
+	const f = fixture(key, [failure(429)]);
+	assert.equal((await f.service.getSeries(12)).isOk, false);
+	assert.deepEqual(paths(f), ['/v4/series/12?rpp=20']);
+	assert.equal(f.saves.length, 0);
+}
+output.log('HIDIVE API routes, key diagnostics and session recovery passed');

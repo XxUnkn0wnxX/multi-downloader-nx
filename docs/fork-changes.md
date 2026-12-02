@@ -78,6 +78,8 @@ The root and GUI workspace overrides pin transitive `proxy-addr` to `2.0.8` for 
 
 ### HIDIVE session recovery
 
+HIDIVE sign-in, session renewal, and series, season and episode lookups use the API origin selected by the HIDIVE website, `https://hidive.api.onvesper.com/api`. The previous host is recorded beside the active setting for manual rollback. Search uses Algolia, and playback follows the link returned in the episode metadata. [Provider API settings](../modules/module.api-urls.ts)
+
 Renew an expired HIDIVE access token before an authenticated request. An HTTP 401 also triggers renewal and replay. If renewal or replay returns another 401, wait one second and try once more. An explicit app-key rejection stops immediately. Keep account recovery tied to the saved account. The anonymous bootstrap is used during explicit sign-in, and a missing or rejected account session requires a fresh sign-in. [Sign-in settings](DEVELOPMENT.md#bundled-sign-in-settings)
 
 The standalone `--service hidive --check-auth` command verifies the account by refreshing and saving its session once. If an episode's playback callback returns 401, wait one second, fetch a fresh link for that episode, and retry it once. [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in) · [HIDIVE implementation](../hidive.ts)

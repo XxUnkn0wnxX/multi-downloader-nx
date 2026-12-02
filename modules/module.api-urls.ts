@@ -6,7 +6,8 @@ const domain = {
 	cr_license: 'https://cr-license-proxy.prd.crunchyrollsvc.com',
 	hd_www: 'https://www.hidive.com',
 	hd_api: 'https://api.hidive.com',
-	hd_new: 'https://dce-frontoffice.imggaming.com'
+	// hd_new: 'https://dce-frontoffice.imggaming.com'
+	hd_new: 'https://hidive.api.onvesper.com'
 };
 
 export type APIType = {
