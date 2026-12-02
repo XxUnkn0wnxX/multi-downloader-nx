@@ -741,6 +741,15 @@ assert.equal(parse(['--tsd'], { tsd: false }).tsd, true);
 assert.equal(parse([]).dlsubsExplicit, false, 'built-in dlsubs fallback is not explicit');
 assert.equal(parse([], { dlsubs: ['all'] }).dlsubsExplicit, true, 'configured dlsubs matching the built-in fallback is explicit');
 assert.equal(parse(['--dlsubs', 'jpn']).dlsubsExplicit, true, 'CLI dlsubs is explicit');
+for (const args of [
+	['--nosubs', '--dlsubs', 'all'],
+	['--dlsubs', 'all', '--nosubs']
+]) {
+	const parsed = parse(args);
+	assert.equal(parsed.nosubs, true);
+	assert.deepEqual(Array.from(parsed.dlsubs), ['all']);
+	assert.equal(parsed.dlsubsExplicit, true);
+}
 assert.equal(parse(['--dlsubs', 'jpn'], {}, undefined, false, true).dlsubsExplicit, false, 'GUI parsing does not set the CLI-only marker');
 assert.equal(parse(['--', '--dlsubs', 'jpn']).dlsubsExplicit, false, 'delimiter operands are not parsed as CLI options');
 assert.equal(parse(['--downloadArchive'], {}, { s: '123' }).dlsubsExplicit, false, 'archive replay keeps built-in dlsubs fallback implicit');

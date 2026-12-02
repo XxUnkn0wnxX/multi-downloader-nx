@@ -3235,6 +3235,12 @@ export default class Crunchy implements ServiceClass {
 			}
 		}
 
+		const episode = data.data?.[0];
+		if (episode) {
+			const title = data.seasonTitle && data.episodeNumber && data.episodeTitle ? `${data.seasonTitle} - ${data.episodeNumber} - ${data.episodeTitle}` : '...';
+			console.info(`Requesting: [${episode.mediaId}] ${title}`);
+		}
+
 		const selectedLocales = new Set<string>(requested.filter((version): version is EpisodeVersion => !!version).map((version) => version.audio_locale));
 		const allDubs = data.allDubs ?? options.allDubs;
 		const activeVersions = options.qall ? versions : requested.every(Boolean) ? versions?.filter((version) => selectedLocales.has(version.audio_locale)) : [];
@@ -4145,7 +4151,6 @@ export default class Crunchy implements ServiceClass {
 
 		if (!options.dryRun && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
 
-		let mediaName = '...';
 		let fileName;
 		const variables: Variable[] = globalPass
 			? [
@@ -4153,9 +4158,6 @@ export default class Crunchy implements ServiceClass {
 					{ name: 'width', type: 'number', replaceWith: globalPass.selected.width }
 				]
 			: [];
-		if (medias.seasonTitle && medias.episodeNumber && medias.episodeTitle) {
-			mediaName = `${medias.seasonTitle} - ${medias.episodeNumber} - ${medias.episodeTitle}`;
-		}
 
 		const files: DownloadedMedia[] = [];
 		let subtitleUserAgent: string | undefined;
@@ -4168,6 +4170,8 @@ export default class Crunchy implements ServiceClass {
 		let dlFailed = false;
 		let queueCleanupFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
+		// Only the pass that handles subtitles should report the user's subtitle settings.
+		const reportSubtitleSettings = !options.skipsubs;
 		const previewedSubtitles: { locale: langsData.LanguageItem; isCC: boolean; isSigns: boolean }[] = [];
 		let previewConvertedSubtitle = false;
 		const wantsSubtitle = (locale: string) => options.dlsubs.includes('all') || (!options.dlsubs.includes('none') && options.dlsubs.includes(locale));
@@ -4180,7 +4184,6 @@ export default class Crunchy implements ServiceClass {
 		for (const mMeta of medias.data) {
 			if (queueCleanupFailed || offlineSignal?.aborted) return undefined;
 			if (globalPass && (globalPass.cleanupFailed || globalPass.noRetry)) return undefined;
-			console.info(`Requesting: [${mMeta.mediaId}] ${mediaName}`);
 
 			// Make sure we have a media id without a : in it
 			const currentMediaId = mMeta.mediaId.includes(':') ? mMeta.mediaId.split(':')[1] : mMeta.mediaId;
@@ -5611,12 +5614,12 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			if (options.hslang != 'none') {
-				console.warn('Subtitles downloading disabled for hardsubs streams.');
+				if (reportSubtitleSettings) console.warn('Subtitles downloading disabled for hardsubs streams.');
 				options.skipsubs = true;
 			}
 
 			if (options.nosubs) {
-				if (!options.dlsubsExplicit) console.info('Subtitles downloading disabled from nosubs flag.');
+				if (reportSubtitleSettings && !options.dlsubsExplicit) console.info('Subtitles downloading disabled from nosubs flag.');
 				options.skipsubs = true;
 			}
 
@@ -5943,12 +5946,8 @@ export default class Crunchy implements ServiceClass {
 					console.warn("Can't find urls for subtitles!");
 					options.subdlfailed = true;
 				}
-			} else if (globalPass?.kind === 'video') {
-				console.info('Skipping subtitles during the video-only pass.');
-			} else if (options.dlsubsExplicit && options.nosubs) {
-				console.info('Subtitles will not be downloaded or muxed (--nosubs).');
-			} else {
-				console.info('Subtitles downloading skipped!');
+			} else if (reportSubtitleSettings) {
+				console.info(options.dlsubsExplicit && options.nosubs ? 'Subtitles will not be downloaded or muxed (--nosubs).' : 'Subtitles downloading skipped!');
 			}
 
 			if (offlineSignal) {

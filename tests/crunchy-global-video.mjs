@@ -1724,6 +1724,15 @@ const mediaOptions = {
 	waittime: 0,
 	skipmux: false
 };
+function assertEpisodeHeading() {
+	const headings = mediaLogs.filter(([message]) => String(message).startsWith('Requesting:'));
+	assert.deepEqual(
+		headings.map(([message]) => message),
+		['Requesting: [EN] Test - 1 - Test']
+	);
+	const qualityList = mediaLogs.findIndex(([message]) => String(message).startsWith('Available Video Qualities:'));
+	if (qualityList >= 0) assert(mediaLogs.indexOf(headings[0]) < qualityList, 'announce the episode before quality selection');
+}
 function selectedVideoRows() {
 	return mediaLogs
 		.filter((entry) => String(entry[0]).startsWith('Available Video Qualities:'))
@@ -1735,7 +1744,8 @@ function selectedVideoRows() {
 }
 assert.equal(await service.downloadEpisode(mediaData, mediaOptions), true);
 assert(!mediaLogs.some(([message]) => /^Skipping (?:audio|video) download/.test(message)), 'internal passes do not report an episode-level track skip');
-assert(mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
+assertEpisodeHeading();
+assert(!mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
 const videoPlaylists = mediaLogs.filter(([message]) => String(message).startsWith('Video Playlists URL:'));
 const audioPlaylists = mediaLogs.filter(([message]) => String(message).startsWith('Audio Playlists URL:'));
 assert.equal(videoPlaylists.length, 1);
@@ -2150,7 +2160,8 @@ function resetGlobal(overrides = {}) {
 		resetGlobal({ subtitleFixture: fixture });
 		service.muxStreams = originalMux;
 		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, chapters: false, dlsubsExplicit: true }), true);
-		assert(mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
+		assertEpisodeHeading();
+		assert(!mediaLogs.some(([message]) => /subtitles.*skip|skipping subtitles/i.test(message)));
 		assert(!mediaLogs.some(([message]) => /nosubs flag|will not be (downloaded|muxed)/.test(message)));
 		assert.equal(
 			mediaRequests.filter((request) => request.target.startsWith('https://subtitle.example.test/')).length,
@@ -2163,6 +2174,23 @@ function resetGlobal(overrides = {}) {
 		assert(globalSubs.some((item) => item.language.cr_locale === 'en-US' && item.signs && !item.cc));
 		assert(globalSubs.some((item) => item.language.cr_locale === 'en-IN' && !item.signs && !item.cc));
 		assert(globalSubs.some((item) => item.cc && !item.signs));
+		resetGlobal({ subtitleFixture: fixture });
+		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, chapters: false, dlsubs: ['en'], CC: false }), true);
+		assertEpisodeHeading();
+		assert(!mediaLogs.some(([message]) => /subtitles.*skip|skipping subtitles/i.test(message)));
+		assert.deepEqual(
+			mediaRequests.filter(({ target }) => target.startsWith('https://subtitle.example.test/')).map(({ target }) => target),
+			['https://subtitle.example.test/signs']
+		);
+		const muxedSubs = muxCalls[0].data.filter((item) => item.type === 'Subtitle');
+		assert.equal(muxedSubs.length, 1);
+		assert.equal(muxedSubs[0].language.cr_locale, 'en-US');
+		assert(muxedSubs[0].signs && !muxedSubs[0].cc);
+		resetGlobal({ subtitleFixture: fixture });
+		assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, novids: false, noaudio: false, nosubs: true, dlsubsExplicit: true }), true);
+		assert.equal(mediaLogs.filter(([message]) => message === 'Subtitles will not be downloaded or muxed (--nosubs).').length, 1);
+		assert(!mediaRequests.some(({ target }) => target.startsWith('https://subtitle.example.test/')));
+		assert(!muxCalls[0].data.some((item) => item.type === 'Subtitle'));
 	} finally {
 		service.muxStreams = originalMux;
 		languageItems.pop();
@@ -3019,11 +3047,13 @@ assert.equal(licenseCalls[1].headers['x-cr-video-token'], 'token-EN-4');
 const multiDubData = { ...mediaData, data: [...mediaData.data, { ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1] }] };
 resetGlobal();
 assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, qall: false }), true);
+assertEpisodeHeading();
 assert(licenseCalls.some((call) => call.headers['x-cr-content-id'] === 'EN'));
 assert(licenseCalls.some((call) => call.headers['x-cr-content-id'] === 'JA'));
 assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available Video Qualities:')).length, 1);
 resetGlobal();
 assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, keepAllVideos: true, dryRun: true }), true);
+assertEpisodeHeading();
 assert.equal(selectedVideoRows().length, 1);
 resetGlobal({ failFirstDubClose: true });
 assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions }), false);
