@@ -79,7 +79,9 @@ On Windows, this setup requires Windows PowerShell 5.0 or newer, which comes wit
 
 ### Browser sign-in or cookie import
 
-From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a web session. Choose the browser profile with the optional immediate operand `firefox` or `chrome`. Bare `--device web` uses the platform-specific Firefox profile. Cookie imports with `--token` use the Chrome profile. Firefox and Chrome web sessions are portable across hosts and used with `--vstream web` or `--astream web`. If you previously saved a Safari session, sign in with Firefox or Chrome to use web playback. A successful sign-in shows your account and ends with “Session saved.” [Android phone sign-in window](#android-phone-or-tablet)
+From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a web session. A successful sign-in shows your account and ends with “Session saved.”
+
+On `endpoints-update`, `--device web` and `--device web firefox` sign in with Firefox. Use `--device web chrome` to sign in with Chrome. Cookie imports through `--token` also use Chrome. Each successful sign-in or import replaces the same saved web session. You can copy it to another host and select it for either track with `--vstream web` or `--astream web`. If your saved session uses Safari, sign in again with Firefox or Chrome for web playback. AniDL cannot download FairPlay HLS.
 
 On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
 

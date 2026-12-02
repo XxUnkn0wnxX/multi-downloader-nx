@@ -48,13 +48,13 @@ These examples use the standalone CLI. If you built from source, use `node lib/i
 
 ## Download tools
 
-Before downloading your first video, install the tools for your operating system and processor. For encrypted streams, you’ll also need your own [CDM device files](../widevine/README.md).
+Before downloading your first video, install the tools for your operating system and processor. For Widevine or PlayReady streams, you’ll also need your own [CDM device files](../widevine/README.md).
 
 | Tool | What to download |
 | --- | --- |
 | [FFmpeg](https://ffmpeg.org/download.html) | Under **Get packages & executable files**, choose your platform. AniDL uses the `ffmpeg` program to combine tracks and write MP4 files. |
 | [MKVToolNix](https://mkvtoolnix.download/downloads.html) | Choose Windows, macOS or your Linux distribution. The included `mkvmerge` program combines tracks into an MKV file. If you already have FFmpeg, AniDL can use that for MKV too. |
-| [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | For encrypted streams, open **Assets** and choose the `packager-` file for your platform (`win`, `linux` or `osx`) and processor (`x64` or `arm64`). Rename it to `shaka-packager.exe` on Windows or `shaka-packager` on Linux and macOS. |
+| [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | For Widevine or PlayReady streams, open **Assets** and choose the `packager-` file for your platform (`win`, `linux` or `osx`) and processor (`x64` or `arm64`). Rename it to `shaka-packager.exe` on Windows or `shaka-packager` on Linux and macOS. |
 
 **Where do the files go?** Extract the downloads and put the executables beside AniDL. If the FFmpeg archive has a `bin` folder, the `ffmpeg` executable is inside. Your Windows folder should look like this.
 
@@ -86,7 +86,7 @@ Use the path on your computer. For a full Windows path, keep the backslashes and
 
 </details>
 
-Already using Bento4? Its `mp4decrypt` tool is an alternative to Shaka Packager for encrypted streams. The same placement rules apply. Use `mp4decrypt.exe` on Windows or `mp4decrypt` on Linux and macOS. Its config key is `mp4decrypt`. [Bento4 downloads](https://www.bento4.com/downloads/)
+Already using Bento4? Its `mp4decrypt` tool is an alternative to Shaka Packager for Widevine or PlayReady streams. The same placement rules apply. Use `mp4decrypt.exe` on Windows or `mp4decrypt` on Linux and macOS. Its config key is `mp4decrypt`. [Bento4 downloads](https://www.bento4.com/downloads/)
 
 <details>
 <summary>Optional aria2c for multithreaded downloads</summary>
@@ -120,7 +120,7 @@ Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. 
 
 The phone session also supports `androidtab`. The web route uses the browser profile selected at sign-in; bare `--device web` defaults to Firefox. Available quality depends on the episode, account and service response.
 
-🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A saved web login can be used through the `web` stream route from another host or operating system. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
+🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A saved Firefox or Chrome login can use the `web` stream route on another operating system. If your saved session uses Safari, sign in with Firefox or Chrome before selecting `web` for either track. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
 
 Once you have signed in, return here to find an episode.
 
@@ -302,7 +302,7 @@ A valid saved login is reused across episodes and dubs. For playback capacity an
 
 ## CDM files
 
-For encrypted streams, place your device files in `widevine/` or `playready/` beside AniDL. The [CDM setup guide](../widevine/README.md) lists the accepted formats and filenames. In the extracted archive, open [`widevine/README.md`](../widevine/README.md).
+For Widevine or PlayReady streams, place your device files in `widevine/` or `playready/` beside AniDL. The [CDM setup guide](../widevine/README.md) lists the accepted formats and filenames. In the extracted archive, open [`widevine/README.md`](../widevine/README.md).
 
 ## Set defaults and output paths
 
@@ -340,7 +340,7 @@ AniDL chooses video and audio connections separately. With the defaults, it uses
 | --- | --- |
 | `androidtv` | [`--device androidtv`](AUTHENTICATION.md#android-tv) |
 | `android` or `androidtab` | [`--device android`](AUTHENTICATION.md#android-phone-or-tablet) |
-| `web` | [`--device web [firefox|chrome]` or `--token`](AUTHENTICATION.md#browser-cookie) |
+| `web` | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) |
 
 If AniDL reports a missing login for video or audio, follow the named sign-in method and retry the command. Available quality depends on the episode, account and Crunchyroll's response.
 
@@ -389,7 +389,7 @@ The compact quality list shows up to four Current and four Legacy entries in eac
 
 Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` in `config/cli-defaults.yml` for future runs. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
 
-AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` choice can change when the active catalogue changes. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
+AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2`, for example, in `config/cli-defaults.yml` to save a choice. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 
 </details>
 

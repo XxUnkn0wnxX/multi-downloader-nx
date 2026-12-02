@@ -80,6 +80,12 @@ Crunchyroll reports `invalid_client` for a rejected app client. HIDIVE can repor
 
 The fork guide documents the active Crunchyroll origins and transport rules. The alternative endpoint reference lists routes under consideration. [Crunchyroll API origins](fork-changes.md#crunchyroll-api-origins-and-browse) · [Alternative provider endpoints](ALTERNATIVE-ENDPOINTS.md)
 
+For each new Crunchyroll playback route or browser profile, verify which formats it returns for video and audio. DASH is a preference on the current routes. When the response contains supported HLS, use the returned playlist and keep the track bound to its original session. The fallback itself needs no second format probe. A normal download can still reacquire its own playback lease and fetch the selected media playlists. [DASH preference and HLS fallback](fork-changes.md#dash-preference-and-hls-fallback)
+
+Pair a dry run with a normal-download fixture using the same quality and audio settings. Check the selected segment URLs at the downloader, track order at muxing, and cleanup on failure. Exercise both mixed directions when a route can supply either track. The native transfer fixture also checks the bytes written for identity AES-128. [Manifest and mixed-track fixtures](../tests/crunchy-manifests.mjs) · [Global selection and offline fixtures](../tests/crunchy-global-video.mjs) · [Segment downloader fixtures](../tests/aria2-download.mjs)
+
+For the external decryption step, run `node --test tests/crunchy-decrypt-tools.mjs` with FFmpeg, Shaka Packager and Bento4’s `mp4decrypt` on PATH. The test generates one second of synthetic video and audio, encrypts each track with a fixture key, and compares the decoded SHA-256 hashes from both decrypters with the clear tracks. Missing tools are reported as skips. [Decrypter fixture](../tests/crunchy-decrypt-tools.mjs)
+
 ## Update the CLI docs
 
 Edit the README, getting-started guide and sign-in guide directly. Link cropped CLI screenshots from `imgs/cli/` relative to the guide. Use relative links for repository files and keep upstream issue and commit links pointed at upstream.

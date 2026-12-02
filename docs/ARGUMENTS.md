@@ -88,7 +88,7 @@ For special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `-q ${qualityLevel}` | `number` | `No` | `—` | `0` | `q: ` |
 
-Use the listed quality number; 0 selects the maximum quality. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages while keeping the highest current audio for the requested dubs. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback prints only the discarded and re-selected rows, when applicable.
+Use the listed quality number. The default is 0 for the maximum quality. Set q in cli-defaults.yml to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality.
 #### `-x`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Optional simulation. Show available qualities and stream URLs, then stop before licensing, downloading files or muxing. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Optional simulation. Show available qualities and stream URLs, then stop before licensing, downloading files or muxing. Crunchyroll HLS simulations inspect the master playlist. Normal downloads also check the selected media playlists for FairPlay before segment transfer. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -359,7 +359,7 @@ Use `--service crunchy` before these options. For the full help on your computer
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --device [type] [browser]` | `string` | `No` | `—` | `—` |
 
-Crunchyroll only. Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web [firefox|chrome]` to sign in through the Crunchyroll window. Web sign-in defaults to Firefox and saves a portable web session. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
+Crunchyroll only. Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web` to sign in through the Crunchyroll window with Firefox. Use `--device web firefox` to select Firefox explicitly or `--device web chrome` to select Chrome. Put the browser name immediately after `web`. Each successful web sign-in replaces the same portable web session. The saved browser profile is used for subsequent web playback requests. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
 #### `--silentAuth`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -477,7 +477,7 @@ Set an exact pause in milliseconds between normal eight-request discovery batche
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, ADN | `--service crunchy --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `dlVideoOnce: ` |
 
-On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. Combined HLS downloads may include lower-quality video with later audio tracks. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
+On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. With HLS, later dubs use the selected audio rendition. When audio is carried inside the variant, fetching it also transfers the embedded video. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
 #### `--chapters`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -505,14 +505,14 @@ If selected, it will prefer to keep the original Font Size defined by the servic
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `vstream: ` or `vs: ` |
 
-Select the video endpoint. The endpoint uses its matching saved Crunchyroll session. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--astream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `astream: ` or `as: ` |
 
-Select the audio endpoint independently of the video endpoint. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the audio endpoint independently of the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--tsd`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -842,7 +842,7 @@ Set the local that will be used for the API.
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, ADN | `--service adn --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `dlVideoOnce: ` |
 
-On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. Combined HLS downloads may include lower-quality video with later audio tracks. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
+On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. With HLS, later dubs use the selected audio rendition. When audio is carried inside the variant, fetching it also transfers the embedded video. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
 #### `--chapters`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

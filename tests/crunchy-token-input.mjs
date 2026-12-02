@@ -253,6 +253,7 @@ try {
 		'./modules/module.vtt2ass'
 	]);
 	function requireCrunchy(id) {
+		if (id === 'child_process') return { spawnSync: () => assert.fail('sign-in must not inspect a media file') };
 		if (id === 'path' || id === 'fs' || id === 'node:crypto') return id === 'node:crypto' ? stubs[id] : require(id);
 		if (Object.hasOwn(stubs, id)) return stubs[id];
 		if (ignoredImports.has(id)) return {};
@@ -637,7 +638,7 @@ try {
 				service.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
 				const routing = await service.resolvePlaybackRouting({ cstream: alias });
 				assert(routing);
-				assert.equal(service.playbackURL(routing.video, 'fixture-content'), expected.web.video, `${alias} legacy cstream alias resolves to Safari web`);
+				assert.equal(service.playbackURL(routing.video, 'fixture-content'), expected.web.video, `${alias} legacy cstream alias uses the saved Firefox profile`);
 				assert.equal(service.playbackHeaders(routing.video).headers['User-Agent'], webProfile.userAgent);
 			}
 		} finally {

@@ -352,7 +352,7 @@ const validateWebProfile = (program: Command, parsed: ArgvType, profile?: string
 
 const rejectDevicePositionals = (program: Command) => {
 	if (program.getOptionValueSource('device') === 'cli' && program.args.length) {
-		program.error(`Unexpected argument after --device: ${program.args.join(' ')}`);
+		program.error('Unexpected argument after --device. For web sign-in, use --device web [firefox|chrome].');
 	}
 };
 

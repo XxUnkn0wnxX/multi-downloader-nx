@@ -1,6 +1,7 @@
 // build-in
 import path from 'path';
 import fs from 'fs';
+import { spawnSync } from 'child_process';
 
 // package program
 import packageJson from './package.json';
@@ -48,6 +49,8 @@ import { CrunchyAndroidEpisodes } from './@types/crunchyAndroidEpisodes';
 import { parse } from './modules/module.transform-mpd';
 import {
 	assertSupportedHlsEncryption,
+	FairPlayError,
+	hasFairPlay,
 	dashAudioQualities,
 	formatDashAudioQualities,
 	formatHlsAudio,
@@ -189,10 +192,48 @@ function hlsQualities(body: string, manifestUrl: string, serverOrdinal: number) 
 	return { master, servers, server, qualities };
 }
 
+function selectHlsQuality(master: ReturnType<typeof hlsQualities>, quality: number, previous?: Pick<CatalogVideo, 'height' | 'bandwidth'>) {
+	const choices = master.qualities;
+	if (previous) {
+		let closest: (typeof choices)[number] | undefined;
+		for (const item of choices) {
+			if (item.RESOLUTION?.height === previous.height && (!closest || Math.abs(item.bandwidth - previous.bandwidth) < Math.abs(closest.bandwidth - previous.bandwidth)))
+				closest = item;
+		}
+		return closest;
+	}
+	if (quality !== 0) return choices[Math.min(quality, choices.length) - 1];
+	// Numbered entries keep their displayed order, even when equal-size variants arrive in descending bitrate order.
+	let best = choices[0];
+	for (const item of choices) {
+		const rank =
+			(item.RESOLUTION?.height ?? 0) - (best.RESOLUTION?.height ?? 0) || (item.RESOLUTION?.width ?? 0) - (best.RESOLUTION?.width ?? 0) || item.bandwidth - best.bandwidth;
+		if (rank > 0) best = item;
+	}
+	return best;
+}
+
+function showHlsSelection(body: string, url: string, server: number, quality: number, previous?: Pick<CatalogVideo, 'height' | 'bandwidth'>) {
+	try {
+		const selected = selectHlsQuality(hlsQualities(body, url, server), quality, previous);
+		if (selected) {
+			console.info(`Selected quality: ${selected.str}`);
+			console.info('Stream URL:', selected.uri);
+		}
+	} catch {
+		// A malformed variant cannot supply a quality. The caller still reports the protected playlist itself.
+	}
+}
+
+function reportFairPlay(role: string, playlistUrl: string) {
+	// Diagnostic stop after rendition selection: keep the playlist URL available for inspection, before licensing or segment downloads.
+	console.info('Playlist URL:', playlistUrl);
+	console.error(`HLS ${role.toLowerCase()} playlist. ${new FairPlayError().message}`);
+}
+
 function previewHlsAudio(body: string, manifestUrl: string, serverOrdinal: number, quality: number, language?: langsData.LanguageItem) {
-	const { master, qualities } = hlsQualities(body, manifestUrl, serverOrdinal);
-	const index = (quality ? Math.min(quality, qualities.length) : qualities.length) - 1;
-	return formatHlsAudio(master, qualities[index]?.variant, language);
+	const parsed = hlsQualities(body, manifestUrl, serverOrdinal);
+	return formatHlsAudio(parsed.master, selectHlsQuality(parsed, quality)?.variant, language);
 }
 
 const sessionAccountId = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
@@ -269,12 +310,7 @@ function manifestFormat(body: string): ManifestFormat | undefined {
 	if (/^<(?:[\w.-]+:)?MPD(?=[\s/>])/.test(start)) return 'DASH';
 }
 
-function acceptsPlaybackFormat(
-	route: string,
-	actual: ManifestFormat | undefined,
-	role: PlaybackRole | 'Video + audio',
-	mode: 'preview' | 'download' | 'offline'
-): boolean {
+function acceptsPlaybackFormat(route: string, actual: ManifestFormat | undefined, role: PlaybackRole | 'Video + audio', mode: 'preview' | 'download' | 'offline'): boolean {
 	if (actual === 'DASH') return true;
 	if (actual === 'HLS') {
 		console.info(`[Notice] ${route}: expected DASH, using HLS (${role.toLowerCase()}).`);
@@ -286,6 +322,7 @@ function acceptsPlaybackFormat(
 	return false;
 }
 
+type HlsTransferTrack = { kind: 'video' | 'audio'; url: string; owner: PlaybackAuth; combined?: boolean; verifyAudio?: boolean };
 // Discovery closes its lease before any preview reuses these metadata. No live token is retained here.
 type ReturnedHlsPreview = {
 	guid: string;
@@ -1807,7 +1844,7 @@ export default class Crunchy implements ServiceClass {
 
 	private subtitleUserAgent(): string {
 		const saved = yamlCfg.loadCRSessions().sessions.web;
-		if (saved) {
+		if (saved?.web_auth_profile) {
 			try {
 				return savedWebAuthProfile(saved).userAgent;
 			} catch {
@@ -3279,6 +3316,7 @@ export default class Crunchy implements ServiceClass {
 					let discovery: Awaited<ReturnType<typeof discoverVideoCandidates>>;
 					let videoAuthRejected = false;
 					let formatRejected = false;
+					let protectedMaster: { body: string; url: string } | undefined;
 					let playbackMetadata: CrunchyPlayStream | undefined;
 					let activeOfflineResolution: number | undefined;
 					const offlineHls: ReturnedHlsPreview[] = [];
@@ -3326,7 +3364,7 @@ export default class Crunchy implements ServiceClass {
 							headers,
 							manifestHeaders: (url) => this.manifestHeaders(url, route.video),
 							acceptCurrentManifest: videoDashRoute
-								? (source, body) => {
+								? (source, body, url) => {
 										const actual = manifestFormat(body);
 										if (actual === 'DASH') return true;
 										if (actual === 'HLS' && route.offline && playbackMetadata && activeOfflineResolution !== undefined) {
@@ -3335,7 +3373,8 @@ export default class Crunchy implements ServiceClass {
 										}
 										if (!route.offline && !preferred.includes(source.guid)) return 'skip-source';
 										if (actual === 'HLS' && !route.offline) {
-											if (options.dryRun && playbackMetadata) hlsPreview = { guid: source.guid, owner: route.video, stream: playbackMetadata, body };
+											if (hasFairPlay(body)) protectedMaster = { body, url };
+											else if (options.dryRun && playbackMetadata) hlsPreview = { guid: source.guid, owner: route.video, stream: playbackMetadata, body };
 										} else {
 											acceptsPlaybackFormat(videoDashRoute, actual, 'Video', route.offline ? 'offline' : 'download');
 											formatRejected = true;
@@ -3465,6 +3504,11 @@ export default class Crunchy implements ServiceClass {
 						return false;
 					}
 					if (formatRejected) return false;
+					if (protectedMaster) {
+						showHlsSelection(protectedMaster.body, protectedMaster.url, options.x, options.q);
+						reportFairPlay('Video', protectedMaster.url);
+						return false;
+					}
 					let offlineDashSelection: CatalogVideo | undefined;
 					if (offlineHls.length) {
 						if (preferred.length !== 1) {
@@ -3515,6 +3559,8 @@ export default class Crunchy implements ServiceClass {
 						const choice = choices[selectedIndex];
 						if (!choice) {
 							console.error('Requested offline quality is not available.');
+							const protectedPlaylist = !choices.length && offlineHls.find((item) => item.guid === preferred[0] && hasFairPlay(item.body));
+							if (protectedPlaylist) reportFairPlay('Video', protectedPlaylist.stream.url);
 							return false;
 						}
 						console.info(
@@ -3531,6 +3577,11 @@ export default class Crunchy implements ServiceClass {
 						);
 						const hlsChoice = hlsChoices.get(choice);
 						if (hlsChoice) {
+							if (hasFairPlay(hlsChoice.body)) {
+								showHlsSelection(hlsChoice.body, hlsChoice.stream.url, options.x, options.q, hlsChoice.previousQuality);
+								reportFairPlay('Video', hlsChoice.stream.url);
+								return false;
+							}
 							res = await this.downloadMediaList(data, options, undefined, undefined, routing, hlsChoice);
 							if (!res || res.error) return false;
 						} else offlineDashSelection = choice;
@@ -3612,24 +3663,45 @@ export default class Crunchy implements ServiceClass {
 						if (video.pass.returnedHls) {
 							if (video.pass.cleanupFailed) return false;
 							const preview = video.pass.returnedHls;
-							if (!options.dryRun) {
-								if (!preferred.includes(preview.guid)) console.info(`[Notice: falling back to ${fallbackLanguage} video — stream changed]`);
+							if (data.data.length === 1 && preferred.includes(preview.guid)) {
 								res = await this.downloadMediaList(data, options, undefined, undefined, routing, preview);
+								if (!res || res.error || (!options.dryRun && !res.data.some((item) => item.type === 'Video' && fs.existsSync(item.path)))) return false;
+							} else if (!options.noaudio && !options.bypasssync && options.q === 0) {
+								console.info(`[Notice: falling back to ${fallbackLanguage} video — HLS timing is unknown]`);
+								res = await this.downloadMediaList(data, options, undefined, undefined, routing);
 								if (!res || res.error) return false;
 							} else {
-								if (data.data.length === 1 && preferred.includes(preview.guid)) {
-									const combined = await this.downloadMediaList(data, options, undefined, undefined, routing, preview);
-									return !!combined && !combined.error;
+								if (!options.noaudio && !options.bypasssync) {
+									console.error('HLS video timing cannot be verified against the requested audio. Use --bypasssync to continue.');
+									return false;
 								}
+								if (!options.noaudio) console.warn('HLS video timing is unknown; audio and video may be out of sync.');
 								const version = unique.find((item) => item.guid === preview.guid);
 								if (!version) return false;
 								const lang = langsData.languages.find((item) => item.cr_locale === version.audio_locale);
 								const videoData = { ...data, data: [{ ...data.data[0], mediaId: version.guid, versions: [version], lang }] };
-								const seen = await this.downloadMediaList(videoData, { ...options, noaudio: true, chapters: false }, undefined, undefined, routing, preview);
-								if (!seen || seen.error) return false;
-								if (options.noaudio) return true;
-								const audio = await this.downloadMediaList(data, { ...options, novids: true, q: 0 }, undefined, undefined, { ...routing, video: routing.audio });
-								return !!audio && !audio.error;
+								const seen = await this.downloadMediaList(
+									videoData,
+									{ ...options, noaudio: true, skipsubs: options.noaudio ? options.skipsubs : true, chapters: options.noaudio ? options.chapters : false },
+									undefined,
+									undefined,
+									routing,
+									preview
+								);
+								if (!seen || seen.error || (!options.dryRun && !seen.data.some((item) => item.type === 'Video' && fs.existsSync(item.path)))) return false;
+								if (options.noaudio) res = seen;
+								else {
+									const audioOptions = { ...options, novids: true, q: 0 };
+									const audio = await this.downloadMediaList(data, audioOptions, undefined, undefined, { ...routing, video: routing.audio });
+									if (
+										!audio ||
+										audio.error ||
+										(!options.dryRun && audio.data.filter((item) => item.type === 'Audio' && fs.existsSync(item.path)).length < data.data.length)
+									)
+										return false;
+									muxOptions = { ...options, subdlfailed: audioOptions.subdlfailed };
+									res = { ...seen, data: [...seen.data, ...audio.data] };
+								}
 							}
 						}
 						if (!video.pass.returnedHls) {
@@ -4564,18 +4636,8 @@ export default class Crunchy implements ServiceClass {
 			const vpbStreams = pbData.vpb;
 			const apbStreams = pbData.apb;
 
-			if (!options.dryRun && !canDecrypt && (!options.novids || !options.noaudio)) {
-				console.error('No valid Widevine or PlayReady CDM detected. Please ensure a supported and functional CDM is installed.');
-				return undefined;
-			}
-
-			if (!options.dryRun && !this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka && (!options.novids || !options.noaudio)) {
-				console.error('Neither Shaka nor MP4Decrypt found. Please ensure at least one of them is installed.');
-				return undefined;
-			}
-
 			for (const s of Object.keys(pbData.vpb)) {
-				if ((s.match(/hls/) || s.match(/dash/)) && !(s.match(/hls/) && s.match(/drm/) && !options.dryRun && !videoDashRoute) && !s.match(/trailer/)) {
+				if ((s.match(/hls/) || s.match(/dash/)) && !s.match(/trailer/)) {
 					const pb = Object.values(vpbStreams[s]).map((v) => {
 						v.hardsub_lang = v.hardsub_locale ? langsData.fixAndFindCrLC(v.hardsub_locale).locale : v.hardsub_locale;
 						if (v.hardsub_lang && hsLangs.indexOf(v.hardsub_lang) < 0) {
@@ -4591,7 +4653,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			for (const s of Object.keys(pbData.apb)) {
-				if ((s.match(/hls/) || s.match(/dash/)) && !(s.match(/hls/) && s.match(/drm/) && !options.dryRun && !audioDashRoute) && !s.match(/trailer/)) {
+				if ((s.match(/hls/) || s.match(/dash/)) && !s.match(/trailer/)) {
 					const pb = Object.values(apbStreams[s]).map((v) => {
 						v.hardsub_lang = v.hardsub_locale ? langsData.fixAndFindCrLC(v.hardsub_locale).locale : v.hardsub_locale;
 						if (v.hardsub_lang && hsLangs.indexOf(v.hardsub_lang) < 0) {
@@ -4607,14 +4669,12 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			if (vstreams.length < 1) {
-				if (!options.dryRun && Object.keys(pbData.vpb).some((key) => key.includes('_hls_drm'))) console.warn(`The legacy ${videoAuth.endpoint} route marked the ${firstRole.toLowerCase()} HLS stream as DRM-protected. This stream cannot be downloaded.`);
-				else console.warn('No full video streams found!');
+				console.warn('No full video streams found!');
 				return undefined;
 			}
 
 			if (astreams.length < 1) {
-				if (!options.dryRun && Object.keys(pbData.apb).some((key) => key.includes('_hls_drm'))) console.warn(`The legacy ${audioAuth.endpoint} route marked the audio HLS stream as DRM-protected. This stream cannot be downloaded.`);
-				else console.warn('No full audio streams found!');
+				console.warn('No full audio streams found!');
 				return undefined;
 			}
 
@@ -4715,7 +4775,7 @@ export default class Crunchy implements ServiceClass {
 					const wanted = globalPass.selected.family === 'Legacy 0' ? 0 : 1;
 					const legacy = legacyUrls(videoUrl).find((candidate) => new RegExp(`/${wanted}/clean/dash/`).test(candidate.split(/[?#]/, 1)[0]));
 					if (legacy) videoUrl = legacy;
-					else if (options.dryRun && !routing.offline && videoDashRoute) legacyUnavailable = true;
+					else if (!routing.offline && videoDashRoute) legacyUnavailable = true;
 					else { globalPass.selectionLost = true; return undefined; }
 				}
 				if (!options.dryRun) console.info('Downloading...');
@@ -4763,15 +4823,42 @@ export default class Crunchy implements ServiceClass {
 						console.error(`HLS ${role.toLowerCase()} playlist. ${String(error).replace(/^Error: /, '')}`);
 						if (globalPass) globalPass.noRetry = true;
 					};
+					const previous = returnedHlsPreview?.guid === (currentVersion?.guid ?? currentMediaId)
+						? returnedHlsPreview.previousQuality : globalPass?.kind === 'video' ? globalPass.selected : undefined;
+					const retainedQuality = options.q > 0 || routing.offline ? previous : undefined;
+					const audioLanguage = langsData.languages.find((item) => item.code === acurStream.audio_lang);
+					const stopForFairPlay = (role: string, url: string, selectionShown = false) => {
+						if (globalPass) globalPass.noRetry = true;
+						try {
+							if (!selectionShown && !options.novids) {
+								if (videoFormat === 'HLS') showHlsSelection(vstreamPlaylistBody, videoUrl, options.x, options.q, retainedQuality);
+								else if (videoFormat === 'DASH') {
+									const source = { guid: currentVersion?.guid ?? currentMediaId, languageCode: vcurStream.audio_lang || 'und', locale: pbData.meta.audio_locale || 'und' };
+									const choices = rankVideoCandidates(inspectVideoManifest(vstreamPlaylistBody, source, 'Current', videoUrl, options.x), [source.guid]);
+									const selected = globalPass?.selected ?? choices[(options.q === 0 ? choices.length : Math.min(options.q, choices.length)) - 1];
+									if (selected) console.info(`Selected quality: ${formatVideoCandidate(selected)}`);
+								}
+							}
+							if (!selectionShown && !options.noaudio && audioFormat === 'HLS') console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
+						} catch { /* The original playlist URL is still useful when rendition metadata is malformed. */ }
+						reportFairPlay(role, url);
+					};
 					let hlsRole = videoRole;
+					let hlsUrl = videoUrl;
 					try {
 						if (videoFormat === 'HLS') assertSupportedHlsEncryption(vstreamPlaylistBody);
 						if (audioFormat === 'HLS' && !sharedManifest) {
 							hlsRole = 'Audio';
+							hlsUrl = acurStream.url;
 							assertSupportedHlsEncryption(astreamPlaylistBody);
 						}
 					} catch (error) {
-						reportHlsPlaylistError(hlsRole, error);
+						if (error instanceof FairPlayError) stopForFairPlay(hlsRole, hlsUrl);
+						else reportHlsPlaylistError(hlsRole, error);
+						return undefined;
+					}
+					if (!routing.offline && options.q > 0 && returnedHlsPreview?.previousQuality && vstreamPlaylistsReq && videoFormat !== 'HLS') {
+						console.error('The selected HLS manifest changed format before execution; the selected quality cannot be verified.');
 						return undefined;
 					}
 					if (routing.offline && returnedHlsPreview?.offlineResolution && videoFormat !== 'HLS') {
@@ -4797,14 +4884,26 @@ export default class Crunchy implements ServiceClass {
 					const label = (type: string, format?: ManifestFormat) => format ? type.replace(/_(hls|dash)_drm\//, `_${format.toLowerCase()}_drm/`) : type;
 					if (!options.novids) console.info('Video Playlists URL: %s (%s)', videoUrl, label(vcurStream.type, videoFormat));
 					if (!options.noaudio) console.info('Audio Playlists URL: %s (%s)', acurStream.url, label(acurStream.type, audioFormat));
+					if (!options.dryRun && ((!options.novids && videoFormat === 'DASH') || (!options.noaudio && audioFormat === 'DASH'))) {
+						if (!canDecrypt) {
+							console.error('No valid Widevine or PlayReady CDM detected. Please ensure a supported and functional CDM is installed.');
+							return undefined;
+						}
+						if (!this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka) {
+							console.error('Neither Shaka nor MP4Decrypt found. Please ensure at least one of them is installed.');
+							return undefined;
+						}
+					}
 					const hlsAudioPreview = options.dryRun && !options.noaudio && audioFormat === 'HLS';
-					const audioLanguage = langsData.languages.find((item) => item.code === acurStream.audio_lang);
 					if (hlsAudioPreview && globalPass?.kind === 'audio') {
 						console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
 						console.info('The HLS audio preview does not verify timing against the selected video.');
 						continue;
 					}
-					if (!options.dryRun && (mode === 'download' || mode === 'offline') && (videoDashRoute || audioDashRoute) && (videoFormat === 'HLS' || audioFormat === 'HLS')) {
+					if (!options.dryRun && (videoFormat === 'HLS' || audioFormat === 'HLS')) {
+						const needHlsVideo = !options.novids && !(dlVideoOnce && options.dlVideoOnce);
+						const needHlsAudio = !options.noaudio;
+						const language = mMeta.lang ?? langsData.languages.find((item) => item.code === acurStream.audio_lang);
 						const sameCurrentVideo = globalPass?.kind === 'audio' && globalPass.selected.family === 'Current' && globalPass.selected.source.guid === (currentVersion?.guid ?? currentMediaId);
 						if (globalPass?.kind === 'audio' && !globalPass.ignoreTiming && !sameCurrentVideo) {
 							console.error('HLS audio timing cannot be verified against the selected DASH video.');
@@ -4812,31 +4911,21 @@ export default class Crunchy implements ServiceClass {
 						}
 						if (globalPass?.kind === 'audio' && globalPass.bypassSync && !globalPass.forceWarning)
 							console.warn('HLS audio timing is unknown; audio and video may be out of sync.');
-						const needVideo = !options.novids && !(dlVideoOnce && options.dlVideoOnce);
-						const needAudio = !options.noaudio;
-						const language = mMeta.lang ?? langsData.languages.find((item) => item.code === acurStream.audio_lang);
 						if (!language) { console.error('Unable to identify the selected HLS language.'); return undefined; }
 						const videoMaster = videoFormat === 'HLS' ? hlsQualities(vstreamPlaylistBody, videoUrl, options.x) : undefined;
 						const audioMaster = audioFormat === 'HLS' ? (sharedManifest ? videoMaster : hlsQualities(astreamPlaylistBody, acurStream.url, options.x)) : undefined;
-						const selectVariant = (master: ReturnType<typeof hlsQualities> | undefined, quality: number) =>
-							master?.qualities[(quality === 0 ? master.qualities.length : Math.min(quality, master.qualities.length)) - 1];
-						let videoVariant = selectVariant(videoMaster, options.q);
-						const previousQuality = returnedHlsPreview?.guid === (currentVersion?.guid ?? currentMediaId) ? returnedHlsPreview.previousQuality : undefined;
-						if (videoMaster && previousQuality && (options.q > 0 || !!routing.offline)) {
-							const matches = videoMaster.qualities.filter((candidate) => candidate.RESOLUTION?.height === previousQuality.height);
-							if (!matches.length) { console.error(`The returned HLS master has no ${previousQuality.height}p quality.`); return undefined; }
-							videoVariant = matches.reduce((best, item) => Math.abs(item.bandwidth - previousQuality.bandwidth) < Math.abs(best.bandwidth - previousQuality.bandwidth) ? item : best);
-						}
-						const audioVariant = sharedManifest ? videoVariant : selectVariant(audioMaster, options.q);
-						const hlsTracks: { kind: 'video' | 'audio'; url: string; owner: PlaybackAuth; combined?: boolean }[] = [];
+						const videoVariant = videoMaster && selectHlsQuality(videoMaster, options.q, retainedQuality);
+						if (videoMaster && retainedQuality && !videoVariant) { console.error(`The returned HLS master has no ${retainedQuality.height}p quality.`); return undefined; }
+						const audioVariant = sharedManifest ? videoVariant : audioMaster && selectHlsQuality(audioMaster, options.q);
+						const hlsTracks: HlsTransferTrack[] = [];
 						try {
-							if (needVideo && videoFormat === 'HLS') {
+							if (needHlsVideo && videoFormat === 'HLS') {
 								if (!videoVariant) throw new Error('No selected HLS video quality');
 								variables.push({ name: 'height', type: 'number', replaceWith: videoVariant.RESOLUTION?.height ?? 0 }, { name: 'width', type: 'number', replaceWith: videoVariant.RESOLUTION?.width ?? 0 });
 								console.info(`Available qualities:\n${formatGroupedVideoQualities(videoMaster!.qualities.map((item) => ({ height: item.RESOLUTION?.height, text: `${item.str} [Current M] [V:${vcurStream.audio_lang || 'und'}]`, family: 'Current' as const, bandwidth: item.bandwidth })), videoMaster!.qualities.indexOf(videoVariant), { compact: !options.qall })}`);
 								hlsTracks.push({ kind: 'video', url: videoVariant.uri, owner: videoAuth });
 							}
-							if (needAudio && audioFormat === 'HLS') {
+							if (needHlsAudio && audioFormat === 'HLS') {
 								if (!audioMaster || !audioVariant) throw new Error('No selected HLS audio variant');
 								console.info(formatHlsAudio(audioMaster.master, audioVariant.variant, language));
 								const selection = selectHlsAudio(audioMaster.master, audioVariant.variant, language);
@@ -4844,32 +4933,40 @@ export default class Crunchy implements ServiceClass {
 								const audioUri = selection.selected?.[1].uri;
 								const inBand = !!selection.selected && !audioUri || !selection.groupId && /(?:^|,)\s*(?:mp4a|ac-3|ec-3|opus|flac|alac)(?:[.,]|$)/i.test(audioVariant.CODECS ?? '');
 								if (audioUri) hlsTracks.push({ kind: 'audio', url: new URL(audioUri, acurStream.url).href, owner: audioManifestOwner });
-								else if (inBand && sharedManifest && needVideo && videoFormat === 'HLS') hlsTracks[0].combined = true;
+								else if (inBand && sharedManifest && needHlsVideo && videoFormat === 'HLS') hlsTracks[0].combined = true;
 								else if (inBand) hlsTracks.push({ kind: 'audio', url: audioVariant.uri, owner: audioManifestOwner });
-								else throw new Error('The HLS manifest does not identify the requested audio');
+								else if (sharedManifest && needHlsVideo && videoFormat === 'HLS' && videoAuth.slot === 'legacy' && !selection.groupId && !audioVariant.CODECS) {
+									hlsTracks[0].combined = true;
+									hlsTracks[0].verifyAudio = true;
+								} else throw new Error('The HLS manifest does not identify the requested audio');
 							}
 						} catch (error) { console.error(`Cannot use HLS: ${String(error)}`); return undefined; }
-						const hlsPlaylists: { track: typeof hlsTracks[number]; playlist: ReturnType<typeof parseHlsTransferPlaylist> }[] = [];
+						const hlsPlaylists: { track: HlsTransferTrack; playlist: ReturnType<typeof parseHlsTransferPlaylist> }[] = [];
 						for (const track of hlsTracks) {
 							if (!/^https?:$/.test(new URL(track.url).protocol)) { console.error('HLS playlist URL is not HTTP(S).'); return undefined; }
 							if (!(await verifyOwner(track.owner, track.kind === 'video' ? 'Video' : 'Audio'))) return undefined;
 							const response = await this.req.getData(track.url, { headers: this.publicUserAgentHeaders(track.owner.session), signal: offlineSignal });
 							if (!response.ok || !response.res) { console.error(`Could not fetch the selected HLS ${track.kind} playlist.`); return undefined; }
 							try { hlsPlaylists.push({ track, playlist: parseHlsTransferPlaylist(await response.res.text(), track.url) }); }
-							catch (error) { reportHlsPlaylistError(track.kind, error); return undefined; }
+							catch (error) {
+								if (error instanceof FairPlayError) stopForFairPlay(track.kind, track.url, !needHlsVideo || videoFormat === 'HLS');
+								else reportHlsPlaylistError(track.kind, error);
+								return undefined;
+							}
 						}
 						if (!routing.offline && !(await releaseGlobalSessions())) return undefined;
 						let selectedDashFileName: string | undefined;
-						if (needVideo && videoFormat === 'DASH' || needAudio && audioFormat === 'DASH') {
-							const role = needVideo && videoFormat === 'DASH' ? 'video' : 'audio';
+						const downloadDashTrack = async (role: 'video' | 'audio') => {
 							const owner = role === 'video' ? videoAuth : audioManifestOwner;
 							const single = { ...medias, data: [mMeta] };
 							const separateOptions = { ...options, novids: role === 'audio', noaudio: role === 'video', skipsubs: true, chapters: false, q: role === 'audio' ? 0 : options.q };
 							const separate = await this.downloadMediaList(single, separateOptions, undefined, undefined, { ...routing, video: owner, audio: owner });
-							if (!separate || separate.error || !separate.data.some((item) => item.type === (role === 'video' ? 'Video' : 'Audio'))) return undefined;
+							if (!separate || separate.error || !separate.data.some((item) => item.type === (role === 'video' ? 'Video' : 'Audio'))) return false;
 							files.push(...separate.data);
 							if (role === 'video') selectedDashFileName = separate.fileName;
-						}
+							return true;
+						};
+						if (needHlsVideo && videoFormat === 'DASH' && !(await downloadDashTrack('video'))) return undefined;
 						fileName = selectedDashFileName ?? parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 						const outFile = parseFileName(options.fileName + '.' + language.name, variables, options.numbers, options.override).join(path.sep);
 						tsFile = path.isAbsolute(outFile) ? outFile : path.join(this.cfg.dir.content, outFile);
@@ -4889,11 +4986,27 @@ export default class Crunchy implements ServiceClass {
 								callback: options.callbackMaker ? options.callbackMaker({ fileName: path.isAbsolute(outFile) ? outFile.slice(this.cfg.dir.content.length) : outFile, image: medias.image, parent: { title: medias.seasonTitle }, title: medias.episodeTitle, language }) : undefined
 							}).download();
 							if (!transfer.ok) { console.error(`HLS ${track.kind} transfer failed.`); return undefined; }
+							if (track.verifyAudio) {
+								const ffmpeg = this.cfg.bin.ffmpeg;
+								const mkvmerge = this.cfg.bin.mkvmerge;
+								let hasAudio = false;
+								try {
+									if (ffmpeg) {
+										const probe = spawnSync(ffmpeg, ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', output, '-map', '0:a:0', '-frames:a', '1', '-f', 'null', '-'], { timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'utf8' });
+										hasAudio = !probe.error && probe.status === 0;
+									} else if (mkvmerge) {
+										const probe = spawnSync(mkvmerge, ['-J', output], { timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'utf8' });
+										if (!probe.error && probe.status === 0) hasAudio = JSON.parse(probe.stdout).tracks?.some((item: { type?: string }) => item.type === 'audio') === true;
+									}
+								} catch { /* A failed local inspection cannot establish audio. */ }
+								if (!hasAudio) { console.error('Cannot verify audio in the downloaded legacy HLS file.'); return undefined; }
+							}
 							if (track.kind === 'video') {
 								files.push({ type: 'Video', layout: track.combined ? 'combined' : 'split', muxLang: language, path: output, lang: language, isPrimary });
 								dlVideoOnce = true;
 							} else files.push({ type: 'Audio', muxLang: language, path: output, lang: language, isPrimary });
 						}
+						if (needHlsAudio && audioFormat === 'DASH' && !(await downloadDashTrack('audio'))) return undefined;
 						if (routing.offline && !(await releaseGlobalSessions())) return undefined;
 					} else if ((globalPass?.kind === 'audio' || videoFormat === 'DASH') && (globalPass?.kind === 'video' || audioFormat === 'DASH' || hlsAudioPreview)) {
 						let fresh: CatalogVideo | undefined;
@@ -5300,30 +5413,13 @@ export default class Crunchy implements ServiceClass {
 					} else if (globalPass) {
 						if (globalPass.kind === 'video') globalPass.selectionLost = true;
 						return undefined;
-					} else if (!options.novids || options.dryRun) {
-						const { master: streamPlaylists, servers: plServerList, server: plSelectedServer, qualities: plQuality } = hlsQualities(vstreamPlaylistBody, videoUrl, options.x);
-						let quality = options.q === 0 ? plQuality.length : options.q;
-						if (options.q > 0 && preview?.previousQuality) {
-							const previous = preview.previousQuality;
-							const matches = plQuality.filter((candidate) => candidate.RESOLUTION?.height === previous.height);
-							if (!matches.length) { console.error(`The returned HLS master has no ${previous.height}p quality.`); return undefined; }
-							const closest = matches.reduce((best, item) => Math.abs(item.bandwidth - previous.bandwidth) < Math.abs(best.bandwidth - previous.bandwidth) ? item : best);
-							quality = plQuality.indexOf(closest) + 1;
-						}
-						if (quality > plQuality.length) {
-							console.warn(
-								`The requested quality of ${options.q} is greater than the maximum ${plQuality.length}.\n[WARN] Therefor the maximum will be capped at ${plQuality.length}.`
-							);
-							quality = plQuality.length;
-						}
-						// When best selected video quality is already downloaded
-						if (dlVideoOnce && options.dlVideoOnce) {
-							// Select the lowest resolution with the same codecs
-							while (Number.isInteger(quality) && quality > 1 && plQuality[quality - 1].CODECS == plQuality[quality - 2].CODECS) {
-								quality--;
-							}
-						}
-						const selectedQuality = plQuality[quality - 1];
+					} else if (options.dryRun && videoFormat === 'HLS') {
+						const master = hlsQualities(vstreamPlaylistBody, videoUrl, options.x);
+						const { master: streamPlaylists, servers: plServerList, server: plSelectedServer, qualities: plQuality } = master;
+						const selectedQuality = selectHlsQuality(master, options.q, retainedQuality);
+						if (retainedQuality && !selectedQuality) { console.error(`The returned HLS master has no ${retainedQuality.height}p quality.`); return undefined; }
+						if (options.q > plQuality.length) console.warn(`The requested quality of ${options.q} is greater than the maximum ${plQuality.length}. Using the maximum.`);
+						const quality = selectedQuality ? plQuality.indexOf(selectedQuality) + 1 : 0;
 						const selectedQualityText = selectedQuality ? `${selectedQuality.str} [Current M] [V:${vcurStream.audio_lang || 'und'}]` : '';
 						const selPlUrl = selectedQuality?.uri ?? '';
 						console.info(`Servers available:\n\t${plServerList.join('\n\t')}`);
@@ -5340,19 +5436,17 @@ export default class Crunchy implements ServiceClass {
 							);
 						}
 
-						if (selPlUrl != '') {
+						if (selectedQuality && selPlUrl) {
 							variables.push(
 								{
 									name: 'height',
 									type: 'number',
-									replaceWith:
-										quality === 0 ? (plQuality[plQuality.length - 1].RESOLUTION?.height as number) : (plQuality[quality - 1].RESOLUTION?.height as number)
+									replaceWith: selectedQuality.RESOLUTION?.height ?? 0
 								},
 								{
 									name: 'width',
 									type: 'number',
-									replaceWith:
-										quality === 0 ? (plQuality[plQuality.length - 1].RESOLUTION?.width as number) : (plQuality[quality - 1].RESOLUTION?.width as number)
+									replaceWith: selectedQuality.RESOLUTION?.width ?? 0
 								}
 							);
 							const lang = langsData.languages.find((a) => a.code === vcurStream?.audio_lang);
@@ -5362,108 +5456,29 @@ export default class Crunchy implements ServiceClass {
 							}
 							console.info(`Selected quality: ${selectedQuality.dim} [Current M] [V:${vcurStream.audio_lang || 'und'}] @ ${plSelectedServer}`);
 							console.info('Stream URL:', selPlUrl);
-							if (options.dryRun) {
-								if (!options.noaudio) {
-									if (hlsAudioPreview) {
-										if (astreamPlaylistsReq === vstreamPlaylistsReq) {
-											console.info(formatHlsAudio(streamPlaylists, selectedQuality.variant, audioLanguage));
-										} else console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
-									} else if (audioFormat === 'DASH') {
-										const audioUserAgent = audioManifestOwner.session.auth_type === 'web' ? savedWebAuthProfile(audioManifestOwner.session).userAgent : undefined;
-										const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
-										const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
-										console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
-									} else {
-										console.warn('Audio: unsupported manifest format.');
-									}
-								}
-								if (!options.novids) dlVideoOnce = true;
-								continue;
-							}
-							// TODO check filename
-							fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-							const outFile = parseFileName(options.fileName + '.' + (mMeta.lang?.name || lang.name), variables, options.numbers, options.override).join(
-								path.sep
-							);
-							console.info(`Output filename: ${outFile}`);
-							if (!(await verifyOwner(videoAuth, firstRole))) return undefined;
-							const chunkPage = await this.req.getData(selPlUrl, {
-								headers: this.publicUserAgentHeaders(videoAuth.session)
-							});
-							if (!chunkPage.ok || !chunkPage.res) {
-								console.error("CAN'T FETCH VIDEO PLAYLIST!");
-								dlFailed = true;
-							} else {
-								// We have the stream, so go ahead and delete the active stream
-								if (!(await releaseGlobalSessions())) return undefined;
-
-								const chunkPageBody = await chunkPage.res.text();
-								try { assertSupportedHlsEncryption(chunkPageBody); }
-								catch (error) { reportHlsPlaylistError(videoRole, error); return undefined; }
-								// Init parser
-								const parser = new Parser();
-
-								// Parse M3U8
-								parser.push(chunkPageBody);
-								parser.end();
-
-								const chunkPlaylist = parser.manifest;
-								if (!chunkPlaylist) throw Error('Failed to parse M3U8');
-
-								const totalParts = chunkPlaylist.segments.length;
-								const mathParts = Math.ceil(totalParts / options.partsize);
-								const mathMsg = `(${mathParts}*${options.partsize})`;
-								console.info('Total parts in stream:', totalParts, mathMsg);
-								tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
-								const dirName = path.dirname(tsFile);
-								if (!fs.existsSync(dirName)) {
-									fs.mkdirSync(dirName, { recursive: true });
-								}
-								const dlStreamByPl = await new streamdl({
-									output: `${tsFile}.ts`,
-									timeout: options.timeout,
-									userAgent: videoAuth.session.auth_type === 'web' ? savedWebAuthProfile(videoAuth.session).userAgent : undefined,
-									m3u8json: chunkPlaylist,
-									// baseurl: chunkPlaylist.baseUrl,
-									threads: options.partsize,
-									aria2c: this.cfg.bin.aria2c,
-									aria2Threads: options.threads,
-									fsRetryTime: options.fsRetryTime * 1000,
-									override: options.force,
-									callback: options.callbackMaker
-										? options.callbackMaker({
-												fileName: `${path.isAbsolute(outFile) ? outFile.slice(this.cfg.dir.content.length) : outFile}`,
-												image: medias.image,
-												parent: {
-													title: medias.seasonTitle
-												},
-												title: medias.episodeTitle,
-												language: lang
-											})
-										: undefined
-								}).download();
-								if (!dlStreamByPl.ok) {
-									console.error(`DL Stats: ${JSON.stringify(dlStreamByPl.parts)}\n`);
-									dlFailed = true;
+							if (!options.noaudio) {
+								if (hlsAudioPreview) {
+									if (astreamPlaylistsReq === vstreamPlaylistsReq) {
+										console.info(formatHlsAudio(streamPlaylists, selectedQuality.variant, audioLanguage));
+									} else console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
+								} else if (audioFormat === 'DASH') {
+									const audioUserAgent = audioManifestOwner.session.auth_type === 'web' ? savedWebAuthProfile(audioManifestOwner.session).userAgent : undefined;
+									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
+									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
+									console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
 								} else {
-									files.push({
-										type: 'Video',
-										layout: 'combined',
-										muxLang: langsData.languages.find((item) => item.cr_locale === currentVersion?.audio_locale) ?? mMeta.lang,
-										path: `${tsFile}.ts`,
-										lang: lang,
-										isPrimary: isPrimary
-									});
-									dlVideoOnce = true;
+									console.warn('Audio: unsupported manifest format.');
 								}
 							}
+							if (!options.novids) dlVideoOnce = true;
+							continue;
 						} else {
 							console.error('Quality not selected!\n');
 							dlFailed = true;
 						}
-					} else if (options.novids) {
-						fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-						console.info('Downloading skipped!');
+					} else {
+						console.error('Unrecognized playback manifest for the selected tracks.');
+						return undefined;
 					}
 				}
 			} else if (options.novids && options.noaudio) {

@@ -58,8 +58,28 @@ export function formatHlsAudio(manifest: Manifest, variant: NonNullable<Manifest
 	return `Available Audio Renditions (HLS):\n${lines.join('\n')}`;
 }
 
+export class FairPlayError extends Error {
+	constructor() {
+		super('AniDL does not support FairPlay DRM.');
+	}
+}
+
+export function hasFairPlay(body: string): boolean {
+	return body.split(/\r?\n/).some((line) => {
+		const tag = /^\s*#EXT-X-(?:SESSION-)?KEY:(.*)$/i.exec(line);
+		if (!tag) return false;
+		for (const attribute of tag[1].matchAll(/(?:^|,)\s*([\w-]+)\s*=\s*(?:"([^"]*)"|([^,]*))/g)) {
+			const name = attribute[1].toUpperCase();
+			const value = (attribute[2] ?? attribute[3]).trim().toLowerCase();
+			if ((name === 'KEYFORMAT' && value === 'com.apple.streamingkeydelivery') || (name === 'URI' && value.startsWith('skd:'))) return true;
+		}
+		return false;
+	});
+}
+
 /** Only forward playlists the shared segment downloader can actually decrypt. */
 export function assertSupportedHlsEncryption(body: string): void {
+	if (hasFairPlay(body)) throw new FairPlayError();
 	for (const line of body.split(/\r?\n/)) {
 		const keyTag = /^\s*#EXT-X-(SESSION-)?KEY:/i.exec(line);
 		if (!keyTag) continue;
@@ -67,8 +87,6 @@ export function assertSupportedHlsEncryption(body: string): void {
 		const method = /(?:^|,)\s*METHOD=([^,]+)/i.exec(attrs)?.[1]?.trim().toUpperCase();
 		const format = /(?:^|,)\s*KEYFORMAT=(?:"([^"]+)"|([^,]+))/i.exec(attrs);
 		const keyFormat = (format?.[1] ?? format?.[2] ?? 'identity').trim().toLowerCase();
-		if (keyFormat === 'com.apple.streamingkeydelivery' || (method?.startsWith('SAMPLE-AES') && /(?:^|,)\s*URI="?skd:\/\//i.test(attrs)))
-			throw new Error('AniDL does not support FairPlay DRM.');
 		if (keyTag[1]) throw new Error('HLS session-level encryption is not supported');
 		if (method !== 'NONE' && (method !== 'AES-128' || keyFormat !== 'identity')) throw new Error('HLS encryption method or key format is not supported');
 		if (method === 'AES-128' && !/(?:^|,)\s*URI=(?:"[^"]+"|[^,\s"]+)/i.test(attrs)) throw new Error('HLS AES-128 key URI is missing');
@@ -100,6 +118,14 @@ export function parseHlsTransferPlaylist(body: string, playlistUrl: string): Man
 			segment.key.uri = absolute(segment.key.uri);
 		}
 	}
+	// The segment writer emits one initialization section for the whole track.
+	const firstMap = manifest.segments[0].map;
+	if (
+		manifest.segments.some(
+			({ map }) => map?.uri !== firstMap?.uri || map?.byterange?.offset !== firstMap?.byterange?.offset || map?.byterange?.length !== firstMap?.byterange?.length
+		)
+	)
+		throw new Error('The HLS initialization segment changes within this track.');
 	return manifest;
 }
 

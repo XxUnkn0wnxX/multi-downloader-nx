@@ -119,7 +119,7 @@ type ProbeInput = {
 	req: Req;
 	headers: FetchParams;
 	manifestHeaders?: (url: string) => FetchParams;
-	acceptCurrentManifest?: (source: VideoSource, body: string) => boolean | 'skip-source';
+	acceptCurrentManifest?: (source: VideoSource, body: string, url: string) => boolean | 'skip-source';
 	sources: VideoSource[];
 	requested: string[];
 	ordinal: number;
@@ -288,7 +288,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 						}
 						if (body === undefined) continue;
 						if (candidate.family === 'Current' && input.acceptCurrentManifest) {
-							const accepted = input.acceptCurrentManifest(source, body);
+							const accepted = input.acceptCurrentManifest(source, body, candidate.url);
 							if (accepted === 'skip-source') break;
 							if (!accepted) throw new Error('unsupported playback manifest');
 						}

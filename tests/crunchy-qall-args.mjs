@@ -199,12 +199,17 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 function throwsCliError(action, pattern) {
 	const originalExit = process.exit;
 	const originalStderrWrite = process.stderr.write;
+	let diagnostic = '';
 	try {
 		process.exit = (code) => {
 			throw Error(`exit ${code}`);
 		};
-		process.stderr.write = () => true;
+		process.stderr.write = (message) => {
+			diagnostic += message;
+			return true;
+		};
 		assert.throws(action, pattern);
+		return diagnostic;
 	} finally {
 		process.exit = originalExit;
 		process.stderr.write = originalStderrWrite;
@@ -212,6 +217,10 @@ function throwsCliError(action, pattern) {
 }
 
 const archivedSeason = { but: true, all: false, service: 'hidive', e: '4', s: '120' };
+assert.equal(parse([], {}).q, 0);
+assert.equal(parse([], { q: 3 }).q, 3);
+assert.equal(parse(['-q', '0', '--qall'], { q: 3 }).q, 0);
+assert.equal(parse(['-q', '2', '--dry-run'], { q: 3 }).q, 2);
 for (const [argv, config, label] of [
 	[['--downloadArchive'], {}, 'default selection'],
 	[['--downloadArchive'], { all: true }, 'config all:true'],
@@ -276,6 +285,9 @@ for (const args of [
 	throwsCliError(() => parse(args), /exit 1/);
 }
 throwsCliError(() => parse(['--device', 'web', 'unknown']), /exit 1/);
+const trailingSignInValue = throwsCliError(() => parse(['--device', 'web', 'chrome', 'synthetic-private-cookie']), /exit 1/);
+assert.match(trailingSignInValue, /Unexpected argument after --device/);
+assert.doesNotMatch(trailingSignInValue, /synthetic-private-cookie/);
 throwsCliError(() => parse(['--device', 'android', 'firefox']), /exit 1/);
 throwsCliError(() => parse(['--device', 'web', '--device', 'web']), /exit 1/);
 throwsCliError(() => parse(['--device', 'web', '--web-profile', 'firefox']), /exit 1/);
@@ -609,6 +621,7 @@ for (const [argv, cfg, crunchy] of [
 }
 const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
+assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 const adnServiceHelp = help(['--service', 'adn', '--help']);
 const helpFlags = (text) => new Set(Array.from(text.matchAll(/(?:^|[^\w-])(--[\w-]+|-[A-Za-z])(?=$|[^\w-])/g), (match) => match[1]));
@@ -663,6 +676,7 @@ const providerBlock = (text, service) => {
 const globalReference = docs.split(/<details>/)[0];
 const providerReferences = Object.fromEntries(['crunchy', 'hidive', 'adn'].map((service) => [service, providerBlock(docs, service)]));
 assert.match(providerReferences.crunchy, /`--service crunchy --device \[type\] \[browser\]`/);
+for (const command of ['--device web', '--device web firefox', '--device web chrome']) assert(providerReferences.crunchy.includes(`\`${command}\``));
 for (const option of args) {
 	const flag = (option.name.length === 1 ? '-' : '--') + option.name;
 	assert.equal(headings(globalReference).includes(flag), optionAppliesToService(option), `global reference placement for ${flag}`);
