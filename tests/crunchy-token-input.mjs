@@ -232,6 +232,7 @@ try {
 		'node:crypto': { randomUUID: () => generatedDeviceId }
 	};
 	const ignoredImports = new Set([
+		'./modules/module.download-log',
 		'./modules/hls-download',
 		'./modules/module.helper',
 		'm3u8-parser',

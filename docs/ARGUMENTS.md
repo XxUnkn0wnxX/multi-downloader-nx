@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

@@ -1461,6 +1461,7 @@ const mediaDeps = {
 	},
 	'm3u8-parser': require('m3u8-parser')
 };
+mediaDeps['./modules/module.download-log'] = compile('modules/module.download-log.ts', { './log': mediaDeps['./modules/log'] });
 const ignored = new Set([
 	'./modules/module.fontsData',
 	'./modules/module.app-args',
@@ -2383,7 +2384,7 @@ assert.equal(archiveWrites.length, 0);
 assert.equal(muxCalls.length, 0);
 resetGlobal();
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, dryRun: true }), true);
-assert(!mediaLogs.some(([message]) => message === 'Downloading...'), 'a preview never announces a download');
+assert(mediaLogs.some(([message]) => message === '[Dry-Run] Download Skipped'));
 assert.equal(downloads.length, 0);
 assert.equal(licenseCalls.length, 0);
 assert.equal(archiveWrites.length, 0);

@@ -43,6 +43,10 @@ function compile(file, requireFn, extra = {}) {
 const forkDisplay = compile(path.join(root, 'modules/module.fork-display.ts'), () => {
 	throw new Error('Unexpected fork display helper dependency');
 });
+const downloadLog = compile(path.join(root, 'modules/module.download-log.ts'), (id) => {
+	if (id === './log') return { console: fakeConsole };
+	throw new Error(`Unexpected download log import ${id}`);
+});
 
 function fakeFs() {
 	return {
@@ -60,6 +64,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'node:timers/promises': { setTimeout: () => assert.fail('Unexpected HIDIVE recovery delay in the dry-run fixture') },
 		'./package.json': { version: 'test' },
 		'./modules/module.fork-display': forkDisplay,
+		'./modules/module.download-log': downloadLog,
 		'./modules/log': { console: fakeConsole },
 		'./modules/hls-download': {
 			default: class {
@@ -369,7 +374,7 @@ try {
 	};
 
 	await test('HIDIVE selected episode previews metadata, decimal bitrates and complete selected URLs before IO', async () => {
-		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dlsubs: ['fr'], fontName: 'Fixture Sans' }));
+		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dlsubs: ['all'], fontName: 'Fixture Sans', partsize: 4 }));
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
 		assert(logs.some(([, line]) => line.includes('1280x720 (3200 kb/s)')));
@@ -384,8 +389,28 @@ try {
 			'Audio first media segment URL (French): https://audio.example/fra/first.m4s?media=fra',
 			'Audio first media segment URL (German): https://audio.example/deu/first.m4s?media=deu',
 			'Subtitle URL (fr): https://subs.example/fra.vtt?sub=1',
+			'Subtitle URL (de): https://subs.example/deu.vtt',
 			'Selected subtitle font: Fixture Sans'
 		]);
+		const transferLogs = logs
+			.map(([, line]) => line)
+			.filter((line) => line.startsWith('Total parts in ') || line.startsWith('Downloading subtitle (') || line === '[Dry-Run] Download Skipped');
+		assert.deepEqual(transferLogs, [
+			'Total parts in video stream: 1 (1*4)',
+			'[Dry-Run] Download Skipped',
+			'Total parts in audio stream: 1 (1*4)',
+			'[Dry-Run] Download Skipped',
+			'Total parts in audio stream: 1 (1*4)',
+			'[Dry-Run] Download Skipped',
+			'Downloading subtitle (fr)...',
+			'[Dry-Run] Download Skipped',
+			'Downloading subtitle (de)...',
+			'[Dry-Run] Download Skipped'
+		]);
+		for (const line of ['Downloading subtitle (fr)...', 'Downloading subtitle (de)...']) {
+			const index = logs.findIndex(([, loggedLine]) => loggedLine === line);
+			assert.equal(logs[index + 1][1], '[Dry-Run] Download Skipped');
+		}
 		assert(logs.some(([, line]) => line === `DASH manifest URL: ${playback.dash[0].url}`));
 		assert.deepEqual(effects, { bin: 0, cdm: 0, download: 0, mux: 0, archive: 0, path: 0, files: 0 });
 	});
@@ -395,6 +420,8 @@ try {
 		const result = await hd.downloadSingleEpisode(55, hidiveOptions());
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
+		assert(logs.some(([, line]) => line === 'Total parts in video stream: 1'));
+		assert(!logs.some(([, line]) => line.includes('undefined')));
 		assert.equal(effects.mux, 0);
 		assert.equal(effects.archive, 0);
 	});
@@ -428,7 +455,8 @@ try {
 		for (const [flags, count] of [
 			[{ dlsubs: ['all', 'none'] }, 2],
 			[{ dlsubs: ['none'] }, 0],
-			[{ dlsubs: ['all'], nosubs: true }, 0]
+			[{ dlsubs: ['all'], nosubs: true }, 0],
+			[{ dlsubs: ['all'], skipsubs: true }, 0]
 		]) {
 			logs.length = 0;
 			const result = await loadHidive().downloadMPD(
@@ -439,8 +467,43 @@ try {
 			);
 			assert.equal(result.dryRun, true);
 			assert.equal(logs.filter(([, line]) => line.startsWith('Subtitle URL')).length, count);
+			assert.equal(logs.filter(([, line]) => line.startsWith('Downloading subtitle (')).length, count);
 			assert(!logs.some(([, line]) => /Stream URL|first media segment URL|Selected subtitle font/.test(line)));
+			assert(!logs.some(([, line]) => line.startsWith('Total parts in ')));
+			assert.equal(logs.filter(([, line]) => line === '[Dry-Run] Download Skipped').length, count);
+			for (const [index, [, line]] of logs.entries()) {
+				if (line.startsWith('Downloading subtitle (')) assert.equal(logs[index + 1][1], '[Dry-Run] Download Skipped');
+			}
 		}
+		const unavailable = [
+			{ format: 'vtt', language: 'fr-FR' },
+			{ format: 'vtt', language: 'unknown-XX', url: 'https://subs.example/unknown.vtt' }
+		];
+		const unavailableResult = await loadHidive().downloadMPD(
+			hidiveManifest,
+			unavailable,
+			selectedHidiveEpisode(),
+			hidiveOptions({ noaudio: true, novids: true, dubLang: [], dlsubs: ['all'] })
+		);
+		assert.equal(unavailableResult.dryRun, true);
+		assert(!logs.some(([, line]) => line.startsWith('Subtitle URL') || line.startsWith('Downloading subtitle (') || line === '[Dry-Run] Download Skipped'));
+		logs.length = 0;
+		const selectedFormats = [
+			{ format: 'vtt', language: 'fr-FR', url: 'https://subs.example/fra.vtt' },
+			{ format: 'srt', language: 'de-DE', url: 'https://subs.example/deu.srt' }
+		];
+		const formatsResult = await loadHidive().downloadMPD(
+			hidiveManifest,
+			selectedFormats,
+			selectedHidiveEpisode(),
+			hidiveOptions({ noaudio: true, novids: true, dubLang: [], dlsubs: ['all'], fontName: 'Fixture Sans' })
+		);
+		assert.equal(formatsResult.dryRun, true);
+		assert.deepEqual(
+			logs.map(([, line]) => line).filter((line) => line.startsWith('Downloading subtitle (') || line === '[Dry-Run] Download Skipped'),
+			['Downloading subtitle (fr)...', '[Dry-Run] Download Skipped', 'Downloading subtitle (de)...', '[Dry-Run] Download Skipped']
+		);
+		assert(logs.some(([, line]) => line === 'Selected subtitle font: Fixture Sans'));
 		assert.equal(effects.bin, 0);
 		assert.equal(effects.cdm, 0);
 		assert.equal(effects.download, 0);

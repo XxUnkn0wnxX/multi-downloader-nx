@@ -10,6 +10,7 @@ import { displayVersion } from './modules/module.fork-display';
 // plugins
 import { console } from './modules/log';
 import streamdl, { M3U8Json } from './modules/hls-download';
+import { logDownloadSkipped, logStreamParts, logSubtitleDownload } from './modules/module.download-log';
 
 // custom modules
 import * as fontsData from './modules/module.fontsData';
@@ -1010,12 +1011,16 @@ export default class Hidive implements ServiceClass {
 				const first = chosenVideoSegments.segments[0];
 				if (first?.map?.uri) console.info('Video Stream URL:', first.map.uri);
 				if (first?.uri) console.info('Video first media segment URL:', first.uri);
+				logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
+				logDownloadSkipped();
 			}
 			if (!options.noaudio) {
 				for (const audio of chosenAudios) {
 					const first = audio.segments[0];
 					if (first?.map?.uri) console.info(`Audio Stream URL (${audio.language.name}):`, first.map.uri);
 					if (first?.uri) console.info(`Audio first media segment URL (${audio.language.name}):`, first.uri);
+					logStreamParts('audio', audio.segments.length, options.partsize);
+					logDownloadSkipped();
 				}
 			}
 			if (!options.nosubs && !options.skipsubs) {
@@ -1024,7 +1029,11 @@ export default class Hidive implements ServiceClass {
 					const lang = langsData.languages.find((item) => item.new_hd_locale === sub.language);
 					if (!lang || !sub.url || !wantsSubtitle(lang.locale)) continue;
 					console.info(`Subtitle URL (${lang.locale}):`, sub.url);
-					if (sub.format === 'vtt') selectedVtt = true;
+					logSubtitleDownload('Subtitle', lang.locale);
+					logDownloadSkipped();
+					if (sub.format === 'vtt') {
+						selectedVtt = true;
+					}
 				}
 				if (selectedVtt && !options.noASSConv && options.fontName) console.info('Selected subtitle font:', options.fontName);
 			}
@@ -1050,10 +1059,7 @@ export default class Hidive implements ServiceClass {
 
 		if (!options.novids) {
 			//Download Video
-			const totalParts = chosenVideoSegments.segments.length;
-			const mathParts = Math.ceil(totalParts / options.partsize);
-			const mathMsg = `(${mathParts}*${options.partsize})`;
-			console.info('Total parts in video stream:', totalParts, mathMsg);
+			logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
 			const tsFile = path.isAbsolute(fileName) ? fileName : path.join(this.cfg.dir.content, fileName);
 			const tempFile = parseFileName(`temp-${selectedEpisode.id}`, variables, options.numbers, options.override).join(path.sep);
 			const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
@@ -1147,10 +1153,7 @@ export default class Hidive implements ServiceClass {
 			for (const audio of chosenAudios) {
 				const chosenAudioSegments = audio;
 				//Download Audio (if available)
-				const totalParts = chosenAudioSegments.segments.length;
-				const mathParts = Math.ceil(totalParts / options.partsize);
-				const mathMsg = `(${mathParts}*${options.partsize})`;
-				console.info('Total parts in audio stream:', totalParts, mathMsg);
+				logStreamParts('audio', chosenAudioSegments.segments.length, options.partsize);
 				const tempFile = parseFileName(`temp-${selectedEpisode.id}.${chosenAudioSegments.language.name}`, variables, options.numbers, options.override).join(path.sep);
 				const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
 				const outFile = parseFileName(options.fileName + '.' + chosenAudioSegments.language.name, variables, options.numbers, options.override).join(path.sep);
@@ -1273,6 +1276,7 @@ export default class Hidive implements ServiceClass {
 					}
 					sxData.language = subLang;
 					if (wantsSubtitle(subLang.locale)) {
+						logSubtitleDownload('Subtitle', subLang.locale);
 						const getVttContent = await this.req.getData(sub.url);
 						if (getVttContent.ok && getVttContent.res) {
 							let sBody = await getVttContent.res.text();

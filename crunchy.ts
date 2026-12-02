@@ -9,6 +9,7 @@ import { displayVersion } from './modules/module.fork-display';
 
 // plugins
 import { console } from './modules/log';
+import { logDownloadSkipped, logStreamParts, logSubtitleDownload } from './modules/module.download-log';
 import streamdl, { M3U8Json } from './modules/hls-download';
 import Helper from './modules/module.helper';
 import { Parser } from 'm3u8-parser';
@@ -244,9 +245,22 @@ function hlsAudioLocation(master: ReturnType<typeof hlsQualities>, variant: Retu
 	return { selection, inBand, url: uri ? new URL(uri, url).href : inBand ? variant?.uri : undefined };
 }
 
-function showSegmentUrls(role: 'Video' | 'Audio', first?: { uri: string; map?: { uri: string } }) {
-	if (first?.map?.uri) console.info(`${role} initialization URL:`, first.map.uri);
-	if (first?.uri) console.info(`${role} first media segment URL:`, first.uri);
+type PreviewSegment = { uri: string; map?: { uri: string } };
+
+function previewSegmentDownload(kind: 'video' | 'audio', segments: readonly PreviewSegment[], partSize: number, sharesTransfer = false) {
+	const first = segments[0];
+	if (!first) return;
+	const role = kind === 'video' ? 'Video' : 'Audio';
+	if (first.map?.uri) console.info(`${role} initialization URL:`, first.map.uri);
+	if (first.uri) console.info(`${role} first media segment URL:`, first.uri);
+	if (!sharesTransfer) {
+		logStreamParts(kind, segments.length, partSize);
+		logDownloadSkipped();
+	}
+}
+
+function subtitleKind(isCC: boolean, isSigns: boolean) {
+	return isCC ? 'Caption' : isSigns ? 'Signs' : 'Subtitle';
 }
 
 const sessionAccountId = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
@@ -1109,22 +1123,18 @@ export default class Crunchy implements ServiceClass {
 			(requiredFonts ?? (Object.keys(catalog) as Font[])).map((name) => [name, Object.prototype.hasOwnProperty.call(catalog, name) ? catalog[name] : []])
 		);
 		const files = new Set(Array.from(families.values()).flat());
-		if (dryRun) {
-			for (const font of files) console.info('Font URL:', fontsData.root + font);
-			return;
-		}
-
 		if (!requiredFonts) console.info('Downloading fonts...');
 		const timeout = requiredFonts ? AbortSignal.timeout(15_000) : undefined;
 		const signal = cancellation && timeout ? AbortSignal.any([cancellation, timeout]) : (cancellation ?? timeout);
 		const unavailable = new Set<string>();
 		for (const file of files) {
 			if (cancellation?.aborted) return;
-			if (await this.cacheSubtitleFont(file, signal)) continue;
+			if (dryRun) console.info('Font URL:', fontsData.root + file);
+			if (await this.cacheSubtitleFont(file, signal, dryRun)) continue;
 			unavailable.add(file);
-			if (!requiredFonts) console.warn(`Failed to download: ${file}`);
+			if (!requiredFonts && !dryRun) console.warn(`Failed to download: ${file}`);
 		}
-		if (cancellation?.aborted) return;
+		if (dryRun || cancellation?.aborted) return;
 
 		if (requiredFonts) {
 			const missing = Array.from(families).filter(([, fonts]) => fonts.length === 0 || fonts.some((file) => unavailable.has(file)));
@@ -1137,7 +1147,7 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async cacheSubtitleFont(filename: string, signal?: AbortSignal): Promise<boolean> {
+	private async cacheSubtitleFont(filename: string, signal?: AbortSignal, dryRun = false): Promise<boolean> {
 		const target = path.join(this.cfg.dir.fonts, filename);
 		let temporary: string | undefined;
 		try {
@@ -1148,6 +1158,11 @@ export default class Crunchy implements ServiceClass {
 			}
 			if ((existing && !existing.isFile()) || signal?.aborted) return false;
 
+			console.info(`Downloading font: ${filename}`);
+			if (dryRun) {
+				logDownloadSkipped();
+				return true;
+			}
 			fs.mkdirSync(this.cfg.dir.fonts, { recursive: true });
 			const response = await this.req.getData(fontsData.root + filename, {
 				headers: this.publicUserAgentHeaders(this.token),
@@ -4812,7 +4827,7 @@ export default class Crunchy implements ServiceClass {
 					else if (!routing.offline && videoDashRoute) legacyUnavailable = true;
 					else { globalPass.selectionLost = true; return undefined; }
 				}
-				if (!options.dryRun) console.info('Downloading...');
+				console.info('Downloading...');
 				const audioManifestOwner = audioStream && astreams !== vstreams ? audioAuth : videoAuth;
 				const fetchManifest = async (url: string, auth: PlaybackAuth) => {
 					const headers = this.manifestHeaders(url, auth);
@@ -4944,9 +4959,12 @@ export default class Crunchy implements ServiceClass {
 					const addHlsAudioPreview = (master = hlsQualities(astreamPlaylistBody, acurStream.url, options.x), variant = selectHlsQuality(master, options.q)) => {
 						console.info(formatHlsAudio(master.master, variant?.variant, audioLanguage));
 						const location = hlsAudioLocation(master, variant, acurStream.url, audioLanguage);
-						if (location.url) previewTracks.push({ kind: 'audio', url: location.url, owner: audioManifestOwner });
+						if (location.url) {
+							const combined = sharedManifest && location.inBand && previewTracks.some((track) => track.kind === 'video');
+							previewTracks.push({ kind: 'audio', url: location.url, owner: audioManifestOwner, combined });
+						}
 					};
-					const previewHlsSegments = async () => {
+					const previewMediaSegments = async (dashVideo?: readonly PreviewSegment[], dashAudio?: readonly PreviewSegment[]) => {
 						const resolved: { track: HlsTransferTrack; playlist: ReturnType<typeof parseHlsTransferPlaylist> }[] = [];
 						for (const track of previewTracks) {
 							const role = track.kind === 'video' ? 'Video' : 'Audio';
@@ -4954,14 +4972,16 @@ export default class Crunchy implements ServiceClass {
 							const prior = resolved.find((item) => item.track.owner === track.owner && item.track.url === track.url);
 							const playlist = prior?.playlist ?? await readHlsPlaylist(track, true);
 							if (!playlist) return false;
-							if (!prior) resolved.push({ track, playlist });
-							showSegmentUrls(role, playlist.segments[0]);
+							resolved.push({ track, playlist });
 						}
+						if (dashVideo) previewSegmentDownload('video', dashVideo, options.partsize);
+						for (const { track, playlist } of resolved) previewSegmentDownload(track.kind, playlist.segments, options.partsize, track.combined);
+						if (dashAudio) previewSegmentDownload('audio', dashAudio, options.partsize);
 						return true;
 					};
 					if (hlsAudioPreview && globalPass?.kind === 'audio') {
 						addHlsAudioPreview();
-						if (!(await previewHlsSegments())) return undefined;
+						if (!(await previewMediaSegments())) return undefined;
 						console.info('The HLS audio preview does not verify timing against the selected video.');
 						break mediaSelection;
 					}
@@ -5034,6 +5054,7 @@ export default class Crunchy implements ServiceClass {
 							}
 							const suffix = playlist.segments[0].map ? 'm4s' : 'ts';
 							const output = `${tsFile}.${track.kind}.${suffix}`;
+							logStreamParts(track.kind, playlist.segments.length, options.partsize);
 							const transfer = await new streamdl({
 								output, timeout: options.timeout, m3u8json: playlist, threads: options.partsize,
 								aria2c: this.cfg.bin.aria2c, aria2Threads: options.threads, fsRetryTime: options.fsRetryTime * 1000,
@@ -5147,9 +5168,9 @@ export default class Crunchy implements ServiceClass {
 						if (globalPass?.kind === 'video') console.info(`Selected video: ${formatVideoCandidate(globalPass.selected)}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						else if (globalPass?.kind !== 'audio') console.info(`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						if (options.dryRun) {
-							if (globalPass?.kind !== 'audio' && !options.novids && !(dlVideoOnce && options.dlVideoOnce)) showSegmentUrls('Video', chosenVideoSegments.segments[0]);
-							if (!hlsAudioPreview && globalPass?.kind !== 'video' && !options.noaudio) showSegmentUrls('Audio', chosenAudioSegments.segments[0]);
-							if (!(await previewHlsSegments())) return undefined;
+							const video = globalPass?.kind !== 'audio' && !options.novids && !(dlVideoOnce && options.dlVideoOnce) ? chosenVideoSegments.segments : undefined;
+							const audio = !hlsAudioPreview && globalPass?.kind !== 'video' && !options.noaudio ? chosenAudioSegments.segments : undefined;
+							if (!(await previewMediaSegments(video, audio))) return undefined;
 							if (!options.novids) dlVideoOnce = true;
 							break mediaSelection;
 						}
@@ -5247,10 +5268,7 @@ export default class Crunchy implements ServiceClass {
 						} else {
 							//Download Video
 							if (!(await verifyOwner(videoAuth, 'Video'))) return undefined;
-							const totalParts = chosenVideoSegments.segments.length;
-							const mathParts = Math.ceil(totalParts / options.partsize);
-							const mathMsg = `(${mathParts}*${options.partsize})`;
-							console.info('Total parts in video stream:', totalParts, mathMsg);
+							logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
 							tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 							const dirName = path.dirname(tsFile);
 							if (!fs.existsSync(dirName)) {
@@ -5298,10 +5316,7 @@ export default class Crunchy implements ServiceClass {
 						if (chosenAudioSegments && !options.noaudio) {
 							//Download Audio (if available)
 							if (!(await verifyOwner(audioStream ? audioAuth : videoAuth, 'Audio'))) return undefined;
-							const totalParts = chosenAudioSegments.segments.length;
-							const mathParts = Math.ceil(totalParts / options.partsize);
-							const mathMsg = `(${mathParts}*${options.partsize})`;
-							console.info('Total parts in audio stream:', totalParts, mathMsg);
+							logStreamParts('audio', chosenAudioSegments.segments.length, options.partsize);
 							tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 							const dirName = path.dirname(tsFile);
 							if (!fs.existsSync(dirName)) {
@@ -5509,7 +5524,7 @@ export default class Crunchy implements ServiceClass {
 								console.info('Stream URL:', selPlUrl);
 								previewTracks.push({ kind: 'video', url: selPlUrl, owner: videoAuth });
 							}
-							let dashAudioFirst: { uri: string; map?: { uri: string } } | undefined;
+							let dashAudioSegments: readonly PreviewSegment[] | undefined;
 							if (!options.noaudio) {
 								if (hlsAudioPreview) {
 									if (sharedManifest) addHlsAudioPreview(master, selectedQuality);
@@ -5518,14 +5533,13 @@ export default class Crunchy implements ServiceClass {
 									const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
 									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
-									dashAudioFirst = audio.audios[audio.selected]?.segments[0];
+									dashAudioSegments = audio.audios[audio.selected]?.segments;
 									console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
 								} else {
 									console.warn('Audio: unsupported manifest format.');
 								}
 							}
-							if (!(await previewHlsSegments())) return undefined;
-							showSegmentUrls('Audio', dashAudioFirst);
+							if (!(await previewMediaSegments(undefined, dashAudioSegments))) return undefined;
 							if (!options.novids) dlVideoOnce = true;
 							break mediaSelection;
 						} else {
@@ -5548,7 +5562,10 @@ export default class Crunchy implements ServiceClass {
 						if (!track.url || !wantsSubtitle(track.locale.locale)) continue;
 						if (previewedSubtitles.some((seen) => (seen.locale.cr_locale === track.locale.cr_locale || seen.locale.locale === track.locale.locale) && seen.isCC === track.isCC && seen.isSigns === track.isSigns)) continue;
 						previewedSubtitles.push(track);
-						console.info(`${track.isCC ? 'Caption' : track.isSigns ? 'Signs' : 'Subtitle'} URL (${track.locale.locale}):`, track.url);
+						const kind = subtitleKind(track.isCC, track.isSigns);
+						console.info(`${kind} URL (${track.locale.locale}):`, track.url);
+						logSubtitleDownload(kind, track.locale.locale);
+						logDownloadSkipped();
 						if (track.format === 'vtt' && !options.noASSConv) previewConvertedSubtitle = true;
 					}
 				}
@@ -5637,6 +5654,7 @@ export default class Crunchy implements ServiceClass {
 								if (!(await verifyOwner(subtitleOwner, 'Subtitle metadata'))) return undefined;
 								subtitleAuthChecked = true;
 							}
+							logSubtitleDownload(subtitleKind(isCC, isSigns), langItem.locale);
 							const subsAssReq = await this.req.getData(subsItem.url, {
 								headers: { 'User-Agent': (subtitleUserAgent ??= this.subtitleUserAgent()) },
 								signal: offlineSignal

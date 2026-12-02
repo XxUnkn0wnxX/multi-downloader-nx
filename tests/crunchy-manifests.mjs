@@ -516,6 +516,7 @@ const deps = {
 	},
 	fs: {
 		existsSync: () => true,
+		statSync: (file) => (file === '/fonts/two.ttf' ? { isFile: () => true, size: 12 } : undefined),
 		copyFileSync(source, target) {
 			timeline.push({ kind: 'copy', source, target });
 		},
@@ -648,6 +649,7 @@ const deps = {
 		__esModule: true
 	}
 };
+deps['./modules/module.download-log'] = compile('modules/module.download-log.ts', { './log': deps['./modules/log'] });
 deps['./modules/module.crunchy-cli-auth'] = compile('modules/module.crunchy-cli-auth.ts', {});
 const other = new Set([
 	'./modules/module.fontsData',
@@ -749,7 +751,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	const service = Object.create(Crunchy.prototype);
 	service.cfg = {
 		bin: extraOptions.testNormal ? { ffmpeg: 'fake', ...(extraOptions.testShaka ? { shaka: 'fake-shaka' } : { mp4decrypt: 'fake' }) } : {},
-		dir: { content: '/unused' }
+		dir: { content: '/unused', fonts: '/fonts' }
 	};
 	service.token = { access_token: 'test', account_id: 'synthetic-same-account' };
 	service.signedCms = { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' };
@@ -922,8 +924,14 @@ function typedBearer(endpoint) {
 	return endpoint === 'androidtv' ? 'Bearer synthetic-tv-access-token' : endpoint === 'web' ? 'Bearer synthetic-web-access-token' : 'Bearer synthetic-phone-access-token';
 }
 
+const downloadSkipped = '[Dry-Run] Download Skipped';
+function skippedTransfers(logs) {
+	return logs.flatMap(([message], index) => (message === downloadSkipped ? [logs[index - 1]?.[0]] : []));
+}
+
 const plainPreview = await preview(0, false, false, 1, { tsd: false, browser: 'chrome' });
 assert.equal(plainPreview.result, true);
+assert.deepEqual(skippedTransfers(plainPreview.logs), ['Total parts in video stream:', 'Total parts in audio stream:']);
 assert(!plainPreview.requests.some(([target]) => target.includes('/sessions')));
 const chromeAudioPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/web\/chrome\/play\?queue=0$/.test(target));
 assert(chromeAudioPlay, 'DASH audio uses the selected Chrome web route');
@@ -987,6 +995,7 @@ assert.equal(failure.effects.length, 0);
 
 const once = await preview(0, false, false, 2, { dlVideoOnce: true });
 assert.equal(once.result, true);
+assert.deepEqual(skippedTransfers(once.logs), ['Total parts in video stream:', 'Total parts in audio stream:', 'Total parts in audio stream:']);
 assert.equal(once.optionalCalls, 1);
 assert(once.optionalUrls[0].includes('/v2/manifest/ID0/'));
 assert.deepEqual(
@@ -999,6 +1008,7 @@ assert.equal(guiDebug.result, true);
 assert.equal(guiDebug.optionalDebug, true);
 const noVideo = await preview(0, false, false, 1, { novids: true, astream: 'androidtv' });
 assert.equal(noVideo.result, true);
+assert.deepEqual(skippedTransfers(noVideo.logs), ['Total parts in audio stream:']);
 assert.equal(noVideo.optionalCalls, 0);
 const subtitleOnly = await preview(0, false, false, 1, { novids: true, noaudio: true });
 assert.equal(subtitleOnly.result, true);
@@ -1018,8 +1028,11 @@ sideEffects.length = 0;
 assert.equal(await serviceControl.downloadEpisode({ e: '1', seasonID: 'test', data: [] }, { skipmux: false }), true);
 assert.deepEqual(sideEffects, ['mux', 'archive']);
 selectedLogs.length = 0;
+serviceControl.cfg = { dir: { fonts: '/fonts' } };
 await serviceControl.getFonts(true);
 assert.equal(selectedLogs.filter((entry) => entry[0] === 'Font URL:').length, 2);
+assert.deepEqual(skippedTransfers(selectedLogs), ['Downloading font: one.ttf']);
+assert(selectedLogs.some(([message]) => message === 'two.ttf already downloaded!'));
 
 const malformed = await preview(0, false, false, 1, { testParseFailure: true });
 assert.match(String(malformed.error), /parse failed/);
@@ -1357,6 +1370,7 @@ const firefoxVideoHlsPreview = await preview(0, false, false, 1, {
 	tsd: false
 });
 assert.equal(firefoxVideoHlsPreview.result, true);
+assert.deepEqual(skippedTransfers(firefoxVideoHlsPreview.logs), ['Total parts in video stream:', 'Total parts in audio stream:']);
 assert(firefoxVideoHlsPreview.logs.some((entry) => entry.join(' ').includes('[Notice] web/firefox: expected DASH, using HLS (video).')));
 assert.equal(firefoxVideoHlsPreview.requests.filter(([target, method]) => method === 'DELETE' && !target.endsWith('/old/old-token')).length, 2);
 assert.deepEqual(
@@ -1560,6 +1574,7 @@ const inBandHlsAudioPreview = await preview(0, false, false, 1, {
 	tsd: false
 });
 assert.equal(inBandHlsAudioPreview.result, true);
+assert.deepEqual(skippedTransfers(inBandHlsAudioPreview.logs), ['Total parts in video stream:']);
 const inBandAudioPlaylist = 'https://example.test/relative/inband.m3u8?sig=synthetic';
 assert(inBandHlsAudioPreview.logs.some((entry) => entry[0] === 'Audio playlist URL:' && entry[1] === inBandAudioPlaylist));
 assert(inBandHlsAudioPreview.logs.some((entry) => entry[0] === 'Audio initialization URL:' && String(entry[1]).includes('init-video.m4s')));
@@ -1585,6 +1600,7 @@ const separateOwnerSameHlsUrl = await preview(0, false, false, 1, {
 	tsd: false
 });
 assert.equal(separateOwnerSameHlsUrl.result, true);
+assert.deepEqual(skippedTransfers(separateOwnerSameHlsUrl.logs), ['Total parts in video stream:', 'Total parts in audio stream:']);
 assert.equal(
 	separateOwnerSameHlsUrl.requests.filter(([target]) => target === 'https://example.test/relative/inband.m3u8?sig=synthetic').length,
 	2,
@@ -1603,6 +1619,7 @@ const childFairPlayPreview = await preview(0, false, false, 1, {
 	tsd: false
 });
 assert.notEqual(childFairPlayPreview.result, true);
+assert.deepEqual(skippedTransfers(childFairPlayPreview.logs), []);
 assert(childFairPlayPreview.requests.some(([target]) => target === 'https://cdn.example.test/chunk.m3u8?sig=123'));
 const childFairPlayLines = childFairPlayPreview.logs.map((entry) => entry.join(' '));
 assert(childFairPlayLines.some((line) => /Selected quality/.test(line)));
@@ -1630,6 +1647,9 @@ for (const [url, kind, language] of [
 	);
 }
 assertSimulationStopsBeforeOutput(allSubtitleCandidates);
+const subtitleStages = skippedTransfers(allSubtitleCandidates.logs);
+assert.deepEqual(subtitleStages.slice(0, 2), ['Total parts in video stream:', 'Total parts in audio stream:']);
+assert.deepEqual(subtitleStages.slice(2).sort(), ['Downloading caption (ja)...', 'Downloading signs (en)...', 'Downloading subtitle (fr)...']);
 
 const filteredSubtitleCandidates = await preview(0, false, false, 1, {
 	testSubtitleCandidates: true,
@@ -1642,6 +1662,7 @@ const filteredSubtitleLines = filteredSubtitleCandidates.logs.map((entry) => ent
 assert(filteredSubtitleLines.some((line) => line.includes(frenchSubtitleUrl) && line.includes('Subtitle')));
 assert(!filteredSubtitleLines.some((line) => line.includes(audioSubtitleUrl) || line.includes(japaneseCaptionUrl)));
 assertSimulationStopsBeforeOutput(filteredSubtitleCandidates);
+assert.deepEqual(skippedTransfers(filteredSubtitleCandidates.logs), ['Total parts in video stream:', 'Total parts in audio stream:', 'Downloading subtitle (fr)...']);
 
 const disabledSubtitleCandidates = await preview(0, false, false, 1, {
 	testSubtitleCandidates: true,
@@ -1652,6 +1673,7 @@ const disabledSubtitleCandidates = await preview(0, false, false, 1, {
 });
 assert(!disabledSubtitleCandidates.logs.some((entry) => [audioSubtitleUrl, frenchSubtitleUrl, japaneseCaptionUrl].some((url) => entry.join(' ').includes(url))));
 assertSimulationStopsBeforeOutput(disabledSubtitleCandidates);
+assert.deepEqual(skippedTransfers(disabledSubtitleCandidates.logs), ['Total parts in video stream:', 'Total parts in audio stream:']);
 
 const convertedSubtitlePreview = await preview(0, false, false, 1, {
 	testSubtitleCandidates: true,
@@ -1672,6 +1694,7 @@ assert.deepEqual(
 );
 assert(!convertedSubtitlePreview.requests.some(([target]) => target.startsWith('https://fonts.example.test/')));
 assertSimulationStopsBeforeOutput(convertedSubtitlePreview);
+assert.equal(skippedTransfers(convertedSubtitlePreview.logs).at(-1), 'Downloading font: one.ttf');
 
 const noConversionFontPreview = await preview(0, false, false, 1, {
 	testSubtitleCandidates: true,
@@ -1823,12 +1846,14 @@ const dashVideoHlsAudioOptions = {
 };
 const dashVideoHlsAudioPreview = await preview(0, false, false, 1, { ...dashVideoHlsAudioOptions, dryRun: true });
 assert.equal(dashVideoHlsAudioPreview.result, true);
+assert.deepEqual(skippedTransfers(dashVideoHlsAudioPreview.logs), ['Total parts in video stream:', 'Total parts in audio stream:', 'Downloading signs (en)...']);
 assert(dashVideoHlsAudioPreview.logs.some((entry) => entry.join(' ').includes('expected DASH, using HLS (audio)')));
 assertSimulationStopsBeforeOutput(dashVideoHlsAudioPreview);
 
 for (const [where, dryRun] of [
 	['audio-master', true],
 	['audio-master', false],
+	['audio', true],
 	['audio', false]
 ]) {
 	const run = await preview(0, false, false, 1, { ...dashVideoHlsAudioOptions, testFairPlayAt: where, dryRun });
@@ -2020,6 +2045,7 @@ for (const [videoEndpoint, audioEndpoint, spareCapacity] of [
 }
 
 function assertFairPlayAfterSelection(run, role, playlistUrl) {
+	assert.deepEqual(skippedTransfers(run.logs), [], 'FairPlay stops before the first transfer');
 	const lines = run.logs.map((entry) => entry.join(' '));
 	const choice = lines.findIndex((line) => /Selected quality:|<-- (?:Re-)?Selected/i.test(line));
 	const url = run.logs.findIndex(([label, value]) => label === 'Playlist URL:' && value === playlistUrl);
@@ -2128,5 +2154,6 @@ const expectedLegacy = dubFamily('legacy1', 3000000, 'one.example.test', normal.
 assert.deepEqual(JSON.parse(JSON.stringify(normal.downloaderInputs[0].m3u8json.segments)), JSON.parse(JSON.stringify(expectedLegacy.segments)));
 assert.equal(normal.downloaderInputs[0].m3u8json.segments[0].map.uri, expectedLegacy.segments[0].map.uri);
 assert(!normal.effects.includes('mux') && !normal.effects.includes('archive'));
+assert.deepEqual(skippedTransfers(normal.logs), []);
 
 output.log('Crunchy manifest and preview contracts passed');
