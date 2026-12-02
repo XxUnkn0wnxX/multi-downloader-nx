@@ -139,12 +139,28 @@ function selectedHidiveEpisode() {
 const hidiveManifest = {
 	cdn: {
 		video: [
-			{ bandwidth: 900000, quality: { width: 640, height: 360 }, segments: [{ map: { uri: 'https://video.example/360/init.mp4?token=full-video-360' } }] },
-			{ bandwidth: 3200000, quality: { width: 1280, height: 720 }, segments: [{ map: { uri: 'https://video.example/720/init.mp4?token=full-video-720' } }] }
+			{
+				bandwidth: 900000,
+				quality: { width: 640, height: 360 },
+				segments: [{ uri: 'https://video.example/360/first.m4s?media=360', map: { uri: 'https://video.example/360/init.mp4?token=full-video-360' } }]
+			},
+			{
+				bandwidth: 3200000,
+				quality: { width: 1280, height: 720 },
+				segments: [{ uri: 'https://video.example/720/first.m4s?media=720', map: { uri: 'https://video.example/720/init.mp4?token=full-video-720' } }]
+			}
 		],
 		audio: [
-			{ bandwidth: 192000, language: { code: 'fra', name: 'French' }, segments: [{ map: { uri: 'https://audio.example/fra/init.mp4?token=full-audio-fra' } }] },
-			{ bandwidth: 128000, language: { code: 'deu', name: 'German' }, segments: [{ map: { uri: 'https://audio.example/deu/init.mp4?token=full-audio-deu' } }] }
+			{
+				bandwidth: 192000,
+				language: { code: 'fra', name: 'French' },
+				segments: [{ uri: 'https://audio.example/fra/first.m4s?media=fra', map: { uri: 'https://audio.example/fra/init.mp4?token=full-audio-fra' } }]
+			},
+			{
+				bandwidth: 128000,
+				language: { code: 'deu', name: 'German' },
+				segments: [{ uri: 'https://audio.example/deu/first.m4s?media=deu', map: { uri: 'https://audio.example/deu/init.mp4?token=full-audio-deu' } }]
+			}
 		]
 	}
 };
@@ -298,7 +314,19 @@ try {
 	}
 
 	const hd = loadHidive();
-	const playback = { dash: [{ url: 'https://playback.example/manifest/master.mpd?full=1', drm: { jwtToken: 'jwt' }, subtitles: [] }] };
+	const playback = {
+		dash: [
+			{
+				url: 'https://playback.example/manifest/master.mpd?full=1',
+				drm: { jwtToken: 'jwt' },
+				subtitles: [
+					{ format: 'vtt', language: 'fr-FR', url: 'https://subs.example/fra.vtt?sub=1' },
+					{ format: 'vtt', language: 'de-DE', url: 'https://subs.example/deu.vtt' },
+					{ format: 'srt', language: 'fr-FR', url: 'https://subs.example/unused.srt' }
+				]
+			}
+		]
+	};
 	const episodeData = {
 		id: 55,
 		title: 'Episode title',
@@ -332,16 +360,33 @@ try {
 		}
 	});
 	hd.apiReq = async () => ({ ok: true, res: { text: async () => JSON.stringify(episodeData) } });
-	hd.req = { getData: async (url) => (url === 'https://playback.example/player' ? { ok: true, res: { text: async () => JSON.stringify(playback) } } : textResponse('<MPD/>')) };
+	hd.req = {
+		getData: async (url) => {
+			if (url === 'https://playback.example/player') return jsonResponse(playback);
+			assert.equal(url, playback.dash[0].url, 'Only playback metadata and the MPD may be requested');
+			return textResponse('<MPD/>');
+		}
+	};
 
 	await test('HIDIVE selected episode previews metadata, decimal bitrates and complete selected URLs before IO', async () => {
-		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions());
+		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dlsubs: ['fr'], fontName: 'Fixture Sans' }));
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
 		assert(logs.some(([, line]) => line.includes('1280x720 (3200 kb/s)')));
 		assert(logs.some(([, line]) => line.includes('Video Stream URL: https://video.example/720/init.mp4?token=full-video-720')));
 		assert(logs.some(([, line]) => line.includes('Audio Stream URL (French): https://audio.example/fra/init.mp4?token=full-audio-fra')));
 		assert(logs.some(([, line]) => line.includes('Audio Stream URL (German): https://audio.example/deu/init.mp4?token=full-audio-deu')));
+		const urls = logs
+			.map(([, line]) => line)
+			.filter((line) => line.includes('first media segment URL') || line.startsWith('Subtitle URL') || line.startsWith('Selected subtitle font'));
+		assert.deepEqual(urls, [
+			'Video first media segment URL: https://video.example/720/first.m4s?media=720',
+			'Audio first media segment URL (French): https://audio.example/fra/first.m4s?media=fra',
+			'Audio first media segment URL (German): https://audio.example/deu/first.m4s?media=deu',
+			'Subtitle URL (fr): https://subs.example/fra.vtt?sub=1',
+			'Selected subtitle font: Fixture Sans'
+		]);
+		assert(logs.some(([, line]) => line === `DASH manifest URL: ${playback.dash[0].url}`));
 		assert.deepEqual(effects, { bin: 0, cdm: 0, download: 0, mux: 0, archive: 0, path: 0, files: 0 });
 	});
 
@@ -379,10 +424,23 @@ try {
 		}
 	});
 
-	await test('HIDIVE no-audio preview works without CDM or binaries', async () => {
-		const result = await loadHidive().downloadMPD(hidiveManifest, [], selectedHidiveEpisode(), hidiveOptions({ noaudio: true, novids: true, dubLang: [] }));
-		assert.equal(result.dryRun, true);
-		assert(logs.some(([, line]) => line.includes('Video Stream URL: https://video.example/720/init.mp4?token=full-video-720')));
+	await test('HIDIVE subtitle-only dry run respects all, none, skip and conversion flags', async () => {
+		for (const [flags, count] of [
+			[{ dlsubs: ['all', 'none'] }, 2],
+			[{ dlsubs: ['none'] }, 0],
+			[{ dlsubs: ['all'], nosubs: true }, 0]
+		]) {
+			logs.length = 0;
+			const result = await loadHidive().downloadMPD(
+				hidiveManifest,
+				playback.dash[0].subtitles.filter((track) => track.format === 'vtt'),
+				selectedHidiveEpisode(),
+				hidiveOptions({ noaudio: true, novids: true, dubLang: [], fontName: 'Fixture Sans', noASSConv: true, ...flags })
+			);
+			assert.equal(result.dryRun, true);
+			assert.equal(logs.filter(([, line]) => line.startsWith('Subtitle URL')).length, count);
+			assert(!logs.some(([, line]) => /Stream URL|first media segment URL|Selected subtitle font/.test(line)));
+		}
 		assert.equal(effects.bin, 0);
 		assert.equal(effects.cdm, 0);
 		assert.equal(effects.download, 0);

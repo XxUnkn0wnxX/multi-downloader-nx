@@ -4620,6 +4620,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						}
 						if (/\/offline\/\d+\/(?:media|audio)\.m3u8$/.test(url)) {
 							const key = offlineUnsupported ? '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://synthetic"\n' : '';
+							offlineEvents.push({ kind: 'child', url });
 							const segment = url.endsWith('/audio.m3u8') ? 'audio.ts' : 'segment.ts';
 							return { ok: true, res: new Response(`#EXTM3U\n${key}#EXTINF:4,\n${segment}\n#EXT-X-ENDLIST\n`) };
 						}
@@ -4641,6 +4642,18 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					assert.equal(muxCalls.length, dryRun ? 0 : 1);
 					assert.equal(licenseCalls.length, 0);
 					assert.equal(archiveWrites.length, dryRun ? 0 : 1);
+					if (dryRun) {
+						assert.deepEqual(
+							offlineEvents.filter((event) => event.kind === 'child').map((event) => event.url),
+							['https://www.crunchyroll.com/offline/1080/media.m3u8']
+						);
+						for (const role of ['Video', 'Audio']) {
+							assert(
+								mediaLogs.some(([label, value]) => label === `${role} first media segment URL:` && value === 'https://www.crunchyroll.com/offline/1080/segment.ts')
+							);
+						}
+						assert(mediaLogs.some(([label, value]) => label.startsWith('Signs URL') && value === subtitleUrl));
+					}
 					assert.equal(offlineEvents.filter((event) => event.kind === 'subtitle').length, dryRun ? 0 : 1);
 					assert.equal(fileWrites.size, dryRun ? 0 : 1);
 					assert.equal(mediaLogs.filter(([message]) => String(message).includes('--qall is disabled with --offline-lic')).length, 1);

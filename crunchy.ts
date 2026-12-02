@@ -236,6 +236,18 @@ function previewHlsAudio(body: string, manifestUrl: string, serverOrdinal: numbe
 	return formatHlsAudio(parsed.master, selectHlsQuality(parsed, quality)?.variant, language);
 }
 
+function hlsAudioLocation(master: ReturnType<typeof hlsQualities>, variant: ReturnType<typeof selectHlsQuality>, url: string, language?: langsData.LanguageItem) {
+	const selection = selectHlsAudio(master.master, variant?.variant, language);
+	const uri = selection.selected?.[1].uri;
+	const inBand = (!!selection.selected && !uri) || (!selection.groupId && /(?:^|,)\s*(?:mp4a|ac-3|ec-3|opus|flac|alac)(?:[.,]|$)/i.test(variant?.CODECS ?? ''));
+	return { selection, inBand, url: uri ? new URL(uri, url).href : inBand ? variant?.uri : undefined };
+}
+
+function showSegmentUrls(role: 'Video' | 'Audio', first?: { uri: string; map?: { uri: string } }) {
+	if (first?.map?.uri) console.info(`${role} initialization URL:`, first.map.uri);
+	if (first?.uri) console.info(`${role} first media segment URL:`, first.uri);
+}
+
 const sessionAccountId = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
 const playbackSignIns = {
 	androidtv: { session: 'Android TV', command: '--device androidtv' },
@@ -3700,7 +3712,7 @@ export default class Crunchy implements ServiceClass {
 									)
 										return false;
 									muxOptions = { ...options, subdlfailed: audioOptions.subdlfailed };
-									res = { ...seen, data: [...seen.data, ...audio.data] };
+									res = { ...seen, previewFont: audio.previewFont, data: [...seen.data, ...audio.data] };
 								}
 							}
 						}
@@ -3728,7 +3740,7 @@ export default class Crunchy implements ServiceClass {
 							}
 							if (!audio || audio.error || (!options.dryRun && !options.noaudio && !audio.data.some((item) => item.type === 'Audio'))) return false;
 							muxOptions = { ...options, subdlfailed: audioOptions.subdlfailed };
-							res = { ...video.videoResult, data: [...video.videoResult.data, ...audio.data] };
+							res = { ...video.videoResult, previewFont: audio.previewFont, data: [...video.videoResult.data, ...audio.data] };
 						}
 					}
 				}
@@ -3745,7 +3757,10 @@ export default class Crunchy implements ServiceClass {
 			if (offlineController?.signal.aborted || res === undefined || res.error) {
 				return false;
 			} else {
-				if (options.dryRun) return true;
+				if (options.dryRun) {
+					if (res.previewFont && !options.novids && !options.mp4 && !options.skipmux && !options.skipSubMux) await this.getFonts(true, [res.previewFont]);
+					return true;
+				}
 				if (!options.skipmux) {
 					if (
 						!(await this.muxStreams(
@@ -4068,6 +4083,7 @@ export default class Crunchy implements ServiceClass {
 				data: DownloadedMedia[];
 				fileName: string;
 				error: boolean;
+				previewFont?: Font;
 		  }
 		| undefined
 	> {
@@ -4117,6 +4133,9 @@ export default class Crunchy implements ServiceClass {
 		let dlFailed = false;
 		let queueCleanupFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
+		const previewedSubtitles: { locale: langsData.LanguageItem; isCC: boolean; isSigns: boolean }[] = [];
+		let previewConvertedSubtitle = false;
+		const wantsSubtitle = (locale: string) => options.dlsubs.includes('all') || (!options.dlsubs.includes('none') && options.dlsubs.includes(locale));
 		const verifyOwner = async (owner: PlaybackAuth, role: PlaybackRole): Promise<boolean> => {
 			const valid = await this.verifyPlaybackOwner(owner, role, 3, offlineSignal);
 			if (!valid && globalPass) globalPass.noRetry = true;
@@ -4768,7 +4787,7 @@ export default class Crunchy implements ServiceClass {
 
 			if (options.novids && options.noaudio && !options.dryRun && !globalPass && !(await releaseGlobalSessions())) return undefined;
 
-			if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(options.novids && options.noaudio)) {
+			mediaSelection: if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(options.novids && options.noaudio)) {
 				let videoUrl = vcurStream.url as string;
 				let legacyUnavailable = false;
 				if (globalPass?.kind === 'video' && globalPass.selected.family !== 'Current') {
@@ -4895,10 +4914,41 @@ export default class Crunchy implements ServiceClass {
 						}
 					}
 					const hlsAudioPreview = options.dryRun && !options.noaudio && audioFormat === 'HLS';
+					const readHlsPlaylist = async (track: HlsTransferTrack, selectionShown: boolean) => {
+						if (!/^https?:$/.test(new URL(track.url).protocol)) { console.error('HLS playlist URL is not HTTP(S).'); return; }
+						if (!(await verifyOwner(track.owner, track.kind === 'video' ? 'Video' : 'Audio'))) return;
+						const response = await this.req.getData(track.url, { headers: this.publicUserAgentHeaders(track.owner.session), signal: offlineSignal });
+						if (!response.ok || !response.res) { console.error(`Could not fetch the selected HLS ${track.kind} playlist.`); return; }
+						try { return parseHlsTransferPlaylist(await response.res.text(), track.url); }
+						catch (error) {
+							if (error instanceof FairPlayError) stopForFairPlay(track.kind, track.url, selectionShown);
+							else reportHlsPlaylistError(track.kind, error);
+						}
+					};
+					const previewTracks: HlsTransferTrack[] = [];
+					const addHlsAudioPreview = (master = hlsQualities(astreamPlaylistBody, acurStream.url, options.x), variant = selectHlsQuality(master, options.q)) => {
+						console.info(formatHlsAudio(master.master, variant?.variant, audioLanguage));
+						const location = hlsAudioLocation(master, variant, acurStream.url, audioLanguage);
+						if (location.url) previewTracks.push({ kind: 'audio', url: location.url, owner: audioManifestOwner });
+					};
+					const previewHlsSegments = async () => {
+						const resolved: { track: HlsTransferTrack; playlist: ReturnType<typeof parseHlsTransferPlaylist> }[] = [];
+						for (const track of previewTracks) {
+							const role = track.kind === 'video' ? 'Video' : 'Audio';
+							console.info(`${role} playlist URL:`, track.url);
+							const prior = resolved.find((item) => item.track.owner === track.owner && item.track.url === track.url);
+							const playlist = prior?.playlist ?? await readHlsPlaylist(track, true);
+							if (!playlist) return false;
+							if (!prior) resolved.push({ track, playlist });
+							showSegmentUrls(role, playlist.segments[0]);
+						}
+						return true;
+					};
 					if (hlsAudioPreview && globalPass?.kind === 'audio') {
-						console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
+						addHlsAudioPreview();
+						if (!(await previewHlsSegments())) return undefined;
 						console.info('The HLS audio preview does not verify timing against the selected video.');
-						continue;
+						break mediaSelection;
 					}
 					if (!options.dryRun && (videoFormat === 'HLS' || audioFormat === 'HLS')) {
 						const needHlsVideo = !options.novids && !(dlVideoOnce && options.dlVideoOnce);
@@ -4928,14 +4978,11 @@ export default class Crunchy implements ServiceClass {
 							if (needHlsAudio && audioFormat === 'HLS') {
 								if (!audioMaster || !audioVariant) throw new Error('No selected HLS audio variant');
 								console.info(formatHlsAudio(audioMaster.master, audioVariant.variant, language));
-								const selection = selectHlsAudio(audioMaster.master, audioVariant.variant, language);
-								if (selection.groupId && !selection.selected) throw new Error('The requested HLS audio language is unavailable');
-								const audioUri = selection.selected?.[1].uri;
-								const inBand = !!selection.selected && !audioUri || !selection.groupId && /(?:^|,)\s*(?:mp4a|ac-3|ec-3|opus|flac|alac)(?:[.,]|$)/i.test(audioVariant.CODECS ?? '');
-								if (audioUri) hlsTracks.push({ kind: 'audio', url: new URL(audioUri, acurStream.url).href, owner: audioManifestOwner });
-								else if (inBand && sharedManifest && needHlsVideo && videoFormat === 'HLS') hlsTracks[0].combined = true;
-								else if (inBand) hlsTracks.push({ kind: 'audio', url: audioVariant.uri, owner: audioManifestOwner });
-								else if (sharedManifest && needHlsVideo && videoFormat === 'HLS' && videoAuth.slot === 'legacy' && !selection.groupId && !audioVariant.CODECS) {
+								const location = hlsAudioLocation(audioMaster, audioVariant, acurStream.url, language);
+								if (location.selection.groupId && !location.selection.selected) throw new Error('The requested HLS audio language is unavailable');
+								if (location.inBand && sharedManifest && needHlsVideo && videoFormat === 'HLS') hlsTracks[0].combined = true;
+								else if (location.url) hlsTracks.push({ kind: 'audio', url: location.url, owner: audioManifestOwner });
+								else if (sharedManifest && needHlsVideo && videoFormat === 'HLS' && videoAuth.slot === 'legacy' && !location.selection.groupId && !audioVariant.CODECS) {
 									hlsTracks[0].combined = true;
 									hlsTracks[0].verifyAudio = true;
 								} else throw new Error('The HLS manifest does not identify the requested audio');
@@ -4943,16 +4990,9 @@ export default class Crunchy implements ServiceClass {
 						} catch (error) { console.error(`Cannot use HLS: ${String(error)}`); return undefined; }
 						const hlsPlaylists: { track: HlsTransferTrack; playlist: ReturnType<typeof parseHlsTransferPlaylist> }[] = [];
 						for (const track of hlsTracks) {
-							if (!/^https?:$/.test(new URL(track.url).protocol)) { console.error('HLS playlist URL is not HTTP(S).'); return undefined; }
-							if (!(await verifyOwner(track.owner, track.kind === 'video' ? 'Video' : 'Audio'))) return undefined;
-							const response = await this.req.getData(track.url, { headers: this.publicUserAgentHeaders(track.owner.session), signal: offlineSignal });
-							if (!response.ok || !response.res) { console.error(`Could not fetch the selected HLS ${track.kind} playlist.`); return undefined; }
-							try { hlsPlaylists.push({ track, playlist: parseHlsTransferPlaylist(await response.res.text(), track.url) }); }
-							catch (error) {
-								if (error instanceof FairPlayError) stopForFairPlay(track.kind, track.url, !needHlsVideo || videoFormat === 'HLS');
-								else reportHlsPlaylistError(track.kind, error);
-								return undefined;
-							}
+							const playlist = await readHlsPlaylist(track, !needHlsVideo || videoFormat === 'HLS');
+							if (!playlist) return undefined;
+							hlsPlaylists.push({ track, playlist });
 						}
 						if (!routing.offline && !(await releaseGlobalSessions())) return undefined;
 						let selectedDashFileName: string | undefined;
@@ -5068,7 +5108,7 @@ export default class Crunchy implements ServiceClass {
 								);
 							}
 						}
-						if (hlsAudioPreview) console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
+						if (hlsAudioPreview) addHlsAudioPreview();
 						else if (globalPass?.kind !== 'video') console.info(formatDashAudioQualities(dashAudio, acurStream.audio_lang, !options.noaudio));
 
 						variables.push(
@@ -5092,16 +5132,11 @@ export default class Crunchy implements ServiceClass {
 						if (globalPass?.kind === 'video') console.info(`Selected video: ${formatVideoCandidate(globalPass.selected)}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						else if (globalPass?.kind !== 'audio') console.info(`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						if (options.dryRun) {
-							if (globalPass?.kind !== 'audio' && !options.novids) {
-								console.info('Video initialization URL:', chosenVideoSegments.segments[0].map.uri);
-								console.info('Video first media segment URL:', chosenVideoSegments.segments[0].uri);
-							}
-							if (!hlsAudioPreview && globalPass?.kind !== 'video' && !options.noaudio) {
-								console.info('Audio initialization URL:', chosenAudioSegments.segments[0].map.uri);
-								console.info('Audio first media segment URL:', chosenAudioSegments.segments[0].uri);
-							}
+							if (globalPass?.kind !== 'audio' && !options.novids && !(dlVideoOnce && options.dlVideoOnce)) showSegmentUrls('Video', chosenVideoSegments.segments[0]);
+							if (!hlsAudioPreview && globalPass?.kind !== 'video' && !options.noaudio) showSegmentUrls('Audio', chosenAudioSegments.segments[0]);
+							if (!(await previewHlsSegments())) return undefined;
 							if (!options.novids) dlVideoOnce = true;
-							continue;
+							break mediaSelection;
 						}
 						if (globalPass?.kind !== 'audio' && !options.novids) console.info('Stream URL:', chosenVideoSegments.segments[0].uri.split(',.urlset')[0]);
 						// TODO check filename
@@ -5415,7 +5450,7 @@ export default class Crunchy implements ServiceClass {
 						return undefined;
 					} else if (options.dryRun && videoFormat === 'HLS') {
 						const master = hlsQualities(vstreamPlaylistBody, videoUrl, options.x);
-						const { master: streamPlaylists, servers: plServerList, server: plSelectedServer, qualities: plQuality } = master;
+						const { servers: plServerList, server: plSelectedServer, qualities: plQuality } = master;
 						const selectedQuality = selectHlsQuality(master, options.q, retainedQuality);
 						if (retainedQuality && !selectedQuality) { console.error(`The returned HLS master has no ${retainedQuality.height}p quality.`); return undefined; }
 						if (options.q > plQuality.length) console.warn(`The requested quality of ${options.q} is greater than the maximum ${plQuality.length}. Using the maximum.`);
@@ -5454,24 +5489,30 @@ export default class Crunchy implements ServiceClass {
 								console.error(`Unable to find language for code ${vcurStream.audio_lang}`);
 								return;
 							}
-							console.info(`Selected quality: ${selectedQuality.dim} [Current M] [V:${vcurStream.audio_lang || 'und'}] @ ${plSelectedServer}`);
-							console.info('Stream URL:', selPlUrl);
+							if (selectedIndex !== undefined) {
+								console.info(`Selected quality: ${selectedQuality.dim} [Current M] [V:${vcurStream.audio_lang || 'und'}] @ ${plSelectedServer}`);
+								console.info('Stream URL:', selPlUrl);
+								previewTracks.push({ kind: 'video', url: selPlUrl, owner: videoAuth });
+							}
+							let dashAudioFirst: { uri: string; map?: { uri: string } } | undefined;
 							if (!options.noaudio) {
 								if (hlsAudioPreview) {
-									if (astreamPlaylistsReq === vstreamPlaylistsReq) {
-										console.info(formatHlsAudio(streamPlaylists, selectedQuality.variant, audioLanguage));
-									} else console.info(previewHlsAudio(astreamPlaylistBody, acurStream.url, options.x, options.q, audioLanguage));
+									if (sharedManifest) addHlsAudioPreview(master, selectedQuality);
+									else addHlsAudioPreview();
 								} else if (audioFormat === 'DASH') {
 									const audioUserAgent = audioManifestOwner.session.auth_type === 'web' ? savedWebAuthProfile(audioManifestOwner.session).userAgent : undefined;
 									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
+									dashAudioFirst = audio.audios[audio.selected]?.segments[0];
 									console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
 								} else {
 									console.warn('Audio: unsupported manifest format.');
 								}
 							}
+							if (!(await previewHlsSegments())) return undefined;
+							showSegmentUrls('Audio', dashAudioFirst);
 							if (!options.novids) dlVideoOnce = true;
-							continue;
+							break mediaSelection;
 						} else {
 							console.error('Quality not selected!\n');
 							dlFailed = true;
@@ -5481,12 +5522,23 @@ export default class Crunchy implements ServiceClass {
 						return undefined;
 					}
 				}
-			} else if (options.novids && options.noaudio) {
+			} else if (options.novids && options.noaudio && !options.dryRun) {
 				fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 			}
 
 			if (offlineSignal?.aborted) return undefined;
-			if (options.dryRun) continue;
+			if (options.dryRun) {
+				if (!dlFailed && !options.nosubs && !options.skipsubs && options.hslang === 'none' && options.dlsubs?.length) {
+					for (const track of this.subtitleTracks(pbData.meta, options.CC !== false)) {
+						if (!track.url || !wantsSubtitle(track.locale.locale)) continue;
+						if (previewedSubtitles.some((seen) => (seen.locale.cr_locale === track.locale.cr_locale || seen.locale.locale === track.locale.locale) && seen.isCC === track.isCC && seen.isSigns === track.isSigns)) continue;
+						previewedSubtitles.push(track);
+						console.info(`${track.isCC ? 'Caption' : track.isSigns ? 'Signs' : 'Subtitle'} URL (${track.locale.locale}):`, track.url);
+						if (track.format === 'vtt' && !options.noASSConv) previewConvertedSubtitle = true;
+					}
+				}
+				continue;
+			}
 			if (globalPass && !(await releaseGlobalSessions())) return undefined;
 			if (offlineSignal?.aborted) return undefined;
 
@@ -5565,7 +5617,7 @@ export default class Crunchy implements ServiceClass {
 							)
 						)
 							continue;
-						if ((options.dlsubs.includes('all') || options.dlsubs.includes(langItem.locale)) && subsItem?.url) {
+						if (wantsSubtitle(langItem.locale) && subsItem?.url) {
 							if (!subtitleAuthChecked || !this.sessionIsCurrent(subtitleOwner.session)) {
 								if (!(await verifyOwner(subtitleOwner, 'Subtitle metadata'))) return undefined;
 								subtitleAuthChecked = true;
@@ -5871,8 +5923,11 @@ export default class Crunchy implements ServiceClass {
 			}
 		}
 		if (offlineSignal?.aborted) return undefined;
+		const previewFont = options.dryRun && !dlFailed && previewConvertedSubtitle ? options.fontName as Font | undefined : undefined;
+		if (previewFont) console.info('Selected subtitle font:', previewFont);
 		return {
 			error: dlFailed,
+			...(previewFont ? { previewFont } : {}),
 			data: files,
 			fileName: fileName ? (path.isAbsolute(fileName) ? fileName : path.join(this.cfg.dir.content, fileName)) || './unknown' : './unknown'
 		};

@@ -747,6 +747,7 @@ export default class Hidive implements ServiceClass {
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
 		//Get actual MPD
+		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url);
 		if (!mpdRequest.ok || !mpdRequest.res) {
 			console.error('MPD Request Failed');
@@ -821,6 +822,7 @@ export default class Hidive implements ServiceClass {
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
 		//Get actual MPD
+		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url);
 		if (!mpdRequest.ok || !mpdRequest.res) {
 			console.error('MPD Request Failed');
@@ -1000,16 +1002,35 @@ export default class Hidive implements ServiceClass {
 			`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}${chosenAudios.length > 0 ? `\n\tAudio: ${chosenAudios[0].resolutionText}` : ''}\n\tServer: ${selectedServer}`
 		);
 		console.info(`Selected (Available) Audio Languages: ${chosenAudios.map((a) => a.language.name).join(', ')}`);
+		const requestedSubs = (options.dlsubs ?? []) as string[];
+		const allSubs = requestedSubs.includes('all');
+		const wantsSubtitle = (locale: string) => allSubs || (!requestedSubs.includes('none') && requestedSubs.includes(locale));
 		if (options.dryRun) {
-			console.info('Video Stream URL:', chosenVideoSegments.segments[0].map.uri);
-			for (const audio of chosenAudios) {
-				console.info(`Audio Stream URL (${audio.language.name}):`, audio.segments[0].map.uri);
+			if (!options.novids) {
+				const first = chosenVideoSegments.segments[0];
+				if (first?.map?.uri) console.info('Video Stream URL:', first.map.uri);
+				if (first?.uri) console.info('Video first media segment URL:', first.uri);
 			}
-		} else {
-			console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
+			if (!options.noaudio) {
+				for (const audio of chosenAudios) {
+					const first = audio.segments[0];
+					if (first?.map?.uri) console.info(`Audio Stream URL (${audio.language.name}):`, first.map.uri);
+					if (first?.uri) console.info(`Audio first media segment URL (${audio.language.name}):`, first.uri);
+				}
+			}
+			if (!options.nosubs && !options.skipsubs) {
+				let selectedVtt = false;
+				for (const sub of subs) {
+					const lang = langsData.languages.find((item) => item.new_hd_locale === sub.language);
+					if (!lang || !sub.url || !wantsSubtitle(lang.locale)) continue;
+					console.info(`Subtitle URL (${lang.locale}):`, sub.url);
+					if (sub.format === 'vtt') selectedVtt = true;
+				}
+				if (selectedVtt && !options.noASSConv && options.fontName) console.info('Selected subtitle font:', options.fontName);
+			}
+			return { dryRun: true, error: false, data: [], fileName: '' };
 		}
-
-		if (options.dryRun) return { dryRun: true, error: false, data: [], fileName: '' };
+		console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
 
 		const fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 
@@ -1251,7 +1272,7 @@ export default class Hidive implements ServiceClass {
 						fs.mkdirSync(dirName, { recursive: true });
 					}
 					sxData.language = subLang;
-					if (options.dlsubs.includes('all') || options.dlsubs.includes(subLang.locale)) {
+					if (wantsSubtitle(subLang.locale)) {
 						const getVttContent = await this.req.getData(sub.url);
 						if (getVttContent.ok && getVttContent.res) {
 							let sBody = await getVttContent.res.text();

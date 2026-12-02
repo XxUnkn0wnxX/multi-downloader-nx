@@ -2,6 +2,10 @@
 
 Use this guide to build the CLI from source, check a change on `develop`, or publish the tested `main` revision. For the differences from upstream and why they matter, see [Fork changes](fork-changes.md). For a packaged CLI, start with [Getting started](GET-STARTED.md).
 
+## Provider maintenance scope
+
+Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animation Digital Network (ADN) behavior when changing shared code. ADN-specific fixes, enhancements and tuning are outside the current scope.
+
 ## Build from source
 
 Install Node.js 22 or newer and pnpm 10 or newer. The following commands clone the fork’s working branch and open CLI help. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)

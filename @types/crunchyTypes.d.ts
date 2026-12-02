@@ -6,6 +6,7 @@ import { DownloadInfo } from './messageHandler';
 import { CrunchyVideoPlayStreams, CrunchyAudioPlayStreams } from './enums';
 
 export type CrunchyDownloadOptions = {
+	skipSubMux?: boolean;
 	dryRun?: boolean;
 	offlineLic?: boolean;
 	bypasssync?: boolean;
