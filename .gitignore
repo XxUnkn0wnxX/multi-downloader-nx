@@ -137,3 +137,5 @@ playready/*
 /config/cr_playback_status.json.*.tmp
 /config/hd_rate_limit-*.json
 /config/hd_rate_limit-*.json.*.tmp
+/config/cr_rate_limit-*.json
+/config/cr_rate_limit-*.json.*.tmp

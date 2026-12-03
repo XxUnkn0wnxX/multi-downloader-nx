@@ -508,6 +508,7 @@ const deps = {
 		}
 	},
 	'./modules/module.crunchy-playback-recovery': recoveryModule,
+	'./modules/module.account-rate-limits': compile('modules/module.account-rate-limits.ts', {}),
 	'./modules/module.crunchy-playback-status': { accountBinding: () => undefined, observePlaybackWait() {}, readPlaybackWait() {} },
 	'./modules/module.crunchy-discovery-scheduler': schedulerModule,
 	'./modules/module.crunchy-video-selection': {

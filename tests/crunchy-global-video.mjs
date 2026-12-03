@@ -1361,6 +1361,7 @@ const mediaDeps = {
 	'./modules/module.crunchy-video-catalog': catalog,
 	'./modules/module.crunchy-video-selection': realSelection,
 	'./modules/module.crunchy-playback-recovery': recoveryModule,
+	'./modules/module.account-rate-limits': compile('modules/module.account-rate-limits.ts'),
 	'./modules/module.crunchy-playback-status': statusModule,
 	'./modules/module.crunchy-discovery-scheduler': scheduler,
 	'./modules/module.working-indicator': {
@@ -4494,6 +4495,11 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert(!String(elapsedStatus?.[0]).includes('T') && !String(elapsedStatus?.[0]).includes('Z'));
 		assert(calls.every((call) => !call.method && !call.target.includes('/play')));
 		assert.equal(calls.length, 3);
+		const stored = mediaDeps['./modules/module.account-rate-limits'];
+		const sessionScope = { provider: 'cr', scope: 'sessions' };
+		const wait = stored.readRateLimit(path.join(dir, 'config'), 'status-account', sessionScope);
+		assert.equal(wait.retryAt - wait.observed, 476_000);
+		assert.equal(stored.readRateLimit(path.join(dir, 'config'), 'different-account', sessionScope), undefined);
 		const observed = statusNow;
 		const binding = statusModule.accountBinding('status-account');
 		statusModule.observePlaybackWait(path.join(dir, 'config'), binding, new Response('', { status: 429, headers: { 'Retry-After': '61' } }), observed);
@@ -4517,6 +4523,26 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert.equal(await service.cli(), false);
 		assert(mediaLogs.some((entry) => String(entry[0]).includes('allowance: unknown')));
 		assert(mediaLogs.some((entry) => String(entry[0]).includes('sessions: 0')));
+		assert(mediaLogs.some(([s]) => /Last sessions HTTP 429:.*retry in \d+s/.test(s)));
+		const latestHint = stored.readRateLimit(path.join(dir, 'config'), 'status-account', sessionScope);
+		service.req.getData = async (target) => {
+			const isSessions = target === 'https://api.example.test/sessions';
+			const res = new Response('', { status: 429, headers: isSessions ? {} : { 'Retry-After': '90' } });
+			return { ok: false, error: { res } };
+		};
+		mediaLogs.length = 0;
+		assert.equal(await service.cli(), false);
+		assert(mediaLogs.some(([s]) => /Status sessions.*saved retry in \d+s/.test(s)));
+		assert(mediaLogs.some(([s]) => /Status account.*Retry-After 01:30/.test(s)));
+		assert.equal(stored.readRateLimit(path.join(dir, 'config'), 'status-account', sessionScope).retryAt, latestHint.retryAt);
+		const refreshBeforeFailure = service.refreshToken;
+		service.refreshToken = async () => false;
+		service.req.getData = async () => assert.fail('A failed refresh must stop the live snapshot');
+		mediaLogs.length = 0;
+		assert.equal(await service.cli(), false);
+		assert(mediaLogs.some(([s]) => /Last sessions HTTP 429:.*retry in \d+s/.test(s)));
+		assert(mediaLogs.some(([s]) => s.includes('Last observed playback wait:')));
+		service.refreshToken = refreshBeforeFailure;
 		let pendingStart;
 		const started = new Promise((resolve) => {
 			pendingStart = resolve;

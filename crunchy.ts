@@ -84,6 +84,7 @@ import {
 } from './modules/module.crunchy-playback-recovery';
 import { defaultDiscoveryClock, DiscoveryScheduler, retryAfterMs, rateLimitNotice } from './modules/module.crunchy-discovery-scheduler';
 import { WorkingIndicator } from './modules/module.working-indicator';
+import { crunchyRateScopes, readRateLimit, observeRateLimit, savedRateWait } from './modules/module.account-rate-limits';
 import { accountBinding, formatLocalRetryTime, formatPlaybackDuration, observePlaybackWait, readPlaybackWait } from './modules/module.crunchy-playback-status';
 import { AndroidObject, CrunchyAndroidObject, CrunchyMVObject } from './@types/crunchyAndroidObject';
 import { CrunchyChapters, CrunchyChapter, CrunchyOldChapter } from './@types/crunchyChapters';
@@ -700,19 +701,49 @@ export default class Crunchy implements ServiceClass {
 		);
 	}
 
+	private rateLimitDirectory(): string {
+		return yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg?.dir?.config ?? '');
+	}
+
 	private async playbackStatus(debug: boolean): Promise<boolean> {
 		if (!this.token.refresh_token) {
 			console.error('Login required to check Crunchyroll playback status.');
 			return false;
 		}
-		if (!(await this.refreshToken(true, true))) return false;
+		const directory = this.rateLimitDirectory();
+		const owner = sessionAccountId(this.token.account_id);
+		const saved = new Map(crunchyRateScopes.map((scope) => [scope, readRateLimit(directory, owner, { provider: 'cr', scope })]));
+		const showSaved = (identity: string | undefined) => {
+			for (const [scope, record] of saved) {
+				if (record) console.info(`Last ${scope} HTTP 429: ${new Date(record.observed).toLocaleString()} (local), ${savedRateWait(record) ?? 'Retry-After unknown'}.`);
+			}
+			const record = readPlaybackWait(directory, accountBinding(identity));
+			if (record) {
+				const remaining = Math.max(0, record.deadline - Date.now());
+				console.info(
+					remaining
+						? `Last observed playback wait: ${formatPlaybackDuration(remaining)} remaining. Earliest suggested retry (local time): ${formatLocalRetryTime(record.deadline)}. Current playback is unverified.`
+						: 'Last observed playback wait elapsed; current playback is unverified.'
+				);
+			} else console.info('No recorded playback wait; current playback is unverified.');
+		};
+		if (!(await this.refreshToken(true, true))) {
+			const scope = `refresh-${crunchySessionSlot(this.token)}` as const;
+			const latest = readRateLimit(directory, owner, { provider: 'cr', scope });
+			if (latest?.observed !== saved.get(scope)?.observed) saved.delete(scope);
+			showSaved(owner);
+			return false;
+		}
+		const account = sessionAccountId(this.token.account_id);
+		if (owner !== account) {
+			for (const scope of crunchyRateScopes) saved.set(scope, readRateLimit(directory, account, { provider: 'cr', scope }));
+		}
 		const headers: FetchParams = {
 			headers: {
 				Authorization: `Bearer ${this.token.access_token}`,
 				...this.deviceHeaders()
 			}
 		};
-		const binding = accountBinding(this.token.account_id);
 		const controller = new AbortController();
 		const onSignal = () => controller.abort();
 		const cli = process.env.isGUI !== 'true';
@@ -729,13 +760,24 @@ export default class Crunchy implements ServiceClass {
 		let limit: number | undefined,
 			active: number | undefined,
 			failed = false;
-		const stages: { name: string; status?: number; wait?: number }[] = [];
+		type Stage = { name: 'account' | 'benefits' | 'sessions'; status?: number; wait?: number; cached?: string };
+		const stages: Stage[] = [];
 		try {
 			await boundedRequest(
 				async (signal) => {
-					const get = async (name: string, url: string): Promise<any> => {
+					const get = async (name: Stage['name'], url: string): Promise<any> => {
 						if (signal.aborted) throw new Error('status cancelled');
-						const stage: { name: string; status?: number; wait?: number } = { name };
+						const stage: Stage = { name };
+						const received = (res: Response) => {
+							if (signal.aborted) return;
+							stage.status = res.status;
+							stage.wait = retryAfterMs(res.headers.get('retry-after'), res.headers.get('date'), Date.now());
+							if (res.status === 429) {
+								const record = observeRateLimit(directory, account, { provider: 'cr', scope: name }, res);
+								stage.cached = savedRateWait(record ?? saved.get(name));
+								saved.delete(name);
+							}
+						};
 						stages.push(stage);
 						try {
 							const response = await this.req.getData(url, {
@@ -744,13 +786,11 @@ export default class Crunchy implements ServiceClass {
 								quietErrors: true,
 								quietDebug: true,
 								skipErrorBody: true,
-								onResponse: (res) => {
-									stage.status = res.status;
-									stage.wait = retryAfterMs(res.headers.get('retry-after'), res.headers.get('date'), Date.now());
-								}
+								onResponse: received
 							});
 							if (signal.aborted) throw new Error('status cancelled');
-							stage.status ??= response.res?.status ?? response.error?.res?.status;
+							const res = response.res ?? response.error?.res;
+							if (stage.status === undefined && res) received(res);
 							if (!response.ok || !response.res || response.error) {
 								failed = true;
 								return undefined;
@@ -796,18 +836,10 @@ export default class Crunchy implements ServiceClass {
 				);
 			if (stage.status === 429)
 				console.warn(
-					`Status ${stage.name} request returned HTTP 429; ${stage.wait !== undefined ? `Retry-After ${Number.isFinite(stage.wait) ? formatPlaybackDuration(stage.wait) : 'too large to represent'}` : 'Retry-After unknown'}.`
+					`Status ${stage.name} request returned HTTP 429; ${stage.wait !== undefined ? `Retry-After ${Number.isFinite(stage.wait) ? formatPlaybackDuration(stage.wait) : 'too large to represent'}` : stage.cached ? `saved ${stage.cached}` : 'Retry-After unknown'}.`
 				);
 		}
-		const record = readPlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), binding);
-		if (record) {
-			const remaining = Math.max(0, record.deadline - Date.now());
-			console.info(
-				remaining
-					? `Last observed playback wait: ${formatPlaybackDuration(remaining)} remaining. Earliest suggested retry (local time): ${formatLocalRetryTime(record.deadline)}. Current playback is unverified.`
-					: 'Last observed playback wait elapsed; current playback is unverified.'
-			);
-		} else console.info('No recorded playback wait; current playback is unverified.');
+		showSaved(account);
 		return !failed;
 	}
 
@@ -1205,12 +1237,20 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async authRequest(url: string, options?: FetchParams) {
+	private async authRequest(url: string, options?: FetchParams, refreshOwner?: CrunchySession) {
 		const result = await this.req.getData(url, { ...options, requireHttp2: true });
 		if (authTransportNotice(result.error)) throw result.error;
 		const response = result.res ?? result.error?.res;
 		if (response?.status === 429) {
-			console.warn(rateLimitNotice('Crunchyroll authentication', response.headers.get('retry-after'), response.headers.get('date')));
+			const observation =
+				refreshOwner &&
+				observeRateLimit(
+					this.rateLimitDirectory(),
+					sessionAccountId(refreshOwner.account_id),
+					{ provider: 'cr', scope: `refresh-${crunchySessionSlot(refreshOwner)}` },
+					response
+				);
+			console.warn(rateLimitNotice('Crunchyroll authentication', response.headers.get('retry-after'), response.headers.get('date'), savedRateWait(observation)));
 			return { ...result, res: response };
 		}
 		return result;
@@ -2000,12 +2040,14 @@ export default class Crunchy implements ServiceClass {
 			onRequest,
 			onResponse,
 			signal,
+			refreshOwner,
 			profile
 		}: {
 			onRejected?: () => void;
 			onRequest?: () => void;
 			onResponse?: FetchParams['onResponse'];
 			signal?: AbortSignal;
+			refreshOwner?: CrunchySession;
 			profile: WebAuthProfile;
 		}
 	): Promise<Record<string, any> | undefined> {
@@ -2029,7 +2071,7 @@ export default class Crunchy implements ServiceClass {
 			...(signal ? { signal, redirect: 'manual' as const } : {})
 		};
 		onRequest?.();
-		const authReq = await this.authRequest(api.auth, authReqOpts);
+		const authReq = await this.authRequest(api.auth, authReqOpts, refreshOwner);
 		if (!authReq.ok || !authReq.res) {
 			const providerError = await classifyOAuthError(authReq.res);
 			if (providerError === 'invalid_client') throw new Error(CR_WEB_BASIC_REJECTED);
@@ -2295,7 +2337,7 @@ export default class Crunchy implements ServiceClass {
 	): Promise<CrunchySession | undefined> {
 		const request: reqModule.Req['getData'] = (url, options) => {
 			onRequest?.();
-			return this.authRequest(url, options);
+			return this.authRequest(url, options, previous);
 		};
 		if (previous.auth_type === 'android') return refreshPhoneToken(request, previous, onRejected, onResponse);
 		if (previous.auth_type === 'web') {
@@ -2303,6 +2345,7 @@ export default class Crunchy implements ServiceClass {
 			const token = await this.requestWebToken(previous.refresh_token, previous.device_id || randomUUID(), 'Token Refresh Failed!', {
 				onRejected,
 				onRequest,
+				refreshOwner: previous,
 				profile,
 				onResponse,
 				signal: AbortSignal.timeout(15_000)

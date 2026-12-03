@@ -30,6 +30,7 @@ const ignore = [
 	'./config/updates.json$',
 	'./config/cr_playback_status.json*',
 	'./config/hd_rate_limit-*.json*',
+	'./config/cr_rate_limit-*.json*',
 	'./config/*_token.yml$',
 	'./config/*_sess.yml$',
 	'./config/*_profile.yml$',

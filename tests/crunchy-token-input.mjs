@@ -231,6 +231,7 @@ try {
 			}
 		},
 		'./modules/module.crunchy-playback-recovery': { PlaybackRefusal: class extends Error {} },
+		'./modules/module.account-rate-limits': compile(path.join(root, 'modules/module.account-rate-limits.ts'), require),
 		'./modules/module.crunchy-playback-status': { accountBinding: () => undefined, observePlaybackWait() {}, readPlaybackWait() {} },
 		'./modules/module.crunchy-video-selection': { boundedRequest: async (operation) => operation(new AbortController().signal) },
 		'node:crypto': { randomUUID: () => generatedDeviceId }
@@ -3069,6 +3070,39 @@ try {
 			crunchyPhoneAuth.loginWithPhone = login;
 			cfg.saveCRTokenAtomic = save;
 		}
+	});
+	await test('refresh Retry-After survives independently for web, phone, TV and legacy sign-ins', async () => {
+		const dir = fs.mkdtempSync(path.join(work, 'refresh-observations-'));
+		const observations = stubs['./modules/module.account-rate-limits'];
+		const owner = 'synthetic-retry-owner';
+		for (const [index, slot] of ['web', 'android', 'androidtv', 'legacy'].entries()) {
+			const { service } = makeService({});
+			service.cfg.dir = { config: dir };
+			const previous = {
+				auth_type: slot === 'androidtv' ? 'device' : slot,
+				account_id: owner,
+				refresh_token: 'fixture-refresh',
+				device_id: generatedDeviceId,
+				device_name: 'synthetic-device',
+				device_type: 'synthetic-type',
+				web_auth_profile: phoneAuth.webAuthProfile('chrome', 'darwin')
+			};
+			const seconds = 60 + index;
+			let count = 0;
+			service.req.getData = async (_url, options) => {
+				count++;
+				const res = new Response('', { status: 429, headers: { 'Retry-After': String(seconds) } });
+				options.onResponse?.(res);
+				return { ok: false, res };
+			};
+			assert.equal(await service.requestRefreshedSession(previous, {}), undefined);
+			assert.equal(count, 1, slot);
+			const scope = { provider: 'cr', scope: 'refresh-' + slot };
+			const record = observations.readRateLimit(dir, owner, scope);
+			assert.equal(record.retryAt - record.observed, seconds * 1000, slot);
+			assert.equal(observations.readRateLimit(dir, 'other-account', scope), undefined);
+		}
+		assert.equal(fs.readdirSync(dir).length, 4);
 	});
 	await test('check-auth refreshes saved slots and distinguishes invalid credentials from temporary failures', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];

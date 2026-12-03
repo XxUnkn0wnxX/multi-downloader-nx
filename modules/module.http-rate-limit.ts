@@ -33,9 +33,9 @@ export function retryAfterMs(value: string | null, serverDate: string | null, wa
 	return Math.max(0, date - reference);
 }
 
-export function rateLimitNotice(stage: string, retryAfter: string | null, serverDate: string | null): string {
+export function rateLimitNotice(stage: string, retryAfter: string | null, serverDate: string | null, savedWait?: string): string {
 	const wait = retryAfterMs(retryAfter, serverDate, Date.now());
-	if (wait === undefined) return `${stage} returned HTTP 429. Possible rate limit (Retry-After unknown).`;
+	if (wait === undefined) return `${stage} returned HTTP 429. Possible rate limit (${savedWait ? `saved ${savedWait}` : 'Retry-After unknown'}).`;
 	const delay = Number.isFinite(wait) ? Math.ceil(wait / 1000) + 's' : 'too large to represent';
 	return `${stage} rate limited (HTTP 429). Retry-After: ${delay}.`;
 }

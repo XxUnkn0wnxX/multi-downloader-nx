@@ -35,7 +35,7 @@ The result can show the account's stream allowance, active sessions, calculated 
 - **A playback wait is shown.** Wait until the suggested time, then try your original command again.
 - **A value is unknown or the lookup fails.** Try the check again later. AniDL cannot confirm available capacity from incomplete information.
 
-This check refreshes your saved login as needed and then allows up to 15 seconds for the status snapshot. It does not start playback or close sessions. The recorded playback wait comes from an earlier refusal and is stored locally for that account. It is separate from any `Retry-After` reported by the current status request. An available slot or an elapsed earlier wait does not confirm that the next playback request will succeed.
+This check refreshes your saved login as needed and then allows up to 15 seconds for the status snapshot. It does not start playback or close sessions. The recorded playback wait comes from an earlier refusal and is stored locally for that account. The status output also shows retry times for account, benefits, sessions and each saved login’s refresh. AniDL uses a live retry time when the server provides one. Otherwise it shows the earlier observation for that account and route. An available slot or an elapsed earlier wait does not confirm that the next playback request will succeed.
 
 For the Crunchyroll playback check, use `--service crunchy --check-status` with optional `--debug`.
 

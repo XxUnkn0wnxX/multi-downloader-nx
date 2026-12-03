@@ -91,7 +91,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'./modules/module.vtt2ass': { default: () => '', __esModule: true },
 		'./modules/module.helper': { default: {}, __esModule: true },
 		'./modules/module.working-indicator': {},
-		'./modules/module.hidive-status': {},
+		'./modules/module.account-rate-limits': {},
 		'./modules/module.http-rate-limit': {},
 		'./modules/module.api-urls': { api: { hd_new_api: 'https://api.hidive.test', hd_new_apiKey: 'k', hd_new_version: 'v' } },
 		'./modules/module.fetch': { Req: class {} },

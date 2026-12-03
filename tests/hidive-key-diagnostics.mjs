@@ -39,7 +39,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		'./modules/log': { console: fakeConsole },
 		path,
 		'./modules/module.app-args': { appArgv: () => ({ checkStatus: true }) },
-		'./modules/module.hidive-status': requireTs('../modules/module.hidive-status.ts', import.meta.url),
+		'./modules/module.account-rate-limits': requireTs('../modules/module.account-rate-limits.ts', import.meta.url),
 		'./modules/module.http-rate-limit': requireTs('../modules/module.http-rate-limit.ts', import.meta.url),
 		'./modules/module.working-indicator': {
 			WorkingIndicator: class {
@@ -400,19 +400,56 @@ for (const authenticated of [false, true]) {
 		assert.equal(await noHint.service.cli(), false);
 		const retry = fixture(key, [throttled('60')], account, workingDir);
 		assert.equal(await retry.service.cli(), false);
-		assert(retry.logs.some((s) => s.includes('Last series HTTP 429') && s.includes('Retry-After unknown')));
+		assert(retry.logs.some((s) => s.includes('HIDIVE series rate limited') && s.includes('Retry-After: 60s')));
+		assert(!retry.logs.some((s) => s.includes('Last series HTTP 429') && s.includes('Retry-After unknown')));
 		for (const hint of [undefined, '1']) {
 			const shorter = fixture(key, [throttled(hint)], account, workingDir);
 			assert.equal((await shorter.service.getSeries(3926)).isOk, false);
 		}
 		const record = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-series.json'), 'utf8'));
-		assert(record.retryAt > Date.now() + 55_000);
+		assert.equal(record.retryAt - record.observed, 1000);
+		assert(record.blockedUntil > Date.now() + 55_000);
 		const blocked = fixture(key, [], account, workingDir);
 		assert.equal(await blocked.service.cli(), false);
 		assert.equal(blocked.requests.length, 0);
+		const previous = { ...record, observed: Date.now() - 120_000, retryAt: Date.now() - 60_000 };
+		delete previous.retryObserved;
+		delete previous.blockedUntil;
+		fs.writeFileSync(path.join(config, 'hd_rate_limit-series.json'), JSON.stringify(previous));
+		const withoutHint = fixture(key, [throttled()], account, workingDir);
+		assert.equal(await withoutHint.service.cli(), false);
+		assert(withoutHint.logs.some((s) => s.includes('Possible rate limit (saved retry time elapsed)')));
+		assert(!withoutHint.logs.some((s) => s.includes('Retry-After unknown')));
+		const retained = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-series.json')));
+		assert.equal(retained.retryAt, previous.retryAt);
+		assert.equal(retained.retryObserved, previous.observed);
+		assert(retained.observed > previous.observed);
 		const other = fixture(key, [series()], { ...account, authorisationToken: jwt('other-account', now + 600) }, workingDir);
 		assert.equal(await other.service.cli(), true);
 		assert(other.logs.includes('No recorded HIDIVE account API HTTP 429 responses.'));
+		for (const [name, run, firstRoutes] of [
+			['manual', (s) => s.checkAuth(), []],
+			['status', (s) => s.cli(), []],
+			['series', async (s) => (await s.getSeries(12)).isOk, []],
+			['season-401', async (s) => (await s.getSeason(23)).isOk, ['/v4/season/23?rpp=20']],
+			['download', async (s) => (await s.downloadEpisode({ id: 34 }, {})).isOk, []]
+		]) {
+			const identity = 'synthetic-' + name;
+			const token = { ...account, authorisationToken: jwt(identity, firstRoutes.length ? now + 600 : now - 10) };
+			const runFixture = fixture(key, [...firstRoutes.map(() => failure(401)), throttled('75')], token, workingDir);
+			assert.equal(await run(runFixture.service), false, name);
+			assert.deepEqual(paths(runFixture), [...firstRoutes, refresh], name);
+			assert.equal(runFixture.saves.length, 0);
+			const observation = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-refresh.json'), 'utf8'));
+			assert.equal(observation.retryAt - observation.observed, 75000, name);
+			const status = fixture(key, [series()], { ...token, authorisationToken: jwt(identity, now + 600) }, workingDir);
+			assert.equal(await status.service.cli(), true);
+			assert(
+				status.logs.some((s) => /Last refresh HTTP 429.*retry in \d+s/.test(s)),
+				name
+			);
+			assert.deepEqual(paths(status), [catalog]);
+		}
 		for (const name of fs.readdirSync(config)) {
 			const contents = fs.readFileSync(path.join(config, name), 'utf8');
 			assert(![account.authorisationToken, account.refreshToken, 'fixture-account'].some((secret) => contents.includes(secret)));

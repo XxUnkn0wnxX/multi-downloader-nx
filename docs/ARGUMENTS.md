@@ -674,7 +674,7 @@ Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Andr
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run alone with optional `--debug`. Crunchyroll reports playback capacity, current HTTP 429 responses and its last observed playback wait. HIDIVE reports saved access-token expiry, previous HTTP 429 responses for the saved account and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 #### `--raw`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -802,7 +802,7 @@ Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Andr
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run alone with optional `--debug`. Crunchyroll reports playback capacity, current HTTP 429 responses and its last observed playback wait. HIDIVE reports saved access-token expiry, previous HTTP 429 responses for the saved account and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 
 </details>
 
