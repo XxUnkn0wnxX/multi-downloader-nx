@@ -81,6 +81,11 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		if (authDecision.kind === 'error') process.exitCode = 1;
 		return;
 	}
+	if (argv.service === 'hidive' && argv.crunchyAuthExplicit && argv.device === 'api') {
+		const service = new (await import('./hidive')).default(false, true);
+		if (!(await service.cli())) process.exitCode = 1;
+		return;
+	}
 	const { makeCommand, addToArchive } = await import('./modules/module.downloadArchive');
 	const archiveCommands = argv.downloadArchive && !argv.addArchive && !(argv.all && argv.but) ? makeCommand(argv.service) : undefined;
 	if (archiveCommands?.length === 0) {

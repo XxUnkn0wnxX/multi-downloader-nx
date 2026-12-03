@@ -58,7 +58,9 @@ const renderOptions = (options: typeof args, service?: string) => {
 		docs += groupArgs
 			.map((argument) => {
 				const flag = (argument.name.length > 1 ? '--' : '-') + argument.name;
-				const usage = [service ? `--service ${service}` : '', flag, argument.usage].filter(Boolean).join(' ');
+				const provider = argument.service.find((name) => name === service);
+				const serviceDoc = provider && provider !== 'all' ? argument.serviceDocs?.[provider] : undefined;
+				const usage = [service ? `--service ${service}` : '', flag, serviceDoc?.usage ?? argument.usage].filter(Boolean).join(' ');
 				const columns = [
 					'**Service**',
 					'**Usage**',
@@ -87,7 +89,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					configEntry = keys.map((key) => `\`${key}: \``).join(' or ');
 				}
 				const cells = [
-					transformService(argument.service),
+					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
 					`\`${argument.type}\``,
 					`\`${argument.demandOption ? 'Yes' : 'No'}\``,
@@ -103,7 +105,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					`| ${separator.join(' | ')} |`,
 					`| ${cells.join(' | ')} |`,
 					'',
-					argument.docDescribe === true ? argument.describe : argument.docDescribe
+					serviceDoc?.description ?? (argument.docDescribe === true ? argument.describe : argument.docDescribe)
 				].join('\n');
 			})
 			.join('\n');

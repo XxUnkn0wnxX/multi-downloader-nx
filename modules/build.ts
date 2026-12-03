@@ -95,7 +95,9 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	copyBundledFonts('./fonts', `${buildDir}/fonts`);
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
 	copyReleaseDocs('.', buildDir);
-	if (!gui) fs.copyFileSync('./crunchyroll-phone-signin.cjs', `${buildDir}/crunchyroll-phone-signin.cjs`);
+	if (!gui) {
+		for (const helper of ['crunchyroll-phone-signin.cjs', 'hidive-api-signin.cjs']) fs.copyFileSync(helper, `${buildDir}/${helper}`);
+	}
 	if (gui) {
 		fs.cpSync('./gui', `${buildDir}/gui`, { recursive: true });
 		fs.cpSync('./node_modules/open/xdg-open', `${buildDir}/xdg-open`, { recursive: true });

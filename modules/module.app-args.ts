@@ -260,6 +260,12 @@ const actionSelectors = new Set([
 const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean, cfg: Record<string, unknown>) => {
 	const explicit = (name: string) => program.getOptionValueSource(name) === 'cli';
 	parsed.crunchyAuthExplicit = explicit('device') || explicit('token');
+	if (!isGUI && parsed.service === 'hidive' && explicit('device')) {
+		const allowed = ['service', 'device', 'debug', 'dryRun', 'help', 'version'];
+		if (program.options.some((option) => explicit(option.attributeName()) && !allowed.includes(option.attributeName())))
+			program.error('Use --service hidive --device api with optional --debug or --dry-run.');
+		for (const name of ['token', 'username', 'password', 'silentAuth', 'auth']) delete parsed[name];
+	}
 	if (!isGUI && parsed.service === 'crunchy' && (parsed.crunchyAuthExplicit || explicit('auth') || explicit('silentAuth'))) {
 		// Saved CLI defaults must not turn an explicit login or help request into two competing methods.
 		for (const name of ['token', 'username', 'password', 'silentAuth']) {

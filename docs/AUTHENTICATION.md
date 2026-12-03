@@ -178,7 +178,7 @@ Exit status 0 means all three sessions passed. Status 1 means at least one is mi
 
 ## HIDIVE and ADN
 
-HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL will ask for your username or email, then your password.
+HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL will ask for your username or email, then your password. For HIDIVE, use `--service hidive --device api` to enter those details in an AniDL window. The window closes when the same API session has been saved.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

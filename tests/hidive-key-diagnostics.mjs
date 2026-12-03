@@ -33,12 +33,13 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	const fakeConsole = Object.fromEntries(
 		['info', 'warn', 'error', 'debug'].map((name) => [name, (...args) => logs.push(args.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' '))])
 	);
+	const cliOptions = { checkStatus: true };
 	const stubs = {
 		'./modules/module.fork-display': { displayVersion: () => 'fixture' },
 		'node:timers/promises': { setTimeout: async (milliseconds) => waits.push([milliseconds, requests.length]) },
 		'./modules/log': { console: fakeConsole },
 		path,
-		'./modules/module.app-args': { appArgv: () => ({ checkStatus: true }) },
+		'./modules/module.app-args': { appArgv: () => cliOptions },
 		'./modules/module.account-rate-limits': requireTs('../modules/module.account-rate-limits.ts', import.meta.url),
 		'./modules/module.http-rate-limit': requireTs('../modules/module.http-rate-limit.ts', import.meta.url),
 		'./modules/module.working-indicator': {
@@ -68,7 +69,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		{ exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal },
 		{ filename: 'hidive.ts' }
 	);
-	return { service: new module.exports.default(true), logs, requests, saves, waits };
+	return { service: new module.exports.default(true), logs, requests, saves, waits, cliOptions, stubs };
 }
 const failure = (status, body = '') => ({ ok: false, res: new Response(body, { status }) });
 const success = (body = {}, status = 200) => ({ ok: true, res: new Response(JSON.stringify(body), { status }) });
@@ -310,6 +311,44 @@ for (const stage of ['guest', 'password']) {
 		else assert(!f.logs.some((line) => /rate limit/i.test(line)));
 		assert(!f.logs.join(' ').includes('synthetic-private-detail'));
 	}
+}
+{
+	const f = fixture(key, []);
+	Object.assign(f.cliOptions, { checkStatus: false, crunchyAuthExplicit: true, device: 'api', dryRun: true });
+	assert.equal(await f.service.cli(), true);
+	assert.deepEqual(f.requests, []);
+	assert.deepEqual(f.saves, []);
+	assert(f.logs.some((message) => message.includes('sign-in window skipped')));
+}
+{
+	const f = fixture(key, [success({ authorisationToken: 'synthetic-guest' }), renewed(201), renewed()]);
+	Object.assign(f.cliOptions, { checkStatus: false, crunchyAuthExplicit: true, device: 'api' });
+	const controller = new globalThis.AbortController();
+	f.stubs['./modules/module.hidive-api-signin'] = { openHidiveApiSignIn: (submit) => submit({ username: 'fixture-user', password: 'synthetic-password' }, controller.signal) };
+	assert.equal(await f.service.cli(), true);
+	assert.equal(f.saves[0].auth_type, 'api');
+	assert.equal(await f.service.refreshToken(), true);
+	assert.deepEqual(paths(f), [guest, '/v2/login', refresh]);
+	assert(f.requests.every(({ headers }) => headers['User-Agent'] === 'undici'));
+	assert(f.requests.slice(0, 2).every(({ signal }) => signal === controller.signal));
+	assert(!f.logs.join(' ').includes('synthetic-password'));
+}
+{
+	const controller = new globalThis.AbortController();
+	const f = fixture(key, [
+		success({ authorisationToken: 'synthetic-guest' }),
+		{
+			ok: true,
+			res: {
+				json: async () => {
+					controller.abort();
+					return { authorisationToken: 'synthetic-new', refreshToken: 'synthetic-new-refresh' };
+				}
+			}
+		}
+	]);
+	assert.equal((await f.service.doAuth({ username: 'fixture-user', password: 'synthetic-password' }, controller.signal)).isOk, false);
+	assert.equal(f.saves.length, 0, 'closing the window during password sign-in preserves the old account');
 }
 for (const authenticated of [false, true]) {
 	const login = authenticated ? renewed(201) : expired();

@@ -51,9 +51,15 @@ export function crunchyLoginInstruction(options: string): string {
 export function crunchyCliAuthDecision(argv: CrunchyCliAuth): CrunchyCliAuthDecision {
 	const present = (value: unknown) => value !== undefined && value !== false;
 	if (argv.webProfile !== undefined && (argv.device !== 'web' || !isWebBrowser(argv.webProfile))) return { kind: 'error', message: WEB_BROWSER_INVALID };
+	if (argv.service === 'hidive' && argv.crunchyAuthExplicit && present(argv.device)) {
+		if (argv.device !== 'api') return { kind: 'error', message: 'For HIDIVE window sign-in, use --device api.' };
+		if (present(argv.token) || argv.auth || argv.silentAuth || argv.username !== undefined || argv.password !== undefined)
+			return { kind: 'error', message: 'Use --device api on its own and enter your credentials in the sign-in window.' };
+		return { kind: 'continue' };
+	}
 	if (argv.service && argv.service !== 'crunchy') {
 		if (argv.crunchyAuthExplicit && (present(argv.device) || present(argv.token)))
-			return { kind: 'error', message: '--device and --token are only supported for Crunchyroll.' };
+			return { kind: 'error', message: '--token is only supported for Crunchyroll. Device sign-in is available for Crunchyroll and HIDIVE.' };
 		return { kind: 'continue' };
 	}
 	if (argv.service === 'crunchy' && argv.token !== undefined && typeof argv.token !== 'string' && !(argv.token === true && argv.crunchyAuthExplicit))

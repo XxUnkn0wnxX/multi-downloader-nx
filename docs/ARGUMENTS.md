@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply only to Crunchyroll CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll CLI device commands and HIDIVE `--device api`. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -359,7 +359,7 @@ Use `--service crunchy` before these options. For the full help on your computer
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --device [type] [browser]` | `string` | `No` | `—` | `—` |
 
-Crunchyroll only. Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web` to sign in through the Crunchyroll window with Firefox. Use `--device web firefox` to select Firefox explicitly or `--device web chrome` to select Chrome. Put the browser name immediately after `web`. Each successful web sign-in replaces the same portable web session. The saved browser profile is used for subsequent web playback requests. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
+Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web` to sign in through the Crunchyroll window with Firefox. Use `--device web firefox` to select Firefox explicitly or `--device web chrome` to select Chrome. Put the browser name immediately after `web`. Each successful web sign-in replaces the same portable web session. The saved browser profile is used for subsequent web playback requests. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
 #### `--silentAuth`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -704,6 +704,13 @@ Use `--service hidive` before these options. For the full help on your computer,
 
 
 ### Authentication
+#### `--device`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- |
+| HIDIVE | `--service hidive --device api` | `string` | `No` | `—` | `—` |
+
+Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

@@ -918,8 +918,11 @@ try {
 			[{ service: 'crunchy', device: true, token: true, crunchyAuthExplicit: true }, 'error', /Choose only one/],
 			[{ service: 'crunchy', auth: true, device: 'androidtv', crunchyAuthExplicit: true }, 'error', /Choose only one/],
 			[{ service: 'hidive', auth: true }, 'continue', undefined],
+			[{ service: 'hidive', device: 'api', crunchyAuthExplicit: true }, 'continue', undefined],
+			[{ service: 'hidive', device: 'web', crunchyAuthExplicit: true }, 'error', /--device api/],
+			[{ service: 'crunchy', device: 'api', crunchyAuthExplicit: true }, 'error', /device/],
 			[{ service: 'adn', auth: true }, 'continue', undefined],
-			[{ service: 'hidive', device: true, crunchyAuthExplicit: true }, 'error', /only supported for Crunchyroll/]
+			[{ service: 'hidive', device: true, crunchyAuthExplicit: true }, 'error', /For HIDIVE window sign-in, use --device api/]
 		];
 		for (const [argv, kind, message] of cases) {
 			const decision = cliAuth.crunchyCliAuthDecision(argv);
@@ -4310,7 +4313,7 @@ try {
 				expectedCalls: 0,
 				exit: 1,
 				updates: 0,
-				error: /only supported for Crunchyroll/
+				error: /For HIDIVE window sign-in, use --device api/
 			}
 		]) {
 			logs.length = 0;

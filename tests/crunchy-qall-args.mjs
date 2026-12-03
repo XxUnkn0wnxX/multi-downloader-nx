@@ -346,6 +346,17 @@ assert.equal(parse(['--auth'], {}, undefined, false, false, 'adn').auth, true);
 		process.stderr.write = originalStderrWrite;
 	}
 }
+const apiArgs = parse(['--device=api', '--dry-run'], { token: 'fixture-default', password: 'fixture-default' }, undefined, false, false, 'hidive');
+assert.equal(apiArgs.device, 'api');
+assert.equal(apiArgs.crunchyAuthExplicit, true);
+assert.equal(apiArgs.dryRun, true);
+assert.equal(apiArgs.token, undefined);
+assert.equal(apiArgs.password, undefined);
+for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']])
+	assert.match(
+		throwsCliError(() => parse(['--device', 'api', ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
+		/--service hidive --device api/
+	);
 for (const [flag, id, episode] of [
 	['--srz', '12345', '4'],
 	['--series', '67890', '7']
@@ -612,7 +623,7 @@ for (const [argv, cfg, crunchy] of [
 	assert.equal(text.includes('--check-auth'), crunchy || argv.includes('hidive'));
 	assert.equal(text.includes('--offline-lic'), crunchy);
 	if (crunchy) assert.match(text.replace(/\s+/g, ' '), /--offline-lic Use experimental Android phone downloads\./);
-	assert.equal(text.includes('--device'), crunchy);
+	assert.equal(text.includes('--device'), crunchy || argv.includes('hidive'));
 	assert(text.includes('--dry-run'));
 	assert(text.includes('--update'));
 	assert(text.replace(/\s+/g, ' ').includes('Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork'));
@@ -625,6 +636,9 @@ const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
+assert.match(hidiveServiceHelp, /--device api/);
+assert(!hidiveServiceHelp.includes('--device androidtv'));
+assert(!crunchyServiceHelp.includes('--device api'));
 const adnServiceHelp = help(['--service', 'adn', '--help']);
 const helpFlags = (text) => new Set(Array.from(text.matchAll(/(?:^|[^\w-])(--[\w-]+|-[A-Za-z])(?=$|[^\w-])/g), (match) => match[1]));
 const helpsByService = { crunchy: crunchyServiceHelp, hidive: hidiveServiceHelp, adn: adnServiceHelp };
@@ -678,6 +692,8 @@ const providerBlock = (text, service) => {
 const globalReference = docs.split(/<details>/)[0];
 const providerReferences = Object.fromEntries(['crunchy', 'hidive', 'adn'].map((service) => [service, providerBlock(docs, service)]));
 assert.match(providerReferences.crunchy, /`--service crunchy --device \[type\] \[browser\]`/);
+assert.match(providerReferences.hidive, /`--service hidive --device api`/);
+assert(!providerReferences.hidive.includes('`--device web chrome`'));
 for (const command of ['--device web', '--device web firefox', '--device web chrome']) assert(providerReferences.crunchy.includes(`\`${command}\``));
 for (const option of args) {
 	const flag = (option.name.length === 1 ? '-' : '--') + option.name;

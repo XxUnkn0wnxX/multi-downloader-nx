@@ -126,6 +126,22 @@ export default class Hidive implements ServiceClass {
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkAuth();
 		if (argv.checkStatus) return this.checkStatus();
+		if (argv.crunchyAuthExplicit && argv.device === 'api') {
+			if (argv.dryRun) {
+				console.info('[Dry-Run] HIDIVE API sign-in window skipped.');
+				return true;
+			}
+			const { openHidiveApiSignIn } = await import('./modules/module.hidive-api-signin');
+			console.info('Sign in through the AniDL window to save your HIDIVE API session.');
+			try {
+				const saved = await openHidiveApiSignIn(async (data, signal) => (await this.doAuth(data, signal)).isOk);
+				if (!saved) console.info('HIDIVE API sign-in ended without saving.');
+				return saved;
+			} catch (error) {
+				console.error(error instanceof Error ? error.message : 'Unable to open HIDIVE sign-in.');
+				return false;
+			}
+		}
 
 		//below is for quickly testing API calls
 		/*const apiTest = await this.apiReq('/v4/season/18871', '', 'auth', 'GET');
@@ -318,11 +334,12 @@ export default class Hidive implements ServiceClass {
 		return { ok: true, res: apiReq.res };
 	}
 
-	public async doAuth(data: AuthData): Promise<AuthResponse> {
+	public async doAuth(data: AuthData, signal?: AbortSignal): Promise<AuthResponse> {
 		// Keep the anonymous bearer local to this explicit sign-in.
 		let bearer: string | undefined;
 		const bootstrapped = await this.runRecovery(async () => {
-			const result = await this.apiReqOnce('/v2/login/guest/checkin', '', 'none', 'POST');
+			if (signal?.aborted) return 'failed';
+			const result = await this.apiReqOnce('/v2/login/guest/checkin', '', 'none', 'POST', undefined, signal);
 			if (result.appKeyInvalid) return 'invalid-api-key';
 			if (!result.ok || !result.res) return isUnauthorized(result) ? 'retry' : 'failed';
 			const anonymous = await result.res.json().catch(() => undefined);
@@ -330,7 +347,7 @@ export default class Hidive implements ServiceClass {
 			bearer = anonymous.authorisationToken;
 			return 'success';
 		});
-		if (bootstrapped !== 'success' || !bearer) return { isOk: false, reason: new Error('Authentication failed') };
+		if (signal?.aborted || bootstrapped !== 'success' || !bearer) return { isOk: false, reason: new Error('Authentication failed') };
 		const authReq = await this.apiReqOnce(
 			'/v2/login',
 			{
@@ -339,13 +356,15 @@ export default class Hidive implements ServiceClass {
 			},
 			'auth',
 			'POST',
-			`Bearer ${bearer}`
+			`Bearer ${bearer}`,
+			signal
 		);
 		if (!authReq.ok || !authReq.res) {
 			console.error('Authentication failed!');
 			return { isOk: false, reason: new Error('Authentication failed') };
 		}
 		const tokens = await authReq.res.json().catch(() => undefined);
+		if (signal?.aborted) return { isOk: false, reason: new Error('Sign-in cancelled') };
 		if (!hasCredential(tokens?.refreshToken) || !this.saveSession(tokens, false)) {
 			console.error('Unable to save the HIDIVE account session.');
 			return { isOk: false, reason: new Error('Authentication failed') };
