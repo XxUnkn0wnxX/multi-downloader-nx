@@ -368,6 +368,17 @@ Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery
 
 A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
 
+### HIDIVE offline downloads
+
+Use `--offline-lic` with the saved HIDIVE Android phone sign-in. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for the command. The episode must allow offline viewing. Downloads require Widevine.
+
+```sh
+anidl --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run
+anidl --service hidive -e EPISODE_ID --offline-lic --dubLang eng
+```
+
+The preview checks offline eligibility and requested languages before any acquisition. Use `-q 1` for LOW, `-q 2` for MEDIUM, and `-q 3` or `-q 0` for HIGH. AniDL preserves `--dubLang` order and uses the episode’s offline languages for `--allDubs`. Each dub has its own acquisition and license. If AniDL cannot verify that the requested dubs share compatible video, choose one dub or use the regular HIDIVE download.
+
 ### Choose audio and quality
 
 By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest compatible video quality. To change either for one episode, add the option to your [download command](#download-the-episode).

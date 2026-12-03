@@ -724,6 +724,18 @@ try {
 					);
 				}
 			}
+			const { service: offlineAliasService } = makeService({ [api.profile]: jsonResponse({ account_id: 'fixture-account' }) });
+			offlineAliasService.token = { access_token: 'fixture-active-legacy', account_id: 'fixture-account' };
+			logs.length = 0;
+			for (const cstream of ['web', 'androidtv', 'androidtab']) {
+				const routing = await offlineAliasService.resolvePlaybackRouting({ vstream: 'web', astream: 'androidtv', cstream, offlineLic: true });
+				assert.equal(routing.video.session, phone);
+				assert.equal(routing.audio, routing.video);
+			}
+			assert.equal(
+				logs.filter(([, message]) => message.includes('Both tracks use the saved Android phone login. --vstream, --astream and --cstream are overridden.')).length,
+				1
+			);
 			logs.length = 0;
 			cfg.loadCRSessions = () => ({ sessions: {} });
 			const { service, calls } = makeService({});

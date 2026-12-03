@@ -19,6 +19,7 @@ import { rateLimitNotice } from './modules/module.http-rate-limit';
 import streamdl, { M3U8Json } from './modules/hls-download';
 import { logDownloadSkipped, logStreamParts, logSubtitleDownload } from './modules/module.download-log';
 import { FairPlayError, hasFairPlay, selectHlsAudio } from './modules/module.crunchy-manifests';
+import type { offlineHidiveTier } from './modules/module.hidive-offline';
 
 // custom modules
 import * as fontsData from './modules/module.fontsData';
@@ -49,7 +50,7 @@ import { Episode, NewHidiveEpisodeExtra, NewHidiveSeason, NewHidiveSeriesExtra }
 import { NewHidiveEpisode } from './@types/newHidiveEpisode';
 import { Format, NewHidivePlayback, Subtitle } from './@types/newHidivePlayback';
 import { MPDParsed, parse, PlaylistItem } from './modules/module.transform-mpd';
-import { canDecrypt, getKeysWVD, cdm, getKeysPRD } from './modules/cdm';
+import { canDecrypt, getKeysWVD, cdm, getKeysPRD, getOfflineKeysWVD } from './modules/cdm';
 import { FetchParams } from './modules/module.fetch';
 import { KeyContainer } from 'widevine';
 
@@ -64,11 +65,21 @@ type HidiveApiResult = Awaited<ReturnType<reqModule.Req['getData']>> & { appKeyI
 type HidiveAuthType = 'refresh' | 'auth' | 'both' | 'other' | 'none';
 type RenewalScope = 'refresh' | 'recovery';
 type MediaSessions = { primary: Hidive; primaryOwner: HidiveClient; audio: Hidive; audioOwner: HidiveClient };
-type MediaPass = { role: 'video' | 'audio'; fileName?: string };
+type MediaPass = { role: 'video' | 'audio'; fileName?: string; skipSubtitles?: boolean };
 type HidiveClient = Readonly<{ userAgent?: string }>;
 type PlaybackEpisode = { episode: NewHidiveEpisode; inline?: Pick<NewHidivePlayback, 'dash' | 'hls'> };
 type PlaybackManifest = { dash: Format; body: string; v5: boolean; owner: HidiveClient; episode: NewHidiveEpisode };
-type PlaybackOptions = { dryRun?: boolean; novids?: boolean; noaudio?: boolean; q?: number; x?: number; dubLang?: string[]; allDubs?: boolean };
+type PlaybackOptions = { dryRun?: boolean; novids?: boolean; noaudio?: boolean; q?: number; x?: number; dubLang?: string[]; allDubs?: boolean; offlineLic?: boolean };
+type HidiveOfflineLicense = { url: string; keyIds: string[] };
+type HidiveOfflineSource = {
+	streams: MPDParsed;
+	subtitles: Subtitle[];
+	ticket: string;
+	dub: string;
+	license: HidiveOfflineLicense;
+	downloadId: string;
+	sessionId: string;
+};
 type TrackRole = MediaPass['role'] | 'video + audio';
 // Match the direct API sign-in transport, including when aria2c transfers its media.
 const apiUserAgent = 'undici';
@@ -87,6 +98,7 @@ const tvPinRedeemPath = '/v2/token/alt/pin';
 const hidiveLicenseUrl = 'https://shield-drm.imggaming.com/api/v2/license';
 const hidiveAdvertisedLicenseUrl = 'https://shield-drm.onvesper.com/api/v2/license';
 const playbackDiscoveryTimeoutMs = 15_000;
+let offlineNoticeShown = false;
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
 const hidiveSignIns = {
@@ -510,7 +522,11 @@ export default class Hidive implements ServiceClass {
 			options.headers['Authorization'] = `Mixed ${this.token.authorisationToken} ${this.token.refreshToken}`;
 			options.useProxy = !!native;
 		}
-		if (native && !authHeader && (authType === 'auth' || authType === 'both') && isHidiveHeaderCredential(this.token.android_device_id))
+		const offline = native === 'android' && authType === 'auth' && !authHeader && endpoint.startsWith('/v2/download/');
+		if (offline) {
+			delete options.headers['X-App-Var'];
+			options.headers['X-Device-Id'] = api.hd_android_offlineBoard;
+		} else if (native && !authHeader && (authType === 'auth' || authType === 'both') && isHidiveHeaderCredential(this.token.android_device_id))
 			options.headers['x-device-id'] = this.token.android_device_id;
 		if (this.debug) {
 			console.debug('[DEBUG] HIDIVE API request:', options.method);
@@ -525,9 +541,9 @@ export default class Hidive implements ServiceClass {
 			// The request headers, body and provider error text can contain credentials.
 			quietDebug: true,
 			traceHttp: true,
-			signal: signal ?? (renewsSession || isV5Lookup ? AbortSignal.timeout(playbackDiscoveryTimeoutMs) : undefined),
-			...(renewsSession || endpoint === tvPinIssuePath || endpoint === tvPinRedeemPath ? { requireHttp2: true } : {}),
-			...((native === 'androidtv' || isV5Lookup) && { redirect: 'manual' as const })
+			signal: signal ?? (renewsSession || isV5Lookup || offline ? AbortSignal.timeout(playbackDiscoveryTimeoutMs) : undefined),
+			...(renewsSession || offline || endpoint === tvPinIssuePath || endpoint === tvPinRedeemPath ? { requireHttp2: true } : {}),
+			...((native === 'androidtv' || isV5Lookup || offline) && { redirect: 'manual' as const })
 		};
 		const requestToken = this.token;
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
@@ -1293,8 +1309,8 @@ export default class Hidive implements ServiceClass {
 		return { isOk: true, value: seasonData };
 	}
 
-	private async getEpisodeData(id: number, owner = this.accountClient): Promise<NewHidiveEpisode | undefined> {
-		const result = await this.apiReq(`/v4/vod/${id}?includePlaybackDetails=URL`, '', 'auth', 'GET', undefined, owner);
+	private async getEpisodeData(id: number, owner = this.accountClient, includePlayback = true): Promise<NewHidiveEpisode | undefined> {
+		const result = await this.apiReq(`/v4/vod/${id}${includePlayback ? '?includePlaybackDetails=URL' : ''}`, '', 'auth', 'GET', undefined, owner);
 		if (result.ok && result.res) {
 			try {
 				return JSON.parse(await result.res.text()) as NewHidiveEpisode;
@@ -1324,8 +1340,8 @@ export default class Hidive implements ServiceClass {
 		}
 	}
 
-	private async getV4PlaybackEpisode(id: number, owner: HidiveClient): Promise<PlaybackEpisode | undefined> {
-		const episode = await this.getEpisodeData(id, owner);
+	private async getV4PlaybackEpisode(id: number, owner: HidiveClient, includePlayback = true): Promise<PlaybackEpisode | undefined> {
+		const episode = await this.getEpisodeData(id, owner, includePlayback);
 		return episode?.id === id ? { episode } : undefined;
 	}
 
@@ -1576,9 +1592,13 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public mediaSessions(options: Record<string, any>): MediaSessions | undefined {
+		if (options.offlineLic && !offlineNoticeShown) {
+			console.info('Experimental HIDIVE pipeline enabled. Both tracks use the saved Android phone login. --vstream and --astream are overridden.');
+			offlineNoticeShown = true;
+		}
 		const active = this.token.auth_type ?? 'api';
-		const video = options.vstream ?? 'api';
-		const audio = options.astream ?? 'api';
+		const video = options.offlineLic ? 'android' : (options.vstream ?? 'api');
+		const audio = options.offlineLic ? 'android' : (options.astream ?? 'api');
 		const audioOnly = options.novids && !options.noaudio;
 		const primary = audioOnly ? audio : video;
 		const audioSlot = options.noaudio ? video : audio;
@@ -1595,6 +1615,10 @@ export default class Hidive implements ServiceClass {
 			const session = sessions.get(slot) ?? new Hidive(this.debug, true, yamlCfg.loadNewHDToken(slot));
 			sessions.set(slot, session);
 			if (!session.hasAccountSession() || (session.token.auth_type ?? 'api') !== slot) {
+				if (options.offlineLic) {
+					console.error(`HIDIVE --offline-lic requires a valid saved Android phone sign-in. Run ${hidiveSignInCommand('android')}.`);
+					return;
+				}
 				const missing = Object.keys(session.token).length === 0;
 				const problem = missing ? 'has no saved sign-in. Sign in first.' : 'has an invalid saved sign-in. Sign in again.';
 				console.error(`${role} endpoint "${slot}" ${problem}\nRun ${hidiveSignInCommand(slot)} and retry your download.\nCheck your saved sign-ins with --check-auth.`);
@@ -1619,7 +1643,7 @@ export default class Hidive implements ServiceClass {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
-		const playback = await service.getPlaybackEpisode(selected.id, owner);
+		const playback = await (options.offlineLic ? service.getV4PlaybackEpisode(selected.id, owner, false) : service.getPlaybackEpisode(selected.id, owner));
 		if (!playback) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get episode data') };
@@ -1631,13 +1655,13 @@ export default class Hidive implements ServiceClass {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
-		const playback = await service.getPlaybackEpisode(id, owner);
+		const playback = await (options.offlineLic ? service.getV4PlaybackEpisode(id, owner, false) : service.getPlaybackEpisode(id, owner));
 		if (!playback) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get episode data') };
 		}
 		const { episode } = playback;
-		if (!playback.inline && !episode.playerUrlCallback) {
+		if (!options.offlineLic && !playback.inline && !episode.playerUrlCallback) {
 			console.error('Failed to download episode: You do not have access to this');
 			return { isOk: false, reason: new Error('You do not have access to this') };
 		}
@@ -1839,8 +1863,204 @@ export default class Hidive implements ServiceClass {
 		console.error('HIDIVE DASH manifest could not be parsed.');
 	}
 
+	private async acquireOfflineSource(
+		id: number,
+		tier: ReturnType<typeof offlineHidiveTier>,
+		dub: string,
+		owner: HidiveClient,
+		options: PlaybackOptions
+	): Promise<HidiveOfflineSource | undefined> {
+		if (owner !== this.accountClient || this.token.auth_type !== 'android') return;
+		const { hidiveOfflineKeyIds, hidiveOfflineUrl } = await import('./modules/module.hidive-offline');
+		const activeWait = remainingRateWait(readRateLimit(path.join(yamlCfg.workingDir, 'config'), this.statusIdentity(), { provider: 'hd', scope: 'episode', slot: 'android' }));
+		if (activeWait > 0) {
+			console.warn(`HIDIVE offline acquisition is rate limited. Retry in ${Math.ceil(activeWait / 1000)} seconds.`);
+			return;
+		}
+		const sessionId = crypto.randomUUID();
+		// The GET allocates an offline download. A lost response cannot safely be replayed.
+		const result = await this.apiReqOnce(`/v2/download/vod/${id}/${tier}/${dub}?sessionId=${sessionId}`, '', 'auth', 'GET');
+		if (!result.ok || !result.res || owner !== this.accountClient) return;
+		const acquisition = await result.res.json().catch(() => undefined);
+		const downloadId = acquisition?.downloadId;
+		const callback = hidiveOfflineUrl(acquisition?.playerUrlCallback, 'vod-api.onvesper.com', `/video/${id}/download`);
+		if (!callback || typeof downloadId !== 'string' || !/^[\w-]{1,128}$/.test(downloadId) || (acquisition?.videoId != null && String(acquisition.videoId) !== String(id)))
+			return;
+		const playback = await this.req.getData(callback.href, {
+			headers: { ...clientHeaders(owner), 'X-Api-Key': api.hd_android_apiKey, realm: 'dce.hidive', app: 'dice', Authorization: `Bearer ${this.token.authorisationToken}` },
+			quietDebug: true,
+			traceHttp: true,
+			redirect: 'manual',
+			signal: AbortSignal.timeout(playbackDiscoveryTimeoutMs)
+		});
+		const details = playback.ok ? ((await playback.res?.json().catch(() => undefined)) as NewHidivePlayback | undefined) : undefined;
+		const candidate = Array.isArray(details?.dash) ? details.dash[0] : details?.dash;
+		const dash = fairPlayDescriptor(candidate) ? undefined : candidate;
+		const media = hidiveOfflineUrl(dash?.url, 'dve-streams.akamaized.net');
+		const license = dash?.drm?.url;
+		const ticket = dash?.drm?.jwtToken;
+		const protectedStream = !media && [candidate, ...(Array.isArray(details?.hls) ? details.hls : [])].find(fairPlayDescriptor);
+		if (protectedStream) {
+			await this.checkHlsFairPlay('', protectedStream.url, owner, options, options.novids ? 'audio' : options.noaudio ? 'video' : 'video + audio', true);
+			return;
+		}
+		if (!dash || !media || !isHidiveHeaderCredential(ticket) || (license !== hidiveAdvertisedLicenseUrl && license !== hidiveLicenseUrl)) return;
+		const manifest = await this.req.getData(media.href, {
+			headers: clientHeaders(owner),
+			quietDebug: true,
+			redirect: 'manual',
+			signal: AbortSignal.timeout(playbackDiscoveryTimeoutMs)
+		});
+		if (!manifest.ok || !manifest.res || owner !== this.accountClient) return;
+		const body = await manifest.res.text().catch(() => '');
+		if (body.trimStart().startsWith('#EXTM3U')) {
+			await this.checkHlsFairPlay(body, media.href, owner, options, options.novids ? 'audio' : options.noaudio ? 'video' : 'video + audio', false);
+			return;
+		}
+		if (!usableV5Mpd(body, ticket)) return;
+		try {
+			const parsed = await parse(body, undefined, undefined, { userAgent: owner.userAgent, manifestUrl: media.href, preserveTrackProtection: true });
+			const server = hidiveStreamServer(Object.keys(parsed), options.x);
+			const selected = parsed[server];
+			if (!selected) return;
+			const video = selected.video.filter((track) => track.segments.length);
+			const audio = selected.audio.filter((track) => track.language.code === dub && track.segments.length);
+			if ((!options.novids && !video.length) || (!options.noaudio && !audio.length)) return;
+			const keyIds = hidiveOfflineKeyIds(body);
+			return {
+				streams: { [server]: { video, audio } },
+				subtitles: dash.subtitles?.filter((sub) => sub?.format === 'vtt' && !!httpsMediaUrl(sub.url)) ?? [],
+				ticket,
+				dub,
+				license: { url: license, keyIds },
+				downloadId,
+				sessionId
+			};
+		} catch {
+			return;
+		}
+	}
+
+	private async finishOfflineSource(source: HidiveOfflineSource, owner: HidiveClient) {
+		const endpoint = `/v2/download/track/${source.downloadId}`;
+		const completed = await this.apiReq(endpoint, { action: 'DOWNLOADED', sessionId: source.sessionId }, 'auth', 'POST', undefined, owner);
+		await completed.res?.body?.cancel().catch(() => {});
+		if (!completed.ok) return false;
+		const removed = await this.apiReq(endpoint, { action: 'DELETED', sessionId: crypto.randomUUID() }, 'auth', 'POST', undefined, owner);
+		await removed.res?.body?.cancel().catch(() => {});
+		return removed.ok;
+	}
+
+	private async downloadOfflineEpisode(episode: NewHidiveEpisode, selected: NewHidiveEpisodeExtra, options: Record<string, any>, owner: HidiveClient) {
+		const { offlineHidiveTier, sameHidiveOfflineVideo } = await import('./modules/module.hidive-offline');
+		if (options.novids && options.noaudio) {
+			console.error('HIDIVE --offline-lic requires video or audio. Use regular streaming to select only subtitles.');
+			return { isOk: false };
+		}
+		if (episode.contentDownload?.permission !== 'ALLOWED') {
+			console.error('This episode is not available for offline viewing with the saved HIDIVE Android phone login.');
+			return { isOk: false };
+		}
+		const advertised = [...new Set((Array.isArray(episode.offlinePlaybackLanguages) ? episode.offlinePlaybackLanguages : []).filter((dub) => /^[a-z]{3}$/.test(dub)))];
+		const languageName = (dub: string) => langsData.languages.find((language) => language.code === dub)?.name ?? dub;
+		const otherDubs = advertised
+			.filter((dub) => dub !== 'eng' && dub !== 'jpn')
+			.sort((a, b) => languageName(a).localeCompare(languageName(b), 'en') || a.localeCompare(b, 'en'));
+		const ordered = ['eng', 'jpn', ...otherDubs].filter((dub) => advertised.includes(dub));
+		const requested: string[] = [...new Set<string>(options.dubLang ?? [])];
+		const missing = options.noaudio || options.allDubs ? [] : requested.filter((dub) => !advertised.includes(dub));
+		if (missing.length) {
+			console.error(`Selected audio languages were not found: ${missing.map(languageName).join(', ')}`);
+			return { isOk: false };
+		}
+		const dubs = options.noaudio ? [requested.find((dub) => advertised.includes(dub)) ?? ordered[0]].filter(Boolean) : options.allDubs ? ordered : requested;
+		if (!dubs.length) {
+			console.error('No audio dubs were found for the selected HIDIVE offline episode.');
+			return { isOk: false };
+		}
+		const tier = offlineHidiveTier(options.q);
+		console.info(`HIDIVE offline quality: ${tier}. Selected dub(s): ${dubs.join(', ')}.`);
+		if (options.dryRun) {
+			console.info('[Dry-Run] Offline eligibility checked. Offline acquisition skipped.');
+			return { isOk: true, dryRun: true };
+		}
+		if (cdm !== 'widevine' || !canDecrypt) {
+			console.error('HIDIVE --offline-lic requires a valid Widevine CDM.');
+			return { isOk: false };
+		}
+		if (!this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka) this.cfg.bin = await yamlCfg.loadBinCfg();
+		if (!this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka) {
+			console.error('Neither Shaka nor MP4Decrypt found. Please ensure at least one of them is installed.');
+			return { isOk: false };
+		}
+		const sources: HidiveOfflineSource[] = [];
+		for (const dub of dubs) {
+			const source = await this.acquireOfflineSource(episode.id, tier, dub, owner, options);
+			if (!source) {
+				console.error(`HIDIVE offline acquisition or manifest failed for ${dub}. Any interrupted acquisition was left pending.`);
+				return { isOk: false };
+			}
+			sources.push(source);
+		}
+		const video = (source: HidiveOfflineSource) =>
+			Object.values(source.streams)[0].video.reduce<MPDParsed[string]['video'][number] | undefined>(
+				(best, track) =>
+				!best || track.quality.width > best.quality.width || (track.quality.width === best.quality.width && track.bandwidth >= best.bandwidth) ? track : best,
+				undefined
+			);
+		if (!options.novids && sources.length > 1) {
+			const first = video(sources[0]);
+			if (
+				!first ||
+				sources.slice(1).some((source) => {
+					const candidate = video(source);
+					return !candidate || !sameHidiveOfflineVideo(first, candidate);
+				})
+			) {
+				console.error(`HIDIVE could not verify a shared offline video for ${dubs.join(', ')}. Select one dub at a time or use streaming.`);
+				return { isOk: false };
+			}
+		}
+		const media: DownloadedMedia[] = [];
+		let output: string | undefined;
+		for (const [index, source] of sources.entries()) {
+			const pass = index === 0 ? undefined : { role: 'audio' as const, fileName: output, skipSubtitles: true };
+			const result = await this.downloadMPD(
+				source.streams,
+				source.subtitles,
+				{ ...selected, jwtToken: source.ticket },
+				{ ...options, q: 0, dubLang: [source.dub], allDubs: false },
+				owner,
+				pass,
+				source.license
+			);
+			if (
+				!result ||
+				result.error ||
+				(!options.noaudio && !result.data.some((file) => file.type === 'Audio')) ||
+				(!options.novids && !pass && !result.data.some((file) => file.type === 'Video'))
+			) {
+				console.error(`HIDIVE offline transfer failed for ${source.dub}. The unfinished acquisition was left pending.`);
+				return { isOk: false };
+			}
+			output ??= result.fileName;
+			media.push(...result.data);
+		}
+		if (!options.skipmux) {
+			if (!(await this.muxStreams(media, { ...options, output }, false))) return { isOk: false, reason: new Error('Muxing failed') };
+		} else console.info('Skipping mux');
+		if (!options.noaudio && !options.novids && !(await this.finishOfflineSource(sources[0], owner))) {
+			console.error('HIDIVE could not confirm removal of the completed offline acquisition. The local output is available.');
+			return { isOk: false };
+		}
+		if (options.novids || options.noaudio || sources.length > 1) console.warn('HIDIVE leaves partial offline acquisitions pending.');
+		await recordArchivedEpisode(selected);
+		return { isOk: { error: false, data: media, fileName: output }, value: undefined };
+	}
+
 	private async downloadSelectedEpisode(playback: PlaybackEpisode, selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions: MediaSessions) {
 		const { primaryOwner: owner, audio: audioService, audioOwner } = sessions;
+		if (options.offlineLic) return this.downloadOfflineEpisode(playback.episode, selected, options, owner);
 		const mixed = audioService !== this;
 		const videoManifest = await this.episodeSource(playback, owner, options, mixed ? 'video' : undefined);
 		if (!videoManifest) return { isOk: false };
@@ -1920,7 +2140,8 @@ export default class Hidive implements ServiceClass {
 		selectedEpisode: NewHidiveEpisodeExtra,
 		options: Record<any, any>,
 		owner = this.accountClient,
-		pass?: MediaPass
+		pass?: MediaPass,
+		offline?: HidiveOfflineLicense
 	) {
 		const videoEnabled = !options.novids && pass?.role !== 'audio';
 		const audioEnabled = !options.noaudio && pass?.role !== 'video';
@@ -2077,12 +2298,12 @@ export default class Hidive implements ServiceClass {
 			}
 			return { dryRun: true, error: false, data: [], fileName: '' };
 		}
-		if (videoEnabled) console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
+		if (videoEnabled && !offline) console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
 
 		const fileName = pass?.fileName || parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 
 		const hasProtection = (track: PlaylistItem) => track.protected || track.pssh_wvd || track.pssh_prd;
-		const trackInit = (track: PlaylistItem) => (cdm === 'widevine' ? track.pssh_wvd : track.pssh_prd);
+		const trackInit = (track: PlaylistItem) => (offline || cdm === 'widevine' ? track.pssh_wvd : track.pssh_prd);
 		const licenses = new Map<string, KeyContainer[]>();
 		const selectedTracks = [...(videoEnabled ? [chosenVideoSegments] : []), ...(audioEnabled ? chosenAudios : [])];
 		for (const track of selectedTracks.filter(hasProtection)) {
@@ -2096,14 +2317,21 @@ export default class Hidive implements ServiceClass {
 			const headers = {
 				...clientHeaders(owner),
 				Authorization: `Bearer ${selectedEpisode.jwtToken}`,
-				'X-Drm-Info': cdm === 'widevine' ? 'eyJzeXN0ZW0iOiJjb20ud2lkZXZpbmUuYWxwaGEifQ==' : 'eyJzeXN0ZW0iOiJjb20ubWljcm9zb2Z0LnBsYXlyZWFkeSJ9'
+				'X-Drm-Info': offline
+					? Buffer.from(JSON.stringify({ system: 'com.widevine.alpha', key_ids: offline.keyIds })).toString('base64')
+					: cdm === 'widevine'
+						? 'eyJzeXN0ZW0iOiJjb20ud2lkZXZpbmUuYWxwaGEifQ=='
+						: 'eyJzeXN0ZW0iOiJjb20ubWljcm9zb2Z0LnBsYXlyZWFkeSJ9'
 			};
 			let failure = 'the license contained no usable keys';
 			let encryptionKeys: KeyContainer[] = [];
 			try {
-				const keys = await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, hidiveLicenseUrl, headers, (reason) => {
+				const reportFailure = (reason: string) => {
 					failure = reason;
-				});
+				};
+				const keys = offline
+					? await getOfflineKeysWVD(pssh, offline.url, { ...headers, app: 'dice' }, undefined, reportFailure)
+					: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, hidiveLicenseUrl, headers, reportFailure);
 				encryptionKeys = keys.filter((key) => key?.kid && key.key);
 			} catch {
 				failure = 'the CDM could not process the license';
@@ -2321,7 +2549,7 @@ export default class Hidive implements ServiceClass {
 			options.skipsubs = true;
 		}
 
-		if (pass?.role !== 'video' && !options.skipsubs && options.dlsubs.indexOf('none') == -1) {
+		if (pass?.role !== 'video' && !pass?.skipSubtitles && !options.skipsubs && options.dlsubs.indexOf('none') == -1) {
 			if (subs.length > 0) {
 				let subIndex = 0;
 				for (const sub of subs) {

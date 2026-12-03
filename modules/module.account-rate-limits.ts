@@ -27,7 +27,7 @@ export function hidiveRateScope(endpoint: string): HidiveScope | undefined {
 	if (endpoint === '/v1/init/' || endpoint.startsWith('/v1/init?') || endpoint.startsWith('/v1/init/?')) return 'recovery';
 	if (endpoint.startsWith('/v4/series/')) return 'series';
 	if (endpoint.startsWith('/v4/season/')) return 'season';
-	if (endpoint.startsWith('/v4/vod/') || endpoint.startsWith('/v5/manifest/video/')) return 'episode';
+	if (endpoint.startsWith('/v4/vod/') || endpoint.startsWith('/v5/manifest/video/') || endpoint.startsWith('/v2/download/')) return 'episode';
 }
 
 const filename = (directory: string, route: RateRoute) =>

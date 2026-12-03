@@ -587,11 +587,11 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'offline-lic',
 		group: 'dl',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
 		type: 'boolean',
 		describe: 'Use experimental Android phone downloads.',
 		docDescribe:
-			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#experimental-android-phone-downloads).',
+			'CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream` and `--astream`. Crunchyroll also overrides `--cstream`, scans the selected dubs with the compact quality list and ignores `--qall`. HIDIVE uses LOW, MEDIUM and HIGH for `-q 1`, `-q 2` and `-q 3`, with `-q 0` selecting HIGH. HIDIVE preview checks eligibility and languages without starting an offline acquisition. See [Crunchyroll downloads](GET-STARTED.md#experimental-android-phone-downloads) or [HIDIVE downloads](GET-STARTED.md#hidive-offline-downloads).',
 		default: false,
 		usage: ''
 	},

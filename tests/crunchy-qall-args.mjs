@@ -659,8 +659,24 @@ assert.equal(parse(['--dry-run'], { 'dry-run': false }).dryRun, true);
 assert.equal(parse(['--dryRun']).dryRun, true);
 assert.equal(parse([], { 'offline-lic': true, offlineLic: true }).offlineLic, false, 'the experimental pipeline requires an explicit CLI opt-in');
 assert.equal(parse(['--offline-lic'], { 'offline-lic': false }).offlineLic, true);
+const crunchyOfflineWithConfiguredStreams = parse(['--offline-lic'], { 'cr-vstream': 'web', 'cr-astream': 'androidtv' });
+assert.deepEqual(
+	[crunchyOfflineWithConfiguredStreams.offlineLic, crunchyOfflineWithConfiguredStreams.vstream, crunchyOfflineWithConfiguredStreams.astream],
+	[true, 'web', 'androidtv']
+);
+const crunchyOfflineWithAliases = parse(['--offline-lic', '--vs', 'web', '--as', 'androidtv', '--cs', 'web']);
+assert.deepEqual(
+	[crunchyOfflineWithAliases.offlineLic, crunchyOfflineWithAliases.vstream, crunchyOfflineWithAliases.astream, crunchyOfflineWithAliases.cstream],
+	[true, 'web', 'androidtv', 'web']
+);
 assert.equal(parse(['--offline-lic'], {}, undefined, false, true).offlineLic, false);
-assert.throws(() => parse(['--offline-lic'], {}, undefined, false, false, 'hidive'), /--offline-lic.*hidive/i);
+assert.equal(parse(['--offline-lic'], {}, undefined, false, false, 'hidive').offlineLic, true);
+const hidiveOfflineWithConfiguredStreams = parse(['--offline-lic'], { 'hd-vstream': 'web', 'hd-astream': 'androidtv' }, undefined, false, false, 'hidive');
+assert.equal(hidiveOfflineWithConfiguredStreams.offlineLic, true);
+assert.equal(hidiveOfflineWithConfiguredStreams.vstream, 'web');
+assert.equal(hidiveOfflineWithConfiguredStreams.astream, 'androidtv');
+assert.equal(parse([], { 'offline-lic': true }, undefined, false, false, 'hidive').offlineLic, false);
+assert.throws(() => parse(['--offline-lic'], {}, undefined, false, false, 'adn'), /--offline-lic.*adn/i);
 for (const service of ['crunchy', 'hidive']) {
 	assert.equal(parse([], {}, undefined, false, false, service).threads, 4);
 	assert.equal(parse([], { threads: 3 }, undefined, false, false, service).threads, 3);
@@ -720,7 +736,7 @@ for (const [argv, cfg, crunchy] of [
 	assert(!text.includes('--forcevid'));
 	assert.equal(text.includes('--check-status'), crunchy || argv.includes('hidive'));
 	assert.equal(text.includes('--check-auth'), crunchy || argv.includes('hidive'));
-	assert.equal(text.includes('--offline-lic'), crunchy);
+	assert.equal(text.includes('--offline-lic'), crunchy || argv.includes('hidive'));
 	if (crunchy) assert.match(text.replace(/\s+/g, ' '), /--offline-lic Use experimental Android phone downloads\./);
 	assert.equal(text.includes('--device'), crunchy || argv.includes('hidive'));
 	assert(text.includes('--dry-run'));

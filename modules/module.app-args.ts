@@ -283,7 +283,7 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		parsed.configuredSkipOptions = skipOptions.filter((name) => cfg[name] !== undefined && !explicit(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
-	parsed['offline-lic'] = parsed.offlineLic = !isGUI && parsed.service === 'crunchy' && explicit('offlineLic') && parsed.offlineLic === true;
+	parsed['offline-lic'] = parsed.offlineLic = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && explicit('offlineLic') && parsed.offlineLic === true;
 	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || cfg.dlsubs !== undefined);
 	parsed.requestedActionOrSelector =
 		program.args.length > 0 ||

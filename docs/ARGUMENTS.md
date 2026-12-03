@@ -594,9 +594,9 @@ Bypass video/audio timing checks for selected dubs and all-language --qall disco
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
+| Crunchyroll, HIDIVE | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
-CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with the offline viewing benefit. Overrides `--vstream`, `--astream` and `--cstream`. Scans the selected dubs with the compact quality list and ignores `--qall`. See [experimental Android phone downloads](GET-STARTED.md#experimental-android-phone-downloads).
+CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream` and `--astream`. Crunchyroll also overrides `--cstream`, scans the selected dubs with the compact quality list and ignores `--qall`. HIDIVE uses LOW, MEDIUM and HIGH for `-q 1`, `-q 2` and `-q 3`, with `-q 0` selecting HIGH. HIDIVE preview checks eligibility and languages without starting an offline acquisition. See [Crunchyroll downloads](GET-STARTED.md#experimental-android-phone-downloads) or [HIDIVE downloads](GET-STARTED.md#hidive-offline-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -771,6 +771,13 @@ Use the selected saved HIDIVE sign-in for audio. Each type tries V5 first and us
 | Crunchyroll, HIDIVE | `--service hidive --noASSConv` | `boolean` | `No` | `—` | `false` | `noASSConv: ` |
 
 Disables VTT conversion to ASS.
+#### `--offline-lic`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service hidive --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
+
+CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream` and `--astream`. Crunchyroll also overrides `--cstream`, scans the selected dubs with the compact quality list and ignores `--qall`. HIDIVE uses LOW, MEDIUM and HIGH for `-q 1`, `-q 2` and `-q 3`, with `-q 0` selecting HIGH. HIDIVE preview checks eligibility and languages without starting an offline acquisition. See [Crunchyroll downloads](GET-STARTED.md#experimental-android-phone-downloads) or [HIDIVE downloads](GET-STARTED.md#hidive-offline-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

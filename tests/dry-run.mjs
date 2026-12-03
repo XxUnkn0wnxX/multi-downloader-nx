@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,7 +41,7 @@ function compile(file, requireFn, extra = {}) {
 	const module = { exports };
 	vm.runInNewContext(
 		code,
-		{ exports, module, require: requireFn, process, console: output, Buffer, URL, AbortSignal: globalThis.AbortSignal, setTimeout, clearTimeout, ...extra },
+		{ exports, module, require: requireFn, process, console: output, Buffer, URL, crypto: webcrypto, AbortSignal: globalThis.AbortSignal, setTimeout, clearTimeout, ...extra },
 		{ filename: file }
 	);
 	return module.exports;
@@ -73,6 +74,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'm3u8-parser': requireTs('m3u8-parser', import.meta.url),
 		'mpd-parser': requireTs('mpd-parser', import.meta.url),
 		'./modules/module.crunchy-manifests': requireTs(path.join(root, 'modules/module.crunchy-manifests.ts'), import.meta.url),
+		'./modules/module.hidive-offline': requireTs(path.join(root, 'modules/module.hidive-offline.ts'), import.meta.url),
 		'./package.json': { version: 'test' },
 		'./modules/module.account-display': accountDisplay,
 		'./modules/module.fork-display': forkDisplay,
@@ -121,6 +123,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 				hd_android_apiKey: 'fixture-phone-key',
 				hd_android_version: 'fixture-phone-version',
 				hd_android_userAgent: 'fixture-phone',
+				hd_android_offlineBoard: 'fixture-phone-board',
 				hd_androidtv_api: 'https://api.hidive.test',
 				hd_androidtv_apiKey: 'fixture-tv-key',
 				hd_androidtv_version: 'fixture-tv-version',
@@ -691,6 +694,172 @@ try {
 				logs.filter(([, line]) => line.startsWith('Selected audio languages were not found:')),
 				[['error', 'Selected audio languages were not found: German, Polish']]
 			);
+		}
+	});
+
+	await test('HIDIVE offline uses the Android phone owner, previews without acquisition, and finalizes only a completed transfer', async () => {
+		for (const scenario of ['preview', 'complete', 'license failure', 'compatible dubs', 'incompatible dubs', 'missing dubs']) {
+			logs.length = 0;
+			const events = [];
+			const acquisitionIds = new Map();
+			const account = {
+				auth_type: 'android',
+				android_sign_in_id: 'fixture-sign-in',
+				viewing_profile_id: null,
+				authorisationToken: 'fixture-account-token',
+				refreshToken: 'fixture-refresh'
+			};
+			const fixture = structuredClone(hidiveManifest);
+			const video = fixture.cdn.video[1];
+			const kid = '11111111-1111-1111-1111-111111111111';
+			fixture.cdn.video = [video];
+			video.pssh_wvd = 'fixture-init';
+			fixture.cdn.audio.forEach((track) => {
+				track.pssh_wvd = video.pssh_wvd;
+			});
+			const firstVideo = 'https://dve-streams.akamaized.net/fixture/first.m4s';
+			video.segments[0] = { uri: firstVideo, map: { uri: firstVideo } };
+			const episode = { ...selectedHidiveEpisode(), contentDownload: { permission: 'ALLOWED' }, episodeInformation: { episodeNumber: 1, seasonNumber: 1, season: 17 } };
+			const service = loadHidive(fixture, true, {}, async () => events.push('archive'), {
+				'./modules/module.cfg-loader': {
+					workingDir: tmp,
+					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', mp4decrypt: 'fixture' }, dir: { content: tmp } }),
+					loadNewHDToken: (slot) => {
+						assert(slot == null || slot === 'android');
+						return account;
+					}
+				},
+				'./modules/module.account-rate-limits': { remainingRateWait: () => 0, readRateLimit: () => undefined },
+				'./modules/module.transform-mpd': {
+					parse: async (_body, _lang, _base, opts) => {
+						if (scenario !== 'incompatible dubs' || !opts.manifestUrl.endsWith('/deu/fixture.mpd')) return fixture;
+						const other = structuredClone(fixture);
+						other.cdn.video[0].segments[0] = { uri: `${firstVideo}.different`, map: { uri: `${firstVideo}.different` } };
+						return other;
+					}
+				},
+				'./modules/cdm': {
+					canDecrypt: true,
+					cdm: 'widevine',
+					getKeysWVD: () => assert.fail('Offline reached the streaming license handler'),
+					getOfflineKeysWVD: async (init, url, headers) => {
+						assert.equal(init, 'fixture-init');
+						assert.equal(url, 'https://shield-drm.onvesper.com/api/v2/license');
+						const dub = headers.Authorization === 'Bearer fixture-offline-fra-ticket' ? 'fra' : 'deu';
+						assert.equal(headers.Authorization, `Bearer fixture-offline-${dub}-ticket`);
+						assert.deepEqual(JSON.parse(Buffer.from(headers['X-Drm-Info'], 'base64').toString()), { system: 'com.widevine.alpha', key_ids: [kid] });
+						events.push('offline license ' + dub);
+						return scenario === 'license failure' ? [] : [{ kid, key: 'fixture-test-key' }];
+					}
+				},
+				'./modules/hls-download': {
+					__esModule: true,
+					default: class {
+						constructor(opts) {
+							events.push(opts.output.endsWith('.video.enc.m4s') ? 'video' : 'audio');
+						}
+						async download() {
+							return { ok: true };
+						}
+					}
+				},
+				'./modules/module.helper': { __esModule: true, default: { exec: () => ({ isOk: true }) } },
+				'./modules/module.filename': { __esModule: true, default: (name) => [name] },
+				fs: { ...fakeFs(), existsSync: () => true, unlinkSync() {}, copyFileSync() {} }
+			});
+			service.req = {
+				getData: async (target, options) => {
+					const url = new URL(target);
+					if (url.hostname === 'api.hidive.test') {
+						assert.equal(options.headers.Authorization, 'Bearer ' + account.authorisationToken);
+						assert.equal(options.headers['X-Api-Key'], 'fixture-phone-key');
+						if (url.pathname.startsWith('/v4/vod/')) {
+							assert.equal(url.search, '');
+							events.push('episode policy');
+							return jsonResponse(episode);
+						}
+						assert.equal(options.headers['X-Device-Id'], 'fixture-phone-board');
+						assert.equal(options.headers['X-App-Var'], undefined);
+						if (url.pathname.startsWith('/v2/download/vod/')) {
+							const dub = url.pathname.split('/').at(-1);
+							assert.match(url.pathname, /\/55\/HIGH\/(fra|deu)$/);
+							const acquisitionId = url.searchParams.get('sessionId');
+							assert(acquisitionId);
+							acquisitionIds.set(dub, acquisitionId);
+							events.push('acquire ' + dub);
+							return jsonResponse({
+								videoId: 55,
+								downloadId: `fixture-download-${dub}`,
+								playerUrlCallback: `https://vod-api.onvesper.com/video/55/download?lc=${dub}`
+							});
+						}
+						assert.equal(url.pathname, '/v2/download/track/fixture-download-fra');
+						const body = JSON.parse(options.body);
+						assert.equal(body.sessionId === acquisitionIds.get('fra'), body.action === 'DOWNLOADED');
+						assert.notEqual(body.sessionId, acquisitionIds.get('deu'));
+						events.push(body.action);
+						return jsonResponse({});
+					}
+					if (url.hostname === 'vod-api.onvesper.com') {
+						const dub = url.searchParams.get('lc');
+						assert.equal(options.headers['X-Device-Id'], undefined);
+						return jsonResponse({
+							dash: [
+								{
+									url: `https://dve-streams.akamaized.net/${dub}/fixture.mpd`,
+									subtitles: [],
+									drm: { jwtToken: `fixture-offline-${dub}-ticket`, url: 'https://shield-drm.onvesper.com/api/v2/license' }
+								}
+							]
+						});
+					}
+					assert.equal(url.hostname, 'dve-streams.akamaized.net');
+					assert.equal(options.headers.Authorization, undefined);
+					return textResponse(
+						`<MPD xmlns:cenc="urn:mpeg:cenc:2013"><Period><AdaptationSet><ContentProtection cenc:default_KID="${kid}"/><Representation/></AdaptationSet></Period></MPD>`
+					);
+				}
+			};
+			const dubs = scenario === 'missing dubs' ? ['pol', 'jpn'] : ['compatible dubs', 'incompatible dubs'].includes(scenario) ? ['fra', 'deu'] : ['fra'];
+			const result = await service.downloadEpisode(
+				episode,
+				hidiveOptions({
+					offlineLic: true,
+					dryRun: scenario === 'preview',
+					vstream: 'web',
+					astream: 'androidtv',
+					dubLang: dubs,
+					dlsubs: ['none'],
+					skipmux: true,
+					partsize: 1,
+					fsRetryTime: 0
+				})
+			);
+			assert.equal(Boolean(result.isOk), ['preview', 'complete', 'compatible dubs'].includes(scenario));
+			const expected = {
+				preview: ['episode policy'],
+				complete: ['episode policy', 'acquire fra', 'offline license fra', 'video', 'audio', 'DOWNLOADED', 'DELETED', 'archive'],
+				'license failure': ['episode policy', 'acquire fra', 'offline license fra'],
+				'compatible dubs': [
+					'episode policy',
+					'acquire fra',
+					'acquire deu',
+					'offline license fra',
+					'video',
+					'audio',
+					'offline license deu',
+					'audio',
+					'DOWNLOADED',
+					'DELETED',
+					'archive'
+				],
+				'incompatible dubs': ['episode policy', 'acquire fra', 'acquire deu'],
+				'missing dubs': ['episode policy']
+			};
+			assert.deepEqual(events, expected[scenario]);
+			assert.equal(logs.filter(([, line]) => line.includes('Both tracks use the saved Android phone login. --vstream and --astream are overridden.')).length, 1);
+			if (scenario === 'incompatible dubs') assert(logs.some(([, line]) => line.includes('shared offline video for fra, deu')));
+			if (scenario === 'missing dubs') assert(logs.some(([, line]) => line.includes('Selected audio languages were not found: Polish, jpn')));
 		}
 	});
 
