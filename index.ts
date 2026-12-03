@@ -5,9 +5,17 @@ import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
 import { cliServices, groupedDefaultConflicts } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
 import { claimServiceInstance } from './modules/module.service-instance';
+import { parseConfigDirArgs } from './modules/module.working-dir';
 
 (async () => {
-	const raw = process.argv.slice(2);
+	const configOption = parseConfigDirArgs(process.argv.slice(2));
+	if (configOption.error) {
+		global.console.error(configOption.error);
+		process.exitCode = 1;
+		return;
+	}
+	const raw = configOption.args;
+	if (configOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];

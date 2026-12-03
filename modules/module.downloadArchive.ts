@@ -2,10 +2,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { randomUUID } from 'node:crypto';
 import type { ArgvType } from './module.app-args';
-import { workingDir } from './module.cfg-loader';
+import { cfgDir } from './module.cfg-loader';
 import { withFileLock } from './module.crunchy-session-store';
 
-export const archiveFile = path.join(workingDir, 'config', 'archive.json');
+export const archiveFile = path.join(cfgDir, 'archive.json');
 
 export type ItemType = {
 	id: string;

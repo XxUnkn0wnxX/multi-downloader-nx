@@ -6,11 +6,11 @@ import packageJson from '../package.json';
 import { CompilerOptions, transpileModule } from 'typescript';
 import tsConfig from '../tsconfig.json';
 import fs from 'fs';
-import { workingDir } from './module.cfg-loader';
+import { cfgDir } from './module.cfg-loader';
 import { console } from './log';
 import Helper from './module.helper';
 import * as reqModule from './module.fetch';
-const updateFilePlace = path.join(workingDir, 'config', 'updates.json');
+const updateFilePlace = path.join(cfgDir, 'updates.json');
 
 let req: reqModule.Req | undefined;
 const getReq = (): reqModule.Req => (req ??= new reqModule.Req());

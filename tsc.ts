@@ -138,11 +138,12 @@ function readDir(dir: string): {
 	}[] = [];
 	const content = fs.readdirSync(dir);
 	const rootToolsPath = path.join(__dirname, 'tools');
+	const oldConfigPath = path.join(__dirname, 'config');
 	const docsPath = path.join(__dirname, 'docs');
 	itemLoop: for (const item of content) {
 		if (privateDeviceFile.test(item)) continue;
 		const itemPath = path.join(dir, item);
-		if (itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep)) continue itemLoop;
+		if (itemPath === oldConfigPath || itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep)) continue itemLoop;
 		for (const ignoreItem of ignore) {
 			if (ignoreItem.test(itemPath)) continue itemLoop;
 		}

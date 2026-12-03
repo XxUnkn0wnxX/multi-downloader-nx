@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm exec tsx index.ts --help
 ```
 
-To compile and run the CLI locally, start from the repository root. **`pnpm run prebuild-cli` deletes and recreates `lib/`.** Before rebuilding, copy any data you keep there to a persistent folder. Preserve the folder names for settings and sign-ins (`config/`), downloads (`videos/`), logs (`logs/`), additional fonts (`fonts/`), and any [device files](../widevine/README.md) in `widevine/` or `playready/`.
+To compile and run the CLI locally, start from the repository root. **`pnpm run prebuild-cli` deletes and recreates `lib/`.** Before rebuilding, copy any installation-local data you keep there to a persistent folder. Preserve the folder names for downloads (`videos/`), logs (`logs/`), additional fonts (`fonts/`), and any [device files](../widevine/README.md) in `widevine/` or `playready/`. If you are still using an old `lib/config/`, copy or link it to a persistent configuration folder before rebuilding.
 
 ```sh
 pnpm run prebuild-cli
@@ -28,7 +28,7 @@ On supported platforms, `pnpm run prebuild-cli` stages the verified Crunchyroll 
 
 For first-time sign-in on Windows, we use the built-in ZIP support in Windows PowerShell 5.0 or newer (`Expand-Archive`). macOS uses `/usr/bin/ditto`, and glibc Linux uses `unzip` from `PATH`.
 
-The compiled CLI defaults to `lib/config/` for settings and saved sign-ins and `lib/videos/` for downloads. Before signing in or downloading, set `contentDirectory` to the absolute path of a persistent folder outside `lib/`. Keep the variable set whenever you run the compiled CLI with that data.
+The compiled CLI uses the same [per-user configuration folder](GET-STARTED.md#configuration-folder) as the packaged CLI. Both seed new settings from `config-defaults/`. Set `--configdir` or `--config` for an isolated settings and sign-in profile. Set `contentDirectory` when you also want to change the source runner’s working directory for downloads and other runtime paths. With `contentDirectory`, the settings folder is its `config/` subdirectory unless you supply `--configdir`.
 
 - **Linux and macOS** — `export contentDirectory="$HOME/anidl-data"`
 - **Windows Command Prompt** — `set "contentDirectory=%USERPROFILE%\anidl-data"`

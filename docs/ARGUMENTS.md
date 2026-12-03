@@ -310,6 +310,13 @@ Start with --service followed by crunchy, hidive, or adn. Specify one service pe
 | All services | `--update` | `boolean` | `No` | `—` | `—` |
 
 Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
+#### `--configdir`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- |
+| All services | `--configdir ${folder}` | `string` | `No` | `--config` | `—` |
+
+CLI only. Use this folder for settings, saved sign-ins and the download archive. Relative folders start from the current directory. Quote paths containing spaces. The folder can have any name. Paths can include environment variables such as $HOME or %APPDATA%. The option takes precedence over the per-user default and the contentDirectory environment override. See [the setup guide](GET-STARTED.md#configuration-folder).
 #### `--skipUpdate`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |

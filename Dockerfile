@@ -7,10 +7,6 @@ COPY . .
 RUN apt-get update
 RUN apt-get install p7zip-full -y
 
-# Update bin-path for docker/linux
-
-RUN echo 'ffmpeg: "./bin/ffmpeg/ffmpeg"\nmkvmerge: "./bin/mkvtoolnix/mkvmerge"' > /app/config/bin-path.yml
-
 #Build AniDL
 
 RUN npm install -g pnpm
@@ -35,5 +31,7 @@ RUN apt-get install mkvtoolnix -y
 
 RUN mv /usr/bin/mkvmerge /app/bin/mkvtoolnix/mkvmerge
 #RUN mv /usr/bin/ffmpeg /app/bin/ffmpeg/ffmpeg
+
+RUN printf '%s\n' 'ffmpeg: "./bin/ffmpeg/ffmpeg"' 'mkvmerge: "./bin/mkvtoolnix/mkvmerge"' > /app/config-defaults/bin-path.yml
 
 CMD [ "/app/aniDL" ]

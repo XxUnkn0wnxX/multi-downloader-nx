@@ -85,12 +85,12 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	}
 
 	// Moving required default files/folders into build dir
-	fs.mkdirSync(`${buildDir}/config`, { recursive: true });
+	fs.mkdirSync(`${buildDir}/config-defaults`, { recursive: true });
 	fs.mkdirSync(`${buildDir}/videos`, { recursive: true });
 	fs.mkdirSync(`${buildDir}/playready`, { recursive: true });
-	fs.copyFileSync('./config/cli-defaults.yml', `${buildDir}/config/cli-defaults.yml`);
-	fs.copyFileSync('./config/dir-path.yml', `${buildDir}/config/dir-path.yml`);
-	fs.copyFileSync('./config/gui.yml', `${buildDir}/config/gui.yml`);
+	fs.copyFileSync('./config-defaults/cli-defaults.yml', `${buildDir}/config-defaults/cli-defaults.yml`);
+	fs.copyFileSync('./config-defaults/dir-path.yml', `${buildDir}/config-defaults/dir-path.yml`);
+	fs.copyFileSync('./config-defaults/gui.yml', `${buildDir}/config-defaults/gui.yml`);
 	fs.copyFileSync('./modules/powershell-here.bat', `${buildDir}/powershell-here.bat`);
 	copyBundledFonts('./fonts', `${buildDir}/fonts`);
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
@@ -117,7 +117,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	};
 
 	fs.writeFileSync(
-		`${buildDir}/config/bin-path.yml`,
+		`${buildDir}/config-defaults/bin-path.yml`,
 		Object.entries(binConf)
 			.map(([key, value]) => `${key}: '${value}'`)
 			.join('\n') + '\n'

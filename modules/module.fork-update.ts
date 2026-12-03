@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { workingDir } from './module.cfg-loader';
+import { cfgDir } from './module.cfg-loader';
 import { console } from './log';
 import { Req } from './module.fetch';
 import { argvC } from './module.app-args';
@@ -9,7 +9,7 @@ import { displayVersion, forkReleaseUrl } from './module.fork-display';
 type Metadata = { version: string; fork: { channel: string; revision: number; repository: string; releaseTag: string } };
 type Cache = { repository: string; releaseTag: string; installedVersion: string; installedRevision: number; checkedAt: number; latest: Metadata };
 const day = 24 * 60 * 60 * 1000;
-const cachePath = path.join(workingDir, 'config', 'updates.json');
+const cachePath = path.join(cfgDir, 'updates.json');
 const debug = (message: string): void => {
 	if (argvC?.debug) console.debug(`[DEBUG] Fork update: ${message}`);
 };

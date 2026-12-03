@@ -722,7 +722,7 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	private rateLimitDirectory(): string {
-		return yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg?.dir?.config ?? '');
+		return yamlCfg.cfgDir ?? this.cfg?.dir?.config ?? '';
 	}
 
 	private async playbackStatus(debug: boolean): Promise<boolean> {
@@ -1872,7 +1872,7 @@ export default class Crunchy implements ServiceClass {
 									`Content-Type: ${response.headers.get('content-type') ?? 'absent'}, Retry-After: ${response.headers.get('retry-after') ?? 'absent'}`
 							);
 						}
-						observePlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), playbackBinding, response);
+						observePlaybackWait(this.rateLimitDirectory(), playbackBinding, response);
 					}
 				});
 				if (!result.ok || !result.res) {
@@ -3482,8 +3482,7 @@ export default class Crunchy implements ServiceClass {
 					const headers = this.playbackHeaders(routing.video);
 					const preferred = [...new Set(requested.map((version) => version!.guid))];
 					const playbackBinding = accountBinding(routing.video.session.account_id);
-					const observePlayback = (response: Response) =>
-						observePlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), playbackBinding, response);
+					const observePlayback = (response: Response) => observePlaybackWait(this.rateLimitDirectory(), playbackBinding, response);
 					const initial = state.initial;
 					const controller = initial?.controller ?? offlineController ?? new AbortController();
 					const onSignal = () => controller.abort();
@@ -4345,8 +4344,7 @@ export default class Crunchy implements ServiceClass {
 			let isPrimary = mMeta.isSubbed;
 			const AuthHeaders = this.playbackHeaders(videoAuth);
 			const playbackBinding = accountBinding(videoAuth.session.account_id);
-			const observePlayback = (response: Response) =>
-				observePlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), playbackBinding, response);
+			const observePlayback = (response: Response) => observePlaybackWait(this.rateLimitDirectory(), playbackBinding, response);
 
 			//Get Media GUID
 			if (mMeta.versions) {

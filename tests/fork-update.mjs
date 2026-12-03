@@ -106,7 +106,7 @@ function fixture(options = {}) {
 		{
 			fs: disk,
 			path,
-			'./module.cfg-loader': { workingDir: '/fixture' },
+			'./module.cfg-loader': { cfgDir: '/fixture/config' },
 			'./log': { console: { info: (message) => logs.push(message), debug: (message) => debugLogs.push(message) } },
 			'./module.app-args': { argvC: { debug: !!options.debug } },
 			'./module.fetch': { Req },
@@ -281,7 +281,7 @@ for (const fork of [null, {}, installed.fork])
 						throw Error('failure');
 					}
 				},
-				'./module.cfg-loader': { workingDir: '/fixture' },
+				'./module.cfg-loader': { cfgDir: '/fixture/config' },
 				'./log': { console: {} },
 				'./module.helper': {},
 				'./module.fetch': {
@@ -306,7 +306,7 @@ for (const mode of ['source', 'pkg', 'contentDirectory']) {
 		{
 			'../package.json': installed,
 			'./module.fork-update': f,
-			'./module.cfg-loader': { workingDir: '/fixture' },
+			'./module.cfg-loader': { cfgDir: '/fixture/config' },
 			'./log': { console: {} },
 			'./module.helper': {},
 			'./module.fetch': {
@@ -334,7 +334,7 @@ const sourceUpdater = compile(
 				throw Error('fork route');
 			}
 		},
-		'./module.cfg-loader': { workingDir: '/fixture' },
+		'./module.cfg-loader': { cfgDir: '/fixture/config' },
 		'./log': { console: { info: () => {} } },
 		'./module.helper': {},
 		fs: {
@@ -367,7 +367,7 @@ const updater = compile(
 				throw Error('fork route');
 			}
 		},
-		'./module.cfg-loader': { workingDir: '/fixture' },
+		'./module.cfg-loader': { cfgDir: '/fixture/config' },
 		'./log': { console: {} },
 		'./module.helper': {},
 		'./module.fetch': {}

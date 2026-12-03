@@ -57,7 +57,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 			}
 		},
 		'./modules/module.cfg-loader': {
-			workingDir,
+			cfgDir: workingDir && path.join(workingDir, 'config'),
 			loadCfg: () => ({ cli: {} }),
 			loadNewHDToken: () => token,
 			loadNewHDSessions: () => ({ active: token.auth_type ?? 'api', sessions: { [token.auth_type ?? 'api']: token } }),

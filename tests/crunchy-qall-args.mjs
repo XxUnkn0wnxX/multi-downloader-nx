@@ -174,10 +174,21 @@ assert.deepEqual(Array.from(qallOption.service), ['crunchy']);
 assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
-const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config/cli-defaults.yml'), 'utf8'));
+const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/cli-defaults.yml'), 'utf8'));
 assert.equal(yamlConfig.crunchyroll.qall, false);
 assert.deepEqual(Object.keys(yamlConfig), ['global', 'crunchyroll', 'hidive', 'adn']);
 assert.deepEqual(Array.from(groupedDefaultConflicts(yamlConfig)), [], 'the shipped config starts without conflicts');
+for (const provider of ['crunchy', 'hidive', 'adn']) {
+	for (const option of args) {
+		// The stock profile has historically preferred Japanese for the default mux audio track.
+		const expected = option.name === 'defaultAudio' ? 'jpn' : configuredDefault(option, {}, provider);
+		assert.deepEqual(
+			globalThis.structuredClone(configuredDefault(option, yamlConfig, provider)),
+			globalThis.structuredClone(expected),
+			`${provider} ${option.name} in a fresh profile`
+		);
+	}
+}
 assert.equal(buildDefault().global.server, 1);
 assert.equal(buildDefault().hidive['search-type'], 'all');
 
@@ -680,7 +691,8 @@ for (const old of ['--forcevideo', '--forcevid']) {
 			YAML.stringify({ ...legacy, crunchyroll: { vstream: 'android', astream: 'web' }, hidive: { vstream: 'web', astream: 'web' } })
 		);
 		const { loadCliCfg } = compile('modules/module.cfg-loader.ts', {
-			'./module.working-dir': { workingDir: dir },
+			'./module.user-config': { seedUserConfig() {} },
+			'./module.working-dir': { workingDir: dir, cfgDir: path.join(dir, 'config'), defaultConfigDir: path.join(dir, 'config') },
 			'./module.cli-config-migration': compile('modules/module.cli-config-migration.ts'),
 			'./module.args': { legacyConfigDestination },
 			'./log': { console: output },
@@ -872,7 +884,7 @@ for (const option of args) {
 }
 assert.match(crunchyServiceHelp, /--auth[\s\S]{0,100}Crunchyroll CLI: use --device or --token/);
 for (const text of [generalHelp, hidiveServiceHelp, adnServiceHelp]) {
-	assert.match(text, /--auth[\s\S]{0,140}Sign in with your username or email and password\s+\(HIDIVE and ADN\)/);
+	assert.match(text.replace(/\s+/g, ' '), /--auth Sign in with your username or email and password \(HIDIVE and ADN\)/);
 	assert(!text.includes('Crunchyroll CLI: use --device or --token'));
 }
 for (const flag of ['--srz', '--series']) {
@@ -947,6 +959,8 @@ assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
+assert.match(section('--configdir', null), /`--config` \| `—`/);
+assert.match(section('--configdir', null), /\$HOME or %APPDATA%/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
 const hidiveDeviceRow = section('--device', 'hidive')
 	.split('\n')

@@ -25,7 +25,7 @@ function loadArchive(directory, archiveFs = fs) {
 			module,
 			exports: module.exports,
 			require: (id) => {
-				if (id === './module.cfg-loader') return { workingDir: directory };
+				if (id === './module.cfg-loader') return { cfgDir: path.join(directory, 'config') };
 				return id === 'fs' ? archiveFs : nativeRequire(id);
 			},
 			__dirname: path.dirname(filename),

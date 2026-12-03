@@ -31,6 +31,7 @@ if (home) {
 	const [service, ...args] = JSON.parse(process.env.ANIDL_NOSESS_TEST_ARGS);
 	process.argv = [process.execPath, path.join(source, `index.${ext}`), '--service', service, ...args];
 	os.userInfo = () => ({ homedir: home });
+	if (process.platform === 'win32') process.env.APPDATA = home;
 	net.Socket.prototype.connect = () => assert.fail('Unexpected network in the --nosess fixture');
 	const trace = (event) => fs.appendFileSync(path.join(home, 'trace'), event + '\n');
 	for (const method of ['existsSync', 'statSync', 'readFileSync', 'writeFileSync', 'openSync', 'renameSync', 'unlinkSync']) {

@@ -1,3 +1,5 @@
+# AniDL copies this template when a configuration folder has no cli-defaults.yml.
+# Options left out of the template use the built-in defaults for the selected provider.
 # A provider setting overrides an applicable global setting. Explicit CLI flags take precedence.
 # Put every setting inside a group. AniDL automatically backs up and migrates a legacy flat file.
 # Legacy shared settings migrate to crunchyroll. Move them to global to share them again.
@@ -20,16 +22,17 @@ global:
     dubLang: ['jpn']
     # What Subtitle languages to download
     dlsubs: ['all']
-    # What language Audio to set as default
+    # The shipped profile prefers Japanese when the provider uses a single default mux audio track.
     defaultAudio: 'jpn'
 
 crunchyroll:
     # Show all Crunchyroll video qualities instead of the compact view.
     qall: false
-    # Optional exact pause in milliseconds between single-dub discovery batches, or before each multi-dub/--qall discovery request.
-    # Unset uses automatic pacing; 0 disables normal pauses (429 recovery still applies).
+    # Fixed delay in milliseconds during video quality discovery. For one dub,
+    # it applies between batches. For multiple dubs or --qall, it applies before each request.
+    # Leave unset for automatic pacing. Set 0 to skip normal delays. Rate-limit handling still applies.
     # discovery-timmer: 0
-    # Whether to only download the relevant video once
+    # Download one video for per-dub DASH downloads. Global DASH already shares one video.
     dlVideoOnce: false
     # Include Crunchyroll closed captions; false keeps only selected regular subtitles/signs
     CC: true
@@ -40,9 +43,14 @@ crunchyroll:
     # astream: 'android'
     # search-type: ''
 
-# Built-in HIDIVE defaults are api video, api audio and all search categories.
-hidive: {}
+hidive:
+    # HIDIVE uses API for both tracks and searches all categories by default.
+    # To set your own values, remove {} below and uncomment the settings you want.
+    # vstream: 'api'
+    # astream: 'api'
+    # search-type: 'all'
+    {}
 
 adn:
-    # Whether to only download the relevant video once
+    # Use the selected video quality for the first dub and the lowest quality for later dubs.
     dlVideoOnce: false

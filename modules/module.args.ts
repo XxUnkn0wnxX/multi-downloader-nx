@@ -1130,6 +1130,17 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: '${title}'
 	},
 	{
+		name: 'configdir',
+		alias: 'config',
+		describe: 'Use a different settings folder for this CLI command.',
+		docDescribe:
+			'CLI only. Use this folder for settings, saved sign-ins and the download archive. Relative folders start from the current directory. Quote paths containing spaces. The folder can have any name. Paths can include environment variables such as $HOME or %APPDATA%. The option takes precedence over the per-user default and the contentDirectory environment override. See [the setup guide](GET-STARTED.md#configuration-folder).',
+		group: 'util',
+		service: ['all'],
+		type: 'string',
+		usage: '${folder}'
+	},
+	{
 		name: 'skipUpdate',
 		describe: "Skip AniDL's startup update check",
 		docDescribe: true,

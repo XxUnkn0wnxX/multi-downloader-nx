@@ -64,7 +64,7 @@ AniDL/
 ├── ffmpeg.exe
 ├── mkvmerge.exe
 ├── shaka-packager.exe
-└── config/
+└── config-defaults/
     └── bin-path.yml
 ```
 
@@ -75,14 +75,14 @@ On Linux and macOS, the layout is the same with the filenames `aniDL`, `ffmpeg`,
 <details>
 <summary>My tools are in another folder or have different names</summary>
 
-Open `config/bin-path.yml` inside the extracted AniDL folder. Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the folder containing AniDL. Here are two common examples.
+Open `bin-path.yml` in your [configuration folder](#configuration-folder). Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the folder containing AniDL. Here are two common examples.
 
-| Example | Entry in `config/bin-path.yml` |
+| Example | Entry in `bin-path.yml` |
 | --- | --- |
 | Windows, MKVToolNix installed in Program Files | `mkvmerge: 'C:\Program Files\MKVToolNix\mkvmerge.exe'` |
 | Linux, Shaka kept under its download name | `shaka: "tools/packager-linux-x64"` |
 
-Use the path on your computer. For a full Windows path, keep the backslashes and single quotes shown above. If you already have `config/bin-path.user.yml`, edit that file instead. AniDL reads it in place of `bin-path.yml`.
+Use the path on your computer. For a full Windows path, keep the backslashes and single quotes shown above. If you already have `bin-path.user.yml`, edit that file instead. AniDL reads it in place of `bin-path.yml`.
 
 </details>
 
@@ -101,7 +101,7 @@ If a compatible aria2c is installed, AniDL automatically uses it for eligible Cr
 | Linux (Debian or Ubuntu) | `sudo apt install aria2` | [APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/) |
 | Linux (Fedora) | `sudo dnf install aria2` | [DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) |
 
-AniDL looks beside the CLI and on `PATH`. For a custom path, set `aria2c` in `config/bin-path.yml`, or in `config/bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
+AniDL looks beside the CLI and on `PATH`. For a custom path, set `aria2c` in `bin-path.yml`, or in `bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
 
 </details>
 
@@ -120,7 +120,7 @@ Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. 
 
 The phone session also supports `androidtab`. The web route uses the browser profile selected at sign-in; bare `--device web` defaults to Firefox. Available quality depends on the episode, account and service response.
 
-🔄 **Already signed in with an older version?** Keep your existing `config/cr_token.yml` in the AniDL folder you use. AniDL can read the older file and updates its layout the next time it saves a login. A saved Firefox or Chrome login can use the `web` stream route on another operating system. If your saved session uses Safari, sign in with Firefox or Chrome before selecting `web` for either track. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**. Leave your saved AniDL session in `config/cr_token.yml`.
+🔄 **Already signed in with an older version?** Copy `cr_token.yml` from the old installation’s `config/` folder into your [configuration folder](#configuration-folder) to reuse your login. AniDL can read the older file and updates its layout the next time it saves a login. A saved Firefox or Chrome login can use the `web` stream route on another operating system. If your saved session uses Safari, sign in with Firefox or Chrome before selecting `web` for either track. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**.
 
 Once you have signed in, return here to find an episode.
 
@@ -306,7 +306,25 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ## Set defaults and output paths
 
-Save your settings in `config/cli-defaults.yml`, or use `config/cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. The Crunchyroll CLI selector is `--service crunchy`.
+### Configuration folder
+
+AniDL stores settings, sign-ins and the download archive in `~/.AniDL/` on macOS and Linux, or `%APPDATA%\AniDL\` on Windows. On first use it creates the folder and fills in the shipped `cli-defaults.yml`, `bin-path.yml`, `dir-path.yml` and `gui.yml`. Later starts fill in any missing defaults and preserve existing files.
+
+To reuse an older installation’s settings, copy the files you want from its `config/` folder into the new configuration folder, or use a symbolic link to the old folder. AniDL leaves the old folder in place. Keep a copy of any settings or sign-ins you already saved in the new folder before importing older files. Downloads, tools, fonts and CDM files still use their existing locations.
+
+Use `--configdir` or `--config` to select any configuration folder for one CLI command. The folder can have any name. You can place the override before or after the service and other options, or use it with general help. Keep it separate from other options and their values. Quote paths with spaces. Relative paths start from your current directory. You can use environment variables in the path, including a literal `$HOME`, `${HOME}` or `%APPDATA%`. The override is a CLI option and does not belong in YAML.
+
+```sh
+./aniDL --service hidive --config "$HOME/streaming-profiles/hidive" --help
+```
+
+```powershell
+.\aniDL.exe --service crunchy --configdir "$env:APPDATA\My Anime Profile" --help
+```
+
+### CLI defaults
+
+Save your settings in `cli-defaults.yml` in the configuration folder, or use `cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. Each provider supplies its built-in defaults for settings omitted from the file. The Crunchyroll CLI selector is `--service crunchy`.
 
 ```yaml
 global:
@@ -333,11 +351,11 @@ AniDL checks both defaults files separately at startup, including when you ask f
 
 Existing shared settings such as `q` and `dubLang` migrate to `crunchyroll:` by default. Copy them to `hidive:` or `adn:` to use the same values for those services, or move them to `global:` to share them. The migration maps interim `cr-` and `hd-` keys for `vstream`, `astream` and `search-type` to the corresponding provider without the prefix. For example, `hd-vstream: web` becomes `vstream: web` under `hidive:`.
 
-A file with any of the four groups already defined as a YAML mapping is treated as grouped. AniDL leaves it in place and reads only settings inside the groups. Move any remaining top-level settings into their groups yourself, dropping interim prefixes. Use `hidive: {}` for an empty group. An empty selected file or an absent pair of defaults files uses built-in defaults. If AniDL reports that a file needs review, correct its YAML, group structure or filesystem permissions and run the command again. AniDL preserves the file on that error. [Config paths in the argument reference](ARGUMENTS.md#legend)
+A file with any of the four groups already defined as a YAML mapping is treated as grouped. AniDL leaves it in place and reads only settings inside the groups. Move any remaining top-level settings into their groups yourself, dropping interim prefixes. Use `hidive: {}` for an empty group. An empty selected file uses built-in defaults. If AniDL reports that a file needs review, correct its YAML, group structure or filesystem permissions and run the command again. AniDL preserves the file on that error. [Config paths in the argument reference](ARGUMENTS.md#legend)
 
 ### Set output paths
 
-To change where AniDL writes downloads, edit `content` in `config/dir-path.yml`. If you already use `config/dir-path.user.yml`, edit that file instead. The default is `./videos/`. Forward slashes work in Windows paths.
+To change where AniDL writes downloads, edit `content` in `dir-path.yml` in the configuration folder. If you already use `dir-path.user.yml`, edit that file instead. The default is `./videos/` beside AniDL. Forward slashes work in Windows paths.
 
 ```yaml
 content: D:/Plex/Anime/

@@ -1385,7 +1385,7 @@ const mediaDeps = {
 		}
 	},
 	'./modules/module.cfg-loader': {
-		workingDir: '',
+		cfgDir: undefined,
 		loadBinCfg: async () => ({ ffmpeg: 'fake', mp4decrypt: 'fake' }),
 		loadCRSessions: () => ({ sessions: {} }),
 		withCRTokenRefreshLock: (_slot, fn) => fn()
@@ -4518,7 +4518,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	const dir = statusFixtureDir('status-fixture-');
 	try {
 		fs.mkdirSync(path.join(dir, 'config'));
-		mediaDeps['./modules/module.cfg-loader'].workingDir = dir;
+		mediaDeps['./modules/module.cfg-loader'].cfgDir = path.join(dir, 'config');
 		service.token.account_id = 'synthetic-account';
 		const binding = statusModule.accountBinding('synthetic-account');
 		const directory = path.join(dir, 'config');
@@ -4548,7 +4548,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert(downloadRecord && downloadRecord.deadline - downloadRecord.observed === 61000);
 	} finally {
 		delete service.token.account_id;
-		delete mediaDeps['./modules/module.cfg-loader'].workingDir;
+		mediaDeps['./modules/module.cfg-loader'].cfgDir = undefined;
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 }
@@ -4563,7 +4563,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	const dir = statusFixtureDir('status-output-');
 	try {
 		fs.mkdirSync(path.join(dir, 'config'));
-		mediaDeps['./modules/module.cfg-loader'].workingDir = dir;
+		mediaDeps['./modules/module.cfg-loader'].cfgDir = path.join(dir, 'config');
 		statusModule.observePlaybackWait(
 			path.join(dir, 'config'),
 			statusModule.accountBinding('status-account'),
@@ -4684,7 +4684,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		service.refreshToken = originalRefresh;
 		statusNow = originalStatusNow;
 		cliArgs = originalArgs;
-		delete mediaDeps['./modules/module.cfg-loader'].workingDir;
+		mediaDeps['./modules/module.cfg-loader'].cfgDir = undefined;
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 }
@@ -4695,7 +4695,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		'modules/module.cfg-loader.ts',
 		{
 			'./module.log-mask': { registerLogCredentials() {} },
-			'./module.working-dir': { workingDir: '/synthetic' },
+			'./module.working-dir': { workingDir: '/synthetic', cfgDir: '/synthetic/config', defaultConfigDir: '/synthetic/config' },
+			'./module.user-config': { seedUserConfig() {} },
 			'./module.crunchy-session-store': mediaDeps['./modules/module.crunchy-session-store'],
 			'./module.args': {},
 			'./module.cli-config-migration': { prepareCliDefaultsAt() {} },

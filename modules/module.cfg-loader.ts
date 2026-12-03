@@ -1,4 +1,5 @@
-import { workingDir } from './module.working-dir';
+import { cfgDir, defaultConfigDir, workingDir } from './module.working-dir';
+import { seedUserConfig } from './module.user-config';
 import path from 'path';
 import yaml from 'yaml';
 import fs from 'fs';
@@ -29,30 +30,31 @@ export const ignoreSavedProviderSessions = () => {
 	useSavedProviderSessions = false;
 };
 
-const binCfgFile = path.join(workingDir, 'config', 'bin-path');
-const dirCfgFile = path.join(workingDir, 'config', 'dir-path');
-const guiCfgFile = path.join(workingDir, 'config', 'gui');
-const cliCfgFile = path.join(workingDir, 'config', 'cli-defaults');
-const hdPflCfgFile = path.join(workingDir, 'config', 'hd_profile');
+const binCfgFile = path.join(cfgDir, 'bin-path');
+const dirCfgFile = path.join(cfgDir, 'dir-path');
+const guiCfgFile = path.join(cfgDir, 'gui');
+const cliCfgFile = path.join(cfgDir, 'cli-defaults');
+const hdPflCfgFile = path.join(cfgDir, 'hd_profile');
 const sessCfgFile = {
-	cr: path.join(workingDir, 'config', 'cr_sess'),
-	hd: path.join(workingDir, 'config', 'hd_sess'),
-	adn: path.join(workingDir, 'config', 'adn_sess')
+	cr: path.join(cfgDir, 'cr_sess'),
+	hd: path.join(cfgDir, 'hd_sess'),
+	adn: path.join(cfgDir, 'adn_sess')
 };
-const stateFile = path.join(workingDir, 'config', 'guistate');
+const stateFile = path.join(cfgDir, 'guistate');
 const tokenFile = {
-	cr: path.join(workingDir, 'config', 'cr_token'),
-	hd: path.join(workingDir, 'config', 'hd_token'),
-	hdNew: path.join(workingDir, 'config', 'hd_new_token'),
-	adn: path.join(workingDir, 'config', 'adn_token')
+	cr: path.join(cfgDir, 'cr_token'),
+	hd: path.join(cfgDir, 'hd_token'),
+	hdNew: path.join(cfgDir, 'hd_new_token'),
+	adn: path.join(cfgDir, 'adn_token')
 };
 
 export const ensureConfig = () => {
-	if (!fs.existsSync(path.join(workingDir, 'config'))) fs.mkdirSync(path.join(workingDir, 'config'), { recursive: true });
-	if (process.env.contentDirectory)
-		[binCfgFile, dirCfgFile, cliCfgFile, guiCfgFile].forEach((a) => {
-			if (!fs.existsSync(`${a}.yml`)) fs.copyFileSync(path.join(__dirname, '..', 'config', `${path.basename(a)}.yml`), `${a}.yml`);
-		});
+	try {
+		seedUserConfig(defaultConfigDir, cfgDir);
+	} catch (error) {
+		console.error(`Could not prepare the AniDL config directory at ${cfgDir}. Check permissions and the shipped config templates.`);
+		throw error;
+	}
 };
 
 const loadYamlCfgFile = <T extends Record<string, any>>(file: string, isSess?: boolean): T => {
@@ -76,7 +78,7 @@ export type WriteObjects = {
 };
 
 const writeYamlCfgFile = <T extends keyof WriteObjects>(file: T, data: WriteObjects[T]) => {
-	const fn = path.join(workingDir, 'config', `${file}.yml`);
+	const fn = path.join(cfgDir, `${file}.yml`);
 	if (fs.existsSync(fn)) fs.unlinkSync(fn);
 	fs.writeFileSync(fn, yaml.stringify(data));
 };
@@ -107,6 +109,7 @@ export type ConfigObject = {
 };
 
 export const prepareCliDefaults = (): void => {
+	ensureConfig();
 	// Load lazily so unrelated config readers do not initialize CLI defaults.
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const { prepareCliDefaultsAt } = require('./module.cli-config-migration') as typeof import('./module.cli-config-migration');
@@ -124,7 +127,7 @@ export const loadCliCfg = (): ConfigObject['cli'] => {
 };
 
 const loadCfg = (readOnly = false): ConfigObject => {
-	// load cfgs
+	const cli = loadCliCfg();
 	const defaultCfg: ConfigObject = {
 		bin: {},
 		dir: loadYamlCfgFile<{
@@ -133,14 +136,14 @@ const loadCfg = (readOnly = false): ConfigObject => {
 			fonts: string;
 			config: string;
 		}>(dirCfgFile),
-		cli: loadCliCfg(),
-		gui: loadYamlCfgFile<GUIConfig>(guiCfgFile)
+		cli,
+		gui: loadYamlCfgFile<GUIConfig>(guiCfgFile) ?? { port: 3000 }
 	};
 	const defaultDirs = {
 		fonts: '${wdir}/fonts/',
 		content: '${wdir}/videos/',
 		trash: '${wdir}/videos/_trash/',
-		config: '${wdir}/config'
+		config: cfgDir
 	};
 	if (typeof defaultCfg.dir !== 'object' || defaultCfg.dir === null || Array.isArray(defaultCfg.dir)) {
 		defaultCfg.dir = defaultDirs;
@@ -155,6 +158,7 @@ const loadCfg = (readOnly = false): ConfigObject => {
 			defaultCfg.dir[key] = path.join(workingDir, defaultCfg.dir[key].replace(/^\${wdir}/, ''));
 		}
 	}
+	defaultCfg.dir.config = cfgDir;
 	if (!readOnly && !fs.existsSync(defaultCfg.dir.content)) {
 		try {
 			fs.mkdirSync(defaultCfg.dir.content, { recursive: true });
@@ -171,6 +175,7 @@ const loadCfg = (readOnly = false): ConfigObject => {
 };
 
 const loadBinCfg = async () => {
+	ensureConfig();
 	const binCfg = loadYamlCfgFile<ConfigObject['bin']>(binCfgFile) ?? {};
 	// binaries
 	const defaultBin = {
@@ -472,8 +477,6 @@ const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string,
 		releaseOwnerLock(lock, acquired.owner);
 	}
 };
-
-const cfgDir = path.join(workingDir, 'config');
 
 const getState = (): GuiState => {
 	const fn = `${stateFile}.json`;

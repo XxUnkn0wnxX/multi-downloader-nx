@@ -95,6 +95,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 			findLang: () => ({ code: 'und', name: 'Undetermined' })
 		},
 		'./modules/module.cfg-loader': {
+			cfgDir: path.join(tmp, 'config'),
 			loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
 			loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh', account_info: { email: 'fixture@example.invalid' } }),
 			loadNewHDSessions: () => ({ sessions: {} }),
@@ -240,6 +241,7 @@ function loadAdn(allowOutputPath = false, archive = sideEffect('archive')) {
 		'./modules/module.fontsData': { assFonts: () => [] },
 		'./modules/module.langsData': { languages, dubLanguageCodes: ['fra', 'deu', 'pol'], subsFile: () => 'sub.ass' },
 		'./modules/module.cfg-loader': {
+			cfgDir: path.join(tmp, 'config'),
 			loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
 			loadADNToken: () => ({ accessToken: 'saved-access' }),
 			loadBinCfg: async () => sideEffect('bin')()
@@ -802,7 +804,7 @@ try {
 			const episode = { ...selectedHidiveEpisode(), contentDownload: { permission: 'ALLOWED' }, episodeInformation: { episodeNumber: 1, seasonNumber: 1, season: 17 } };
 			const service = loadHidive(fixture, true, {}, async () => events.push('archive'), {
 				'./modules/module.cfg-loader': {
-					workingDir: tmp,
+					cfgDir: path.join(tmp, 'config'),
 					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', mp4decrypt: 'fixture' }, dir: { content: tmp } }),
 					loadNewHDToken: (slot) => {
 						assert(slot == null || slot === 'android');
@@ -1229,6 +1231,7 @@ try {
 			}
 			const service = loadHidive(undefined, false, {}, undefined, {
 				'./modules/module.cfg-loader': {
+					cfgDir: path.join(tmp, 'config'),
 					loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp, fonts: tmp } }),
 					loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh' }),
 					loadBinCfg: async () => ({})
@@ -1369,6 +1372,7 @@ try {
 			};
 			const service = loadHidive(manifest, true, {}, () => {}, {
 				'./modules/module.cfg-loader': {
+					cfgDir: path.join(tmp, 'config'),
 					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', [decryptor]: 'fixture' }, dir: { content: tmp } }),
 					loadNewHDToken: () => ({ ...account, account_info: { email: 'fixture@example.invalid' } })
 				},
@@ -1510,6 +1514,7 @@ try {
 			episode.episodeInformation.season = 10;
 			const service = loadHidive(undefined, true, {}, () => events.push('archive'), {
 				'./modules/module.cfg-loader': {
+					cfgDir: path.join(tmp, 'config'),
 					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', shaka: 'fixture' }, dir: { content: tmp } }),
 					loadNewHDToken: (slot = 'api') => (fault === 'missing slot' && slot !== 'api' ? {} : saved[slot])
 				},
@@ -1816,6 +1821,7 @@ try {
 			let lookups = 0;
 			const service = loadHidive(undefined, false, {}, undefined, {
 				'./modules/module.cfg-loader': {
+					cfgDir: path.join(tmp, 'config'),
 					loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
 					loadNewHDToken: (slot) => {
 						if (slot) {

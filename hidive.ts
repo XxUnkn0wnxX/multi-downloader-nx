@@ -556,15 +556,9 @@ export default class Hidive implements ServiceClass {
 			if ((endpoint === accountProfilePath || endpoint === callerCountryPath) && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (response?.status === 429) {
 				const scope = recordRateLimit && !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
-				const record =
-					scope && yamlCfg.workingDir
-						? observeRateLimit(
-								path.join(yamlCfg.workingDir, 'config'),
-								this.statusIdentity(requestToken),
-								{ provider: 'hd', scope, slot: requestToken.auth_type ?? 'api' },
-								response
-							)
-						: undefined;
+				const record = scope
+					? observeRateLimit(yamlCfg.cfgDir, this.statusIdentity(requestToken), { provider: 'hd', scope, slot: requestToken.auth_type ?? 'api' }, response)
+					: undefined;
 				const stage = scope ?? (endpoint === '/v2/login' ? 'password sign-in' : endpoint === '/v2/login/guest/checkin' ? 'guest sign-in' : 'API');
 				console.warn(rateLimitNotice(`HIDIVE ${stage}`, response.headers.get('retry-after'), response.headers.get('date'), savedRateWait(record)));
 				return { ok: false, res: apiReq.res, error: apiReq.error };
@@ -955,7 +949,7 @@ export default class Hidive implements ServiceClass {
 				: 'Saved access token expiry: unknown.'
 		);
 
-		const directory = path.join(yamlCfg.workingDir, 'config');
+		const directory = yamlCfg.cfgDir;
 		const identity = this.statusIdentity();
 		const saved = new Map(hidiveRateScopes.map((scope) => [scope, readRateLimit(directory, identity, { provider: 'hd', scope, slot: this.token.auth_type ?? 'api' })]));
 		let liveLimit = false;
@@ -2051,7 +2045,7 @@ export default class Hidive implements ServiceClass {
 	): Promise<HidiveOfflineSource | undefined> {
 		if (owner !== this.accountClient || this.token.auth_type !== 'android') return;
 		const { hidiveOfflineKeyIds, hidiveOfflineUrl } = await import('./modules/module.hidive-offline');
-		const activeWait = remainingRateWait(readRateLimit(path.join(yamlCfg.workingDir, 'config'), this.statusIdentity(), { provider: 'hd', scope: 'episode', slot: 'android' }));
+		const activeWait = remainingRateWait(readRateLimit(yamlCfg.cfgDir, this.statusIdentity(), { provider: 'hd', scope: 'episode', slot: 'android' }));
 		if (activeWait > 0) {
 			console.warn(`HIDIVE offline acquisition is rate limited. Retry in ${Math.ceil(activeWait / 1000)} seconds.`);
 			return;
