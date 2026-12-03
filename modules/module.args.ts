@@ -1103,7 +1103,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'skipUpdate',
-		describe: "If true, the tool won't check for updates",
+		describe: "Skip AniDL's startup update check",
 		docDescribe: true,
 		group: 'util',
 		service: ['all'],

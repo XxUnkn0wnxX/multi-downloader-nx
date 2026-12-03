@@ -314,7 +314,7 @@ Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--skipUpdate` | `boolean` | `No` | `—` | `false` | `skipUpdate: ` |
 
-If true, the tool won't check for updates
+Skip AniDL's startup update check
 #### `--proxy`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

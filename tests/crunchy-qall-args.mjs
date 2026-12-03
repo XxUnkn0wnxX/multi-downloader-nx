@@ -500,6 +500,20 @@ for (const service of ['crunchy', 'hidive']) {
 	assert.equal(parser.statusInvocation(['--service', service, '--check-status', '--debug', '--nosess']), 'valid');
 }
 assert.equal(parse(['--nosess'], {}, undefined, false, false, 'adn').nosess, false);
+for (const service of ['crunchy', 'hidive', 'adn']) {
+	const parsed = parse(['--skipUpdate'], {}, undefined, false, false, service);
+	assert.equal(parsed.skipUpdate, true);
+	assert.equal(parsed.requestedActionOrSelector, false);
+}
+const temporaryHidiveSignIn = parse(['--device', 'android', '--nosess', '--skipUpdate'], {}, undefined, false, false, 'hidive');
+assert.equal(temporaryHidiveSignIn.device, 'android');
+assert.equal(temporaryHidiveSignIn.nosess, true);
+assert.equal(temporaryHidiveSignIn.skipUpdate, true);
+assert.equal(temporaryHidiveSignIn.requestedActionOrSelector, true);
+for (const service of ['crunchy', 'hidive']) {
+	assert.equal(parse(['--check-auth', '--skipUpdate'], {}, undefined, false, false, service).checkAuth, true);
+	assert.equal(parse(['--check-status', '--skipUpdate'], {}, undefined, false, false, service).checkStatus, true);
+}
 const authDiagnostic = parse(['--check-auth'], { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true });
 assert.equal(authDiagnostic.checkAuth, true);
 assert.equal(authDiagnostic.debug, false);

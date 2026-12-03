@@ -4316,6 +4316,8 @@ try {
 			{ authStatus: 'invalid', argv: { service: 'hidive' }, result: false, expectedCalls: 0, exit: 1, updates: 0, cfgReads: 0 },
 			{ argv: { service: 'crunchy' }, result: false, expectedCalls: 1, exit: 1, updates: 1 },
 			{ argv: { service: 'crunchy', skipUpdate: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },
+			{ argv: { service: 'hidive', skipUpdate: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },
+			{ argv: { service: 'adn', skipUpdate: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },
 			{ argv: { service: 'crunchy', dryRun: true, debug: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },
 			{ argv: { service: 'hidive', dryRun: true, downloadArchive: true }, result: true, expectedCalls: 2, exit: undefined, updates: 0 },
 			{ argv: { service: 'adn', dryRun: true }, result: true, expectedCalls: 1, exit: undefined, updates: 0 },

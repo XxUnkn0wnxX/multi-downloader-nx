@@ -267,9 +267,9 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 	}
 	parsed.crunchyAuthExplicit = explicit('device') || explicit('token');
 	if (!isGUI && parsed.service === 'hidive' && explicit('device')) {
-		const allowed = ['service', 'device', 'debug', 'dryRun', 'nosess', 'help', 'version'];
+		const allowed = ['service', 'device', 'debug', 'dryRun', 'nosess', 'skipUpdate', 'help', 'version'];
 		if (program.options.some((option) => explicit(option.attributeName()) && !allowed.includes(option.attributeName())))
-			program.error('Use HIDIVE --device api, --device android, --device androidtv or --device web [firefox|chrome] with optional --debug, --dry-run or --nosess.');
+			program.error('Use HIDIVE --device api, --device android, --device androidtv or --device web [firefox|chrome] with optional --debug, --dry-run, --nosess or --skipUpdate.');
 		for (const name of ['token', 'username', 'password', 'silentAuth', 'auth']) delete parsed[name];
 	}
 	if (!isGUI && parsed.service === 'crunchy' && (parsed.crunchyAuthExplicit || explicit('auth') || explicit('silentAuth'))) {
@@ -373,8 +373,8 @@ const rejectDevicePositionals = (program: Command) => {
 	}
 };
 
-export const checkStatusUsage = 'Use --service crunchy --check-status or --service hidive --check-status with optional --debug or --nosess.';
-export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth with optional --nosess.';
+export const checkStatusUsage = 'Use --service crunchy --check-status or --service hidive --check-status with optional --debug, --nosess or --skipUpdate.';
+export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth with optional --nosess or --skipUpdate.';
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
 export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' = '--check-status'): 'none' | 'valid' | 'invalid' {
@@ -385,7 +385,7 @@ export function statusInvocation(argv: string[], flag: '--check-status' | '--che
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === flag) status++;
-		else if (arg === '--nosess' || (arg === '--debug' && flag === '--check-status')) continue;
+		else if (arg === '--nosess' || arg === '--skipUpdate' || (arg === '--debug' && flag === '--check-status')) continue;
 		else if (arg === '--service' && serviceAllowed(argv[i + 1])) {
 			service++;
 			i++;
