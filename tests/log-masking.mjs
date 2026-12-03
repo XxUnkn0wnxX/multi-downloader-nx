@@ -89,7 +89,7 @@ Promise.all([
 	);
 	const result = spawnSync(process.execPath, ['--import', path.join(root, 'node_modules/tsx/dist/loader.mjs'), script], {
 		cwd: root,
-		env: { ...process.env, contentDirectory: work, isGUI: 'false' },
+		env: { ...process.env, ANIDL_HOME: work, isGUI: 'false' },
 		encoding: 'utf8'
 	});
 	assert.equal(result.status, 0, result.stderr);

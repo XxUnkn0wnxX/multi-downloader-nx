@@ -1130,10 +1130,10 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: '${title}'
 	},
 	{
-		name: 'dir',
-		describe: 'Use this folder as the AniDL data root (config, widevine, playready, fonts and more).',
+		name: 'home',
+		describe: 'Use this folder as the AniDL data root (overrides ANIDL_HOME).',
 		docDescribe:
-			'CLI only. Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The folder can have any name. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).',
+			'Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The CLI option overrides the ANIDL_HOME environment variable for this command. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).',
 		group: 'util',
 		service: ['all'],
 		type: 'string',

@@ -42,8 +42,14 @@ function packagedEnvironment(appData) {
 
 function checkDataLayout(exe, cwd, appData) {
 	const seedZip = path.join(path.dirname(exe), 'anidl-data.zip');
-	const run = (args) => {
-		const child = spawnSync(exe, args, { cwd, env: packagedEnvironment(appData), timeout: 30_000, encoding: 'utf8', windowsHide: true });
+	const run = (args, anidlHome = '') => {
+		const child = spawnSync(exe, args, {
+			cwd,
+			env: { ...packagedEnvironment(appData), ANIDL_HOME: anidlHome },
+			timeout: 30_000,
+			encoding: 'utf8',
+			windowsHide: true
+		});
 		assert(!child.error && child.status === 0, `Packaged data initialization failed. ${child.error || child.stderr || child.stdout}`);
 	};
 	const profile = path.join(appData, 'AniDL');
@@ -62,7 +68,10 @@ function checkDataLayout(exe, cwd, appData) {
 	fs.renameSync(seedZip, backup);
 	try {
 		fs.writeFileSync(seedZip, 'invalid archive');
-		run(['--dir', existing, '--help']);
+		const ignored = path.join(cwd, 'ignored environment profile');
+		run(['--home', existing, '--help'], ignored);
+		assert(!fs.existsSync(ignored), '--home did not override ANIDL_HOME.');
+		run(['--help'], existing);
 		assert(!fs.readdirSync(path.join(existing, 'config')).length, 'An existing profile unpacked starter settings.');
 	} finally {
 		fs.rmSync(seedZip, { force: true });

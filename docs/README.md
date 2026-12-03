@@ -18,6 +18,8 @@ Download the **Nightly Fork** CLI archive for your operating system and processo
 
 Start with **Getting Started** to open a terminal, sign in and download a Crunchyroll episode. The guide covers the tools and commands for Windows, Linux and macOS. [Open the first-download walkthrough](GET-STARTED.md)
 
+**Upgrading an existing installation?** Settings, sign-ins, fonts and device files now live in a persistent AniDL data folder. Move or link your existing files once, then keep the data folder when you replace the executable. [Upgrade an existing installation](GET-STARTED.md#upgrade-an-existing-installation)
+
 ## Services
 
 ### Crunchyroll
@@ -71,7 +73,7 @@ The optional `--dry-run` flag shows the stream selection on all three services. 
 
 ## CLI defaults
 
-CLI flags can override settings saved for a service or shared across services. AniDL backs up and migrates flat defaults files on startup. [Configure CLI defaults](GET-STARTED.md#set-defaults-and-output-paths)
+CLI flags can override settings saved for a service or shared across services. AniDL backs up and migrates flat defaults files on startup. Use `--home` or `ANIDL_HOME` to select a different data root. [Configure CLI defaults](GET-STARTED.md#set-defaults-and-output-paths)
 
 ## Build from source
 

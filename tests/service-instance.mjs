@@ -16,8 +16,8 @@ if (directory) {
 	// Keep the real account's AniDL state out of the fixture.
 	os.homedir = () => directory;
 	if (process.platform === 'win32') process.env.APPDATA = directory;
+	process.env.ANIDL_HOME = sharedData ?? '';
 	if (sharedData) {
-		process.env.contentDirectory = sharedData;
 		process.env.isGUI = 'false';
 		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
 		await import('../index.ts');
@@ -61,14 +61,14 @@ if (directory) {
 	try {
 		const root = path.dirname(path.dirname(script));
 		for (const entry of ['module.cfg-loader.ts', 'log.ts']) {
-			const contentDirectory = path.join(home, path.basename(entry, '.ts'));
+			const dataRoot = path.join(home, path.basename(entry, '.ts'));
 			execFileSync(process.execPath, ['--import', 'tsx', path.join(root, 'modules', entry)], {
 				cwd: root,
-				env: { ...process.env, contentDirectory, DOTENV_CONFIG_PATH: path.join(home, '.env') },
+				env: { ...process.env, ANIDL_HOME: dataRoot, DOTENV_CONFIG_PATH: path.join(home, '.env') },
 				stdio: 'inherit',
 				timeout: 10_000
 			});
-			assert(fs.existsSync(path.join(contentDirectory, 'logs')), `${entry} initializes logging in the configured directory`);
+			assert(fs.existsSync(path.join(dataRoot, 'logs')), `${entry} initializes logging in the configured directory`);
 		}
 
 		const first = await start('crunchy');

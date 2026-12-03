@@ -297,7 +297,7 @@ if (dir) {
 			env: {
 				...process.env,
 				DOTENV_CONFIG_PATH: path.join(dir, '.env'),
-				contentDirectory: dir,
+				ANIDL_HOME: dir,
 				isGUI: 'false',
 				ANIDL_HIDIVE_ANDROID_FIXTURE: dir,
 				ANIDL_HIDIVE_ANDROID_CASE: JSON.stringify([mode, '--service', 'hidive', ...args])

@@ -16,7 +16,7 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
 
    To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux.
 
-2. Extract the archive into a folder you can find again. Keep the folders together. The `docs/` folder contains the guides and screenshots for offline reading.
+2. Extract the archive into a folder you can find again. Keep the executable, `docs/`, `anidl-data.zip`, and, where included, the Electron ZIP and sign-in helpers together. The first run creates the default data root if it is missing. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
 3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` in an `endpoints-update` build or `cmd-here.bat` in the standard Nightly release to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
 4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
 
@@ -40,11 +40,11 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
 
 Use `--help` for shared options. Add `--service crunchy` or `--service hidive` to see the options for that service. To check your installed revision, look for the number after `Rev` in the startup banner.
 
-Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
+Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
 If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
 
-These examples use the standalone CLI. If you built from source, use `node lib/index.js` from your checkout in place of `aniDL.exe` or `./aniDL`. See [Build from source](DEVELOPMENT.md#build-from-source).
+These examples use the standalone CLI. From a checkout, run `pnpm exec tsx index.ts` directly or use `node lib/index.js` after building. Pass the same service and options. [Build from source](DEVELOPMENT.md#build-from-source)
 
 ## Download tools
 
@@ -298,19 +298,37 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 The AniDL data root is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. The packaged app reads `anidl-data.zip` only when the selected root is missing or completely empty. An empty device folder is enough to protect an existing root from extraction. AniDL uses built-in defaults for settings files missing from an existing root. Settings, sign-ins and the download archive live under `config/`. The same root holds `widevine/`, `playready/`, `fonts/`, `videos/`, `logs/`, `instances/` and `bin/`. Keep this root when updating AniDL. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
-AniDL creates missing directories before writing its data, including each service’s log directory. This also applies when `--dir` selects a different root.
+AniDL creates missing directories before writing its data, including each service’s log directory. This also applies when `--home` selects a different root.
 
-To reuse an older profile, copy or link its settings and sign-ins into `config/` under the data root. Use the matching subfolders for your downloads, fonts and device files. If a previous build stored settings directly in `~/.AniDL/` or `%APPDATA%\AniDL\`, place those files in the new `config/` subfolder. Keep a backup before replacing any files. The desktop sign-in helper files, Electron archive and extracted runtime stay beside the executable.
-
-Use `--dir` to select the root for one CLI command. The folder can have any name. Point the option at the parent of `config/` and the other data folders. Put `--dir` before or after the service and other options, or use it with general help. Relative paths start from your current directory. Quote paths with spaces. Environment references such as `$HOME`, `${HOME}` and `%APPDATA%` also work.
+Use `--home` to select the root for one CLI command or set `ANIDL_HOME` in your shell to select it for all commands launched from that shell. `--home` takes precedence when both are set. The folder can have any name. Point it at the parent of `config/` and the other data folders. Put `--home` before or after the service and other options, or use it with general help. Relative paths start from your current directory. Quote paths with spaces. Environment references such as `$HOME`, `${HOME}` and `%APPDATA%` also work.
 
 ```sh
-./aniDL --service hidive --dir "$HOME/streaming-profiles/hidive" --help
+./aniDL --service hidive --home "$HOME/streaming-profiles/hidive" --help
+export ANIDL_HOME="$HOME/streaming-profiles/hidive"
 ```
 
 ```powershell
-.\aniDL.exe --service crunchy --dir "$env:APPDATA\My Anime Profile" --help
+.\aniDL.exe --service crunchy --home "$env:APPDATA\My Anime Profile" --help
+$env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 ```
+
+### Upgrade an existing installation
+
+1. Keep the old installation and back up the existing settings and sign-ins. Unpack the new release into its own folder. Keep the new executable, helpers, docs, and starter ZIP together. [Release and data folder trees](DEVELOPMENT.md#anidl-data-layout)
+2. Choose the persistent data root. Open the new executable with `--help` to initialize the OS default, or run `--home "PATH_TO_DATA_ROOT" --help` to initialize an empty custom root. An existing nonempty root keeps its files and uses built-in values for any missing settings.
+3. Copy the files you want to keep from the old executable’s `config/` or `lib/config/`, or from the top level of a previous per-user AniDL directory. You can also link the new root’s `config/` to a folder containing those files. Use these destinations relative to the new data root.
+
+   | Existing material | Destination |
+   | --- | --- |
+   | `cli-defaults.yml`, `bin-path.yml`, `dir-path.yml`, their `.user.yml` overrides, and `gui.yml` | `config/` |
+   | Saved sign-ins, viewing profiles, `archive.json`, and GUI state | `config/` |
+   | Widevine device file or key pair | `widevine/` |
+   | PlayReady device file or key pair | `playready/` |
+   | Additional subtitle fonts | `fonts/` or the configured fonts path |
+   | FFmpeg, MKVToolNix, Shaka Packager, Bento4, and aria2c | System `PATH`, `bin/`, or the paths in `config/bin-path.yml` |
+   | Downloads | `videos/` or the configured `content` path |
+
+4. Check any relative paths in `bin-path.yml` and `dir-path.yml`. They now start at the data root. Run `--service crunchy --help` or `--service hidive --help` to see your saved CLI defaults. Change shell aliases to `--home` or export `ANIDL_HOME` if you use a custom root. For later updates, replace the installation and keep the data root.
 
 ### CLI defaults
 

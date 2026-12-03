@@ -110,7 +110,7 @@ if (home) {
 			timeout: 12_000,
 			env: {
 				...process.env,
-				contentDirectory: directory,
+				ANIDL_HOME: directory,
 				isGUI: 'false',
 				DOTENV_CONFIG_PATH: path.join(directory, '.env'),
 				ANIDL_NOSESS_TEST_HOME: directory,

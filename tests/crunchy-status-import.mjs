@@ -45,7 +45,7 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 			fakeProcess.exitCode = code;
 			throw Error(`fixture exit ${code}`);
 		};
-		fakeProcess.env = { ...process.env, contentDirectory: directory, isGUI: 'false' };
+		fakeProcess.env = { ...process.env, ANIDL_HOME: directory, isGUI: 'false' };
 		fakeProcess.argv = ['node', 'aniDL', ...args];
 		const cache = new Map();
 		const messages = [];

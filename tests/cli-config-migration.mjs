@@ -210,7 +210,7 @@ try {
 	const help = (...flags) => {
 		const run = spawnSync(process.execPath, ['--import', 'tsx', 'index.ts', ...flags], {
 			cwd: root,
-			env: { ...process.env, contentDirectory: cliDir, isGUI: 'false' },
+			env: { ...process.env, ANIDL_HOME: cliDir, isGUI: 'false' },
 			encoding: 'utf8'
 		});
 		if (run.error) throw run.error;

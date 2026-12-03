@@ -65,7 +65,7 @@ if (work) {
 	assert.equal(userDataDir('linux', '/home/example'), '/home/example/.AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
-	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--dir']), { args: ['--service', 'hidive', '--', '--dir'], directory: undefined });
+	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], directory: undefined });
 
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-user-config-'));
 	const install = path.join(directory, 'install');
@@ -77,7 +77,8 @@ if (work) {
 	const fontFile = 'Rubik-Regular.ttf';
 	const archive = path.join(install, 'anidl-data.zip');
 	const other = path.join(directory, 'environment-override');
-	function run(args, status = 0, contentDirectory = '') {
+	const shellProfile = path.join(directory, 'shell profile');
+	function run(args, status = 0, contentDirectory = '', anidlHome = '') {
 		const child = spawnSync(process.execPath, ['--import', pathToFileURL(require.resolve('tsx')).href, script], {
 			cwd: directory,
 			env: {
@@ -87,6 +88,7 @@ if (work) {
 				HOME: directory,
 				USERPROFILE: directory,
 				APPDATA: directory,
+				ANIDL_HOME: anidlHome,
 				ANIDL_CONFIG_FIXTURE: directory,
 				ANIDL_CONFIG_FIXTURE_ARGS: JSON.stringify(args),
 				contentDirectory
@@ -118,18 +120,23 @@ if (work) {
 		fs.mkdirSync(path.join(install, 'widevine'));
 		fs.writeFileSync(path.join(install, 'widevine', 'legacy-device.wvd'), 'synthetic device');
 		const invalid = path.join(directory, 'invalid-profile');
-		assert.match(run(['--dir', invalid, '--dir', custom], 1), /once per command/);
-		assert.match(run(['--dir', '--help'], 1), /followed by a folder path/);
-		assert.match(run(['--service', 'hidive', '-e', '--dir', invalid], 1), /Provide a value for -e before --dir/);
-		assert.match(run(['--dir=$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path', '--help'], 1), /Environment variable ANIDL_UNSET_FOR_CONFIG_FIXTURE is not set/);
+		assert.match(run(['--home', invalid, '--home', custom], 1), /once per command/);
+		assert.match(run(['--home', '--help'], 1), /followed by a folder path/);
+		assert.match(run(['--service', 'hidive', '-e', '--home', invalid], 1), /Provide a value for -e before --home/);
+		assert.match(run(['--home=$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path', '--help'], 1), /Environment variable ANIDL_UNSET_FOR_CONFIG_FIXTURE is not set/);
+		assert.match(run(['--help'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path'), /not set for ANIDL_HOME/);
 		assert.equal(fs.existsSync(invalid), false);
 		assert.equal(fs.existsSync(profile), false);
 
-		assert.match(run(['--dir', '$HOME/different profile', '--help'], 0, other), /--dir.*AniDL data root/);
+		assert.match(run(['--home', '$HOME/different profile', '--help'], 0, other, '$HOME/shell profile'), /--home.*AniDL data root/);
 		assert.deepEqual(fs.readdirSync(custom).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
 		for (const name of fs.readdirSync(customConfig)) assert.deepEqual(fs.readFileSync(path.join(customConfig, name)), starterFiles.get(`config/${name}`));
 		assert.equal(fs.existsSync(profile), false);
-		assert.equal(fs.existsSync(other), false, 'CLI data root takes precedence over contentDirectory');
+		assert.equal(fs.existsSync(shellProfile), false, 'the CLI option takes precedence over ANIDL_HOME');
+		assert.equal(fs.existsSync(other), false);
+		run(['--help'], 0, other, '%APPDATA%/shell profile');
+		assert(fs.existsSync(path.join(shellProfile, 'config', 'cli-defaults.yml')));
+		assert.equal(fs.existsSync(other), false, 'ANIDL_HOME takes precedence over contentDirectory');
 		assert.equal(fs.existsSync(path.join(customConfig, 'cr_token.yml')), false, 'legacy credentials are not copied');
 		assert.deepEqual(fs.readdirSync(path.join(custom, 'widevine')), []);
 		assert.deepEqual(fs.readdirSync(path.join(custom, 'playready')), []);
@@ -142,7 +149,7 @@ if (work) {
 		fs.writeFileSync(path.join(custom, 'fonts', fontFile), 'custom test font');
 		fs.unlinkSync(path.join(customConfig, 'bin-path.yml'));
 		fs.renameSync(path.join(custom, 'logs'), path.join(directory, 'previous-logs'));
-		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '--dir=%HOME%/different profile']);
+		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '--home=%HOME%/different profile']);
 		assert.match(fs.readFileSync(path.join(custom, 'logs', 'hidive', 'latest.log'), 'utf8'), /Added 1234/);
 		assert.equal(fs.readFileSync(path.join(customConfig, 'cli-defaults.yml'), 'utf8'), local);
 		assert.equal(fs.readFileSync(path.join(custom, 'fonts', fontFile), 'utf8'), 'custom test font');
@@ -163,7 +170,7 @@ if (work) {
 		assert.equal(fs.existsSync(path.join(profile, 'config', 'cr_token.yml')), false);
 		const linked = path.join(directory, 'linked-profile');
 		fs.symlinkSync(custom, linked, process.platform === 'win32' ? 'junction' : 'dir');
-		run(['--dir', './linked-profile']);
+		run(['--home', './linked-profile']);
 		assert(fs.lstatSync(linked).isSymbolicLink());
 		assert.equal(fs.readFileSync(path.join(linked, 'config', 'cli-defaults.yml'), 'utf8'), local);
 
@@ -179,14 +186,14 @@ if (work) {
 		fs.renameSync(profile, path.join(directory, 'device-only-profile'));
 		fs.mkdirSync(profile);
 		fs.writeFileSync(path.join(profile, '.keep'), 'keep my existing data');
-		run(['--dir', profile, '--help']);
+		run(['--home', profile, '--help']);
 		assert.equal(fs.readFileSync(path.join(profile, '.keep'), 'utf8'), 'keep my existing data');
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
 		const uninitialized = path.join(directory, 'needs-from-zip');
-		assert.match(run(['--dir', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
+		assert.match(run(['--home', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
 		assert.equal(fs.existsSync(uninitialized), false);
 		fs.writeFileSync(archive, starterZip);
-		run(['--dir', uninitialized, '--help']);
+		run(['--home', uninitialized, '--help']);
 		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
 
 		const { seedReleaseUserData } = require('../modules/module.user-config.ts');

@@ -211,7 +211,7 @@ if (home) {
 			env: {
 				...process.env,
 				ANIDL_TV_FIXTURE: dir,
-				contentDirectory: dir,
+				ANIDL_HOME: dir,
 				isGUI: 'false',
 				DOTENV_CONFIG_PATH: path.join(dir, '.env'),
 				ANIDL_TV_CASE: JSON.stringify([mode, ...args])

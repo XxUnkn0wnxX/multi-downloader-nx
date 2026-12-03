@@ -40,7 +40,9 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 		console.error('Unknown build type!');
 		process.exit(1);
 	}
-	await modulesCleanup('.');
+	// A developer installation can link to its persistent data root.
+	await modulesCleanup('./package.json');
+	if (fs.existsSync('./node_modules')) await modulesCleanup('./node_modules');
 	if (!fs.existsSync(buildsDir)) {
 		fs.mkdirSync(buildsDir, { recursive: true });
 	}

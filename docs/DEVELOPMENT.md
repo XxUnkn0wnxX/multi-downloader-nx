@@ -30,7 +30,7 @@ For first-time sign-in on Windows, we use the built-in ZIP support in Windows Po
 
 ### AniDL data layout
 
-`--dir` points to the root containing `config/`, `widevine/`, `playready/`, `fonts/` and the other persistent folders. The root can have any name. The default is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. For source runners, `contentDirectory` can also supply a root. An explicit `--dir` wins.
+`--home` points to the root containing `config/`, `widevine/`, `playready/`, `fonts/` and the other persistent folders. The root can have any name. The CLI option takes precedence over `ANIDL_HOME`, then the legacy `contentDirectory` environment variable, then the OS default. The default is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. The GUI accepts the environment settings.
 
 <details>
 <summary>Show the release, developer build and persistent folder trees</summary>
@@ -60,7 +60,7 @@ Developer lib/
 ├── powershell-here.bat         # On Windows
 └── .anidl                      # Link to the persistent OS data root
 
-AniDL data root/                # OS default or a root set with --dir
+AniDL data root/                # OS default or a root set with --home
 ├── config/                     # Defaults, sign-ins, cache and archive
 │   ├── cli-defaults.yml
 │   ├── bin-path.yml
@@ -81,10 +81,11 @@ Release builds pack the starter ZIP for the target platform. The packaged app us
 
 The repository’s `config-defaults/` mirrors the data root, including `config/` for the YAML templates. Direct TypeScript runs use the templates from the checkout. Compiled developer runs use `lib/config-defaults/`. The `.keep` files preserve empty starter directories in Git, `lib/config-defaults/`, and `anidl-data.zip`. Build staging copies the public assets from the repository’s `fonts/` into the starter fonts directory. The initialized data root gets the directories without the markers. The same commented `config/bin-path.yml` ships in all layouts. Automatic tool discovery checks `PATH`, the data root’s `bin/`, then the installation folder.
 
-- **Linux and macOS** — `export contentDirectory="$HOME/anidl-data"`
-- **Windows Command Prompt** — `set "contentDirectory=%USERPROFILE%\anidl-data"`
+- **Linux and macOS** — `export ANIDL_HOME="$HOME/anidl-data"`
+- **Windows PowerShell** — `$env:ANIDL_HOME = "$env:USERPROFILE\anidl-data"`
+- **Windows Command Prompt** — `set "ANIDL_HOME=%USERPROFILE%\anidl-data"`
 
-Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--dir` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
+Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--home` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
 
 Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `./aniDL` in the user guides. Keep the same service and options. Platform-specific packaging commands are listed in [package.json](../package.json).
 

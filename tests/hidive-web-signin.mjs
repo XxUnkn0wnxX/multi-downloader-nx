@@ -269,7 +269,7 @@ if (data) {
 			env: {
 				...process.env,
 				DOTENV_CONFIG_PATH: path.join(dir, '.env'),
-				contentDirectory: dir,
+				ANIDL_HOME: dir,
 				isGUI: 'false',
 				ANIDL_HIDIVE_FIXTURE: dir,
 				ANIDL_HIDIVE_CASE: JSON.stringify([mode, browser, profile, ...cli])

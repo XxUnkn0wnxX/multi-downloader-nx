@@ -958,8 +958,9 @@ assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
-assert.match(section('--dir', null), /Select the root that contains config\//);
-assert.match(section('--dir', null), /\$HOME and %APPDATA%/);
+assert.match(section('--home', null), /Select the root that contains config\//);
+assert.match(section('--home', null), /\$HOME and %APPDATA%/);
+assert.match(section('--home', null), /overrides the ANIDL_HOME environment variable/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
 const hidiveDeviceRow = section('--device', 'hidive')
 	.split('\n')

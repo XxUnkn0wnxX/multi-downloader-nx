@@ -310,13 +310,13 @@ Start with --service followed by crunchy, hidive, or adn. Specify one service pe
 | All services | `--update` | `boolean` | `No` | `—` | `—` |
 
 Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
-#### `--dir`
+#### `--home`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
-| All services | `--dir ${folder}` | `string` | `No` | `—` | `—` |
+| All services | `--home ${folder}` | `string` | `No` | `—` | `—` |
 
-CLI only. Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The folder can have any name. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).
+Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The CLI option overrides the ANIDL_HOME environment variable for this command. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).
 #### `--skipUpdate`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |

@@ -8,8 +8,8 @@ import YAML from 'yaml';
 import log4js from 'log4js';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-hidive-slots-'));
-const previousDir = process.env.contentDirectory;
-process.env.contentDirectory = work;
+const previousDir = process.env.ANIDL_HOME;
+process.env.ANIDL_HOME = work;
 try {
 	const cfg = requireTs('../modules/module.cfg-loader.ts', import.meta.url);
 	const dir = path.join(work, 'config');
@@ -89,8 +89,8 @@ try {
 	}
 } finally {
 	await new Promise((resolve) => log4js.shutdown(resolve));
-	if (previousDir === undefined) delete process.env.contentDirectory;
-	else process.env.contentDirectory = previousDir;
+	if (previousDir === undefined) delete process.env.ANIDL_HOME;
+	else process.env.ANIDL_HOME = previousDir;
 	fs.rmSync(work, { recursive: true, force: true });
 }
 process.stdout.write('ok - HIDIVE legacy migration, independent session slots, stale writes and malformed file protection\n');
