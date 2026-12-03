@@ -116,6 +116,7 @@ class HidiveHandler extends Base implements MessageHandler {
 			astream: getDefault('astream', this.hidive.cfg.cli, 'hidive'),
 			callbackMaker: this.makeProgressHandler.bind(this),
 			dubLang: data.dubLang,
+			allDubs: false,
 			dlsubs: data.dlsubs,
 			fileName: data.fileName,
 			q: data.q,

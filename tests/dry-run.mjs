@@ -17,6 +17,7 @@ const logs = [];
 const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
 const jsonResponse = (value) => ({ ok: true, res: { ok: true, json: async () => value, text: async () => JSON.stringify(value) } });
 const textResponse = (value) => ({ ok: true, res: { text: async () => value, json: async () => JSON.parse(value) } });
+const v5Unavailable = () => ({ ok: false, res: { status: 405 } });
 const languages = [
 	{ code: 'fra', name: 'French', locale: 'fr', new_hd_locale: 'fr-FR' },
 	{ code: 'deu', name: 'German', locale: 'de', new_hd_locale: 'de-DE' },
@@ -68,6 +69,10 @@ function fakeFs() {
 function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, archive = sideEffect('archive'), overrides = {}) {
 	const stubs = {
 		'node:timers/promises': { setTimeout: () => assert.fail('Unexpected HIDIVE recovery delay in the dry-run fixture') },
+		'@xmldom/xmldom': requireTs('@xmldom/xmldom', import.meta.url),
+		'm3u8-parser': requireTs('m3u8-parser', import.meta.url),
+		'mpd-parser': requireTs('mpd-parser', import.meta.url),
+		'./modules/module.crunchy-manifests': requireTs(path.join(root, 'modules/module.crunchy-manifests.ts'), import.meta.url),
 		'./package.json': { version: 'test' },
 		'./modules/module.account-display': accountDisplay,
 		'./modules/module.fork-display': forkDisplay,
@@ -80,7 +85,13 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 			__esModule: true
 		},
 		'./modules/module.fontsData': { assFonts: () => [] },
-		'./modules/module.langsData': { languages, dubLanguageCodes: ['fra', 'deu', 'pol'], fixAndFindCrLC: (a) => a, fixLanguageTag: (a) => a },
+		'./modules/module.langsData': {
+			languages,
+			dubLanguageCodes: ['fra', 'deu', 'pol'],
+			fixAndFindCrLC: (a) => a,
+			fixLanguageTag: (a) => a,
+			findLang: () => ({ code: 'und', name: 'Undetermined' })
+		},
 		'./modules/module.cfg-loader': {
 			loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
 			loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh', account_info: { email: 'fixture@example.invalid' } }),
@@ -395,7 +406,7 @@ try {
 			assert.equal(downloads[0].options.e, episodeId);
 		}
 	});
-	hd.apiReq = async () => ({ ok: true, res: { text: async () => JSON.stringify(episodeData) } });
+	hd.apiReq = async (endpoint) => (endpoint.startsWith('/v5/') ? v5Unavailable() : jsonResponse(episodeData));
 	hd.req = {
 		getData: async (url) => {
 			if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({ callerCountryCode: 'NZ' });
@@ -471,7 +482,10 @@ try {
 			const service = loadHidive(hidiveManifest, false, {}, undefined, {
 				'node:timers/promises': { setTimeout: async (milliseconds) => waits.push(milliseconds) }
 			});
-			service.apiReq = async () => jsonResponse({ ...episodeData, playerUrlCallback: lookups++ === 0 ? episodeData.playerUrlCallback : freshCallback });
+			service.apiReq = async (endpoint) =>
+				endpoint.startsWith('/v5/')
+					? v5Unavailable()
+					: jsonResponse({ ...episodeData, playerUrlCallback: lookups++ === 0 ? episodeData.playerUrlCallback : freshCallback });
 			service.req = {
 				getData: async (url) => {
 					if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({});
@@ -486,6 +500,295 @@ try {
 			assert.equal(lookups, firstStatus === 401 ? 2 : 1);
 			assert.deepEqual(playerRequests, firstStatus === 401 ? [episodeData.playerUrlCallback, freshCallback, playback.dash[0].url] : [episodeData.playerUrlCallback]);
 		}
+	});
+
+	await test('HIDIVE V5 falls back before transfer and preserves the V4 ticket and subtitles', async () => {
+		for (const v5Fault of ['unavailable', 'missing route', 'timeout', 'bad manifest', 'malformed MPD', 'unexpected license host', 'missing playback ticket']) {
+			const requests = [];
+			const service = loadHidive();
+			const v5Url = 'https://playback.example/unsupported.mpd';
+			service.apiReq = async (endpoint, _body, _auth, method) => {
+				requests.push(`${method} ${endpoint}`);
+				if (endpoint.startsWith('/v4/')) return jsonResponse(episodeData);
+				if (v5Fault === 'unavailable') return v5Unavailable();
+				if (v5Fault === 'missing route') return { ok: false, res: globalThis.Response.json({ error: { code: 'route_not_found' } }, { status: 404 }) };
+				if (v5Fault === 'timeout') return { ok: false, error: { name: 'TimeoutError' } };
+				const drm = v5Fault === 'unexpected license host' ? { jwtToken: 'unused-v5', url: 'https://invalid.example/license', keySystems: ['WIDEVINE'] } : undefined;
+				return jsonResponse({ ...episodeData, streams: [{ protocol: 'DASH', url: v5Url, drm }] });
+			};
+			service.showAccount = async () => true;
+			service.req = {
+				getData: async (url) => {
+					requests.push(url);
+					if (url === v5Url) {
+						if (v5Fault === 'malformed MPD') return textResponse('<MPD><Period><AdaptationSet><Representation id="broken"/>');
+						if (v5Fault === 'missing playback ticket')
+							return textResponse('<MPD><Period><AdaptationSet><ContentProtection/><Representation/></AdaptationSet></Period></MPD>');
+						return { ok: false, res: { status: 404 } };
+					}
+					return url === episodeData.playerUrlCallback ? jsonResponse(playback) : textResponse('<MPD/>');
+				}
+			};
+			service.downloadMPD = async (_streams, subtitles, episode, options, owner) => {
+				assert.equal(episode.jwtToken, 'jwt');
+				assert.equal(owner, service.accountClient);
+				assert.equal(subtitles.length, 2);
+				assert.equal(options.dryRun, true);
+				return { dryRun: true, data: [] };
+			};
+			assert.equal((await service.downloadEpisode(selectedHidiveEpisode(), hidiveOptions())).isOk, true);
+			assert.deepEqual(requests, [
+				'POST /v5/manifest/video/55?includePlaybackDetails=URL&displayGeoblocked=HIDE',
+				...(['bad manifest', 'malformed MPD', 'missing playback ticket'].includes(v5Fault) ? [v5Url] : []),
+				'GET /v4/vod/55?includePlaybackDetails=URL',
+				episodeData.playerUrlCallback,
+				playback.dash[0].url
+			]);
+		}
+	});
+
+	await test('HIDIVE V5 denial, rate limits and failed renewal never trigger V4', async () => {
+		for (const blocked of [401, 403, 404, 429, undefined, 'app-key', 'provider-error', 'retry-after', 'challenge', 'cancelled']) {
+			const service = loadHidive();
+			let calls = 0;
+			service.apiReq = async (endpoint) => {
+				assert.match(endpoint, /^\/v5\//);
+				calls++;
+				if (blocked === 'app-key') return { ok: false, res: { status: 405 }, appKeyInvalid: true };
+				if (blocked === 'provider-error') return jsonResponse({ error: 'content_geo_restricted' });
+				if (blocked === 'retry-after') return { ok: false, res: new globalThis.Response(null, { status: 503, headers: { 'Retry-After': '10' } }) };
+				if (blocked === 'challenge') return { ok: false, res: new globalThis.Response(null, { status: 503, headers: { 'CF-Mitigated': 'challenge' } }) };
+				if (blocked === 'cancelled') return { ok: false, error: { name: 'AbortError' } };
+				return blocked === undefined ? { ok: false } : { ok: false, res: { status: blocked } };
+			};
+			assert.equal((await service.downloadEpisode(selectedHidiveEpisode(), hidiveOptions())).isOk, false);
+			assert.equal(calls, 1);
+		}
+	});
+
+	await test('HIDIVE ends playback when its one V4 fallback also fails', async () => {
+		for (const failure of ['metadata', 'callback', 'manifest', 'parser']) {
+			const stages = [];
+			const service = loadHidive(hidiveManifest, false, {}, undefined, {
+				'./modules/module.transform-mpd': {
+					parse: async () => {
+						stages.push('parser');
+						throw new Error('fixture MPD parse failed');
+					}
+				}
+			});
+			service.apiReq = async (endpoint) => {
+				if (endpoint.startsWith('/v5/')) {
+					stages.push('V5');
+					return v5Unavailable();
+				}
+				assert.match(endpoint, /^\/v4\/vod\//);
+				stages.push('metadata');
+				return failure === 'metadata' ? textResponse('invalid V4 metadata') : jsonResponse(episodeData);
+			};
+			service.showAccount = async () => true;
+			service.req = {
+				getData: async (url) => {
+					if (url === episodeData.playerUrlCallback) {
+						stages.push('callback');
+						return failure === 'callback' ? textResponse('invalid V4 callback') : jsonResponse(playback);
+					}
+					assert.equal(url, playback.dash[0].url);
+					stages.push('manifest');
+					return failure === 'manifest' ? { ok: false, res: { status: 503 } } : textResponse('<MPD/>');
+				}
+			};
+			service.downloadMPD = () => assert.fail('Fallback failure reached the download stage');
+			assert.equal((await service.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dryRun: false }))).isOk, false);
+			const expected = ['V5', 'metadata', 'callback', 'manifest', 'parser'];
+			assert.deepEqual(stages, expected.slice(0, expected.indexOf(failure) + 1));
+		}
+	});
+
+	await test('HIDIVE falls back once from a parsed V5 response with an unusable catalogue', async () => {
+		const stages = [];
+		const url = 'https://cdn.example/v5.mpd';
+		const service = loadHidive(hidiveManifest, false, {}, undefined, {
+			'./modules/module.transform-mpd': {
+				parse: async (_xml, _lang, _base, { manifestUrl }) => {
+					stages.push(manifestUrl ? 'V5 parser' : 'V4 parser');
+					return manifestUrl ? { cdn: { audio: [], video: [] } } : hidiveManifest;
+				}
+			}
+		});
+		service.apiReq = async (endpoint) => {
+			stages.push(endpoint.startsWith('/v5/') ? 'V5' : 'V4');
+			return endpoint.startsWith('/v5/') ? jsonResponse({ ...episodeData, streams: [{ protocol: 'DASH', url }] }) : jsonResponse(episodeData);
+		};
+		service.showAccount = async () => true;
+		service.req = {
+			getData: async (target) => (target === episodeData.playerUrlCallback ? jsonResponse(playback) : textResponse('<MPD><Period><Representation/></Period></MPD>'))
+		};
+		const result = await service.downloadEpisode(selectedHidiveEpisode(), hidiveOptions());
+		assert.equal(result.dryRun, true);
+		assert.deepEqual(stages, ['V5', 'V5 parser', 'V4', 'V4 parser']);
+	});
+
+	await test('HIDIVE honours cooldown and challenge response headers before account or callback recovery', async () => {
+		for (const headers of [{ 'Retry-After': '20' }, { 'CF-Mitigated': 'challenge' }]) {
+			const service = loadHidive();
+			const denied = { ok: false, res: new globalThis.Response(null, { status: 401, headers }) };
+			let callbacks = 0;
+			service.apiReqOnce = async () => denied;
+			service.recoverSession = () => assert.fail('A cooldown or challenge cannot trigger refresh');
+			service.req = { getData: async () => (callbacks++, denied) };
+			assert.equal(await service.getPlaybackEpisode(55), undefined);
+			assert.equal(await service.getEpisodePlayback(episodeData), undefined);
+			assert.equal(callbacks, 1);
+		}
+	});
+
+	await test('HIDIVE keeps dub order, selects all available dubs per episode and skips audio checks with --noaudio', async () => {
+		const service = loadHidive();
+		const showSelection = async (tracks, opts) => {
+			logs.length = 0;
+			const manifest = { cdn: { ...hidiveManifest.cdn, audio: tracks } };
+			const result = await service.downloadMPD(manifest, [], selectedHidiveEpisode(), hidiveOptions(opts));
+			assert.equal(result?.dryRun, true);
+			return logs.find(([, line]) => line.startsWith('Selected (Available) Audio Languages: '))?.[1];
+		};
+		const [french, german] = hidiveManifest.cdn.audio;
+		const english = { ...french, language: { code: 'eng', name: 'English' } };
+		const japanese = { ...french, language: { code: 'jpn', name: 'Japanese' } };
+		const englishUS = { ...english, language: { ...english.language, cr_locale: 'en-US' } };
+		const englishIndia = { ...english, language: { ...english.language, name: 'English (India)', cr_locale: 'en-IN' } };
+		assert.equal(await showSelection([french, german], { dubLang: ['deu', 'fra', 'deu'] }), 'Selected (Available) Audio Languages: German, French');
+		const all = { allDubs: true, dubLang: ['pol'] };
+		assert.equal(await showSelection([german, japanese, french, english], all), 'Selected (Available) Audio Languages: English, Japanese, French, German');
+		assert.equal(await showSelection([japanese], all), 'Selected (Available) Audio Languages: Japanese');
+		assert.equal(await showSelection([englishUS, french, englishIndia], { dubLang: ['fra', 'eng'] }), 'Selected (Available) Audio Languages: French, English, English (India)');
+		assert.deepEqual(all.dubLang, ['pol']);
+		await showSelection([], { noaudio: true, dubLang: ['fra', 'pol'] });
+		assert(!logs.some(([, line]) => line.startsWith('Selected audio languages were not found:') || line.startsWith('Audio first media segment URL')));
+	});
+
+	await test('HIDIVE reports every missing requested dub from the audio owner before either transfer pass', async () => {
+		for (const dryRun of [true, false]) {
+			logs.length = 0;
+			const video = loadHidive();
+			const audio = loadHidive();
+			const sessions = { primary: video, primaryOwner: video.accountClient, audio, audioOwner: audio.accountClient };
+			const requests = [];
+			for (const [client, slot] of [
+				[video, 'video'],
+				[audio, 'audio']
+			]) {
+				client.getPlaybackEpisode = async () => ({ episode: episodeData });
+				client.episodeSource = async () => (requests.push(slot), { episode: episodeData });
+				client.downloadMPD = () => assert.fail('Incomplete dub selection reached a transfer pass');
+			}
+			video.parsePlaybackManifest = async () => ({ streams: hidiveManifest, subtitles: [] });
+			audio.parsePlaybackManifest = async () => ({ streams: { cdn: { audio: [hidiveManifest.cdn.audio[0]], video: [] } }, subtitles: [] });
+			const result = await video.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dryRun, dubLang: ['deu', 'fra', 'pol', 'deu'] }), sessions);
+			assert.equal(result.isOk, false);
+			assert.deepEqual(requests, ['video', 'audio']);
+			assert.deepEqual(
+				logs.filter(([, line]) => line.startsWith('Selected audio languages were not found:')),
+				[['error', 'Selected audio languages were not found: German, Polish']]
+			);
+		}
+	});
+
+	await test('HIDIVE stops protected transfer when its streaming license cannot be used', async () => {
+		for (const failure of ['rate limit', 'empty keys', 'invalid response', 'missing ticket']) {
+			logs.length = 0;
+			let attempted = 0;
+			const manifest = globalThis.structuredClone(hidiveManifest);
+			manifest.cdn.video[1].pssh_wvd = 'synthetic-init-data';
+			const service = loadHidive(manifest, true, {}, undefined, {
+				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/cdm': {
+					canDecrypt: true,
+					cdm: 'widevine',
+					getKeysWVD: async (_pssh, url, _headers, onFailure) => {
+						attempted++;
+						assert.equal(url, 'https://shield-drm.imggaming.com/api/v2/license');
+						if (failure === 'invalid response') throw new Error('fixture parse failure');
+						if (failure === 'rate limit') onFailure('the license server returned HTTP 429');
+						return [{ kid: 'synthetic-id', key: '' }];
+					}
+				},
+				'./modules/hls-download': {
+					default: class {
+						constructor() {
+							assert.fail('Invalid license reached media transfer');
+						}
+					},
+					__esModule: true
+				}
+			});
+			service.cfg.bin = { ffmpeg: 'fixture', shaka: 'fixture' };
+			const episode = selectedHidiveEpisode();
+			if (failure === 'missing ticket') delete episode.jwtToken;
+			assert.equal(await service.downloadMPD(manifest, [], episode, hidiveOptions({ dryRun: false, dubLang: ['fra'] })), undefined);
+			assert.equal(attempted, failure === 'missing ticket' ? 0 : 1);
+			assert(logs.some(([, line]) => line.startsWith('HIDIVE license failed:')));
+		}
+	});
+
+	await test('HIDIVE FairPlay stops at the selected master or child before parsing media or creating output', async () => {
+		const fairPlay = 'METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://synthetic"';
+		const dashMaster = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S">
+			<Period><AdaptationSet mimeType="video/mp4"><Representation id="video" width="1280" height="720" bandwidth="2000000">
+			<SegmentTemplate timescale="1" duration="4" media="segment-$Number$.m4s" initialization="init.mp4"/>
+			</Representation></AdaptationSet></Period></MPD>`;
+		const hlsOrigin = 'https://hls.example';
+		const masterUrl = hlsOrigin + '/master.m3u8';
+		const master =
+			'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr",URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,AUDIO="a"\nvideo.m3u8\n';
+		for (const dryRun of [true, false]) {
+			for (const scenario of ['declared', 'master', 'video', 'audio']) {
+				logs.length = 0;
+				const touched = [];
+				const primary = loadHidive(undefined, false, {}, undefined, { './modules/module.transform-mpd': { parse: sideEffect('download') } });
+				const audio = scenario === 'audio' ? loadHidive(undefined, false, {}, undefined, { './modules/module.transform-mpd': { parse: sideEffect('download') } }) : primary;
+				const sessions = { primary, primaryOwner: primary.accountClient, audio, audioOwner: audio.accountClient };
+				const protectedSlot = scenario === 'audio' ? audio : primary;
+				for (const client of new Set([primary, audio])) {
+					client.apiReq = async (endpoint) => {
+						assert.match(endpoint, /^\/v5\//);
+						const declared = scenario === 'declared' && client === protectedSlot;
+						return jsonResponse({
+							...episodeData,
+							streams: [
+								{
+									protocol: declared ? 'HLS' : 'DASH',
+									url: client === protectedSlot ? masterUrl : 'https://dash.example/inline.mpd',
+									...(declared && { drm: { keySystems: ['FAIRPLAY'] } })
+								}
+							]
+						});
+					};
+					client.showAccount = async () => true;
+					client.req = {
+						getData: async (url) => {
+							touched.push(url);
+							if (url === 'https://dash.example/inline.mpd') return textResponse(dashMaster);
+							if (url === masterUrl) return textResponse(scenario === 'master' ? master.replace('#EXTM3U\n', `#EXTM3U\n#EXT-X-SESSION-KEY:${fairPlay}\n`) : master);
+							assert.equal(url, hlsOrigin + `/${scenario}.m3u8`);
+							return textResponse(`#EXTM3U\n#EXT-X-KEY:${fairPlay}\n#EXTINF:4,\nsegment.m4s\n`);
+						}
+					};
+				}
+				const result = await primary.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dryRun, dubLang: ['fra'] }), sessions);
+				assert.equal(result.isOk, false);
+				const child = scenario === 'video' || scenario === 'audio';
+				const expectedUrl = child ? hlsOrigin + `/${scenario}.m3u8` : masterUrl;
+				const expectedRole = child ? scenario : 'video + audio';
+				assert.deepEqual(touched, [...(scenario === 'audio' ? ['https://dash.example/inline.mpd'] : []), masterUrl, ...(child ? [expectedUrl] : [])]);
+				const choice = logs.findIndex(([, line]) => line.startsWith('Selected quality: '));
+				const playlist = logs.findIndex(([, line]) => line === `Playlist URL: ${expectedUrl}`);
+				const stop = logs.findIndex(([, line]) => line === `HLS ${expectedRole} playlist. AniDL does not support FairPlay DRM.`);
+				assert(choice >= 0 && choice < playlist && playlist < stop, `${scenario} dryRun=${dryRun}\n${JSON.stringify(logs)}`);
+				assert(!logs.some(([, line]) => line.includes('[Dry-Run] Download Skipped')));
+			}
+		}
+		assert.deepEqual(effects, { bin: 0, cdm: 0, download: 0, mux: 0, archive: 0, path: 0, files: 0 });
 	});
 
 	await test('HIDIVE subtitle-only dry run respects all, none, skip and conversion flags', async () => {
@@ -550,6 +853,170 @@ try {
 		const service = loadHidive();
 		assert.equal(await service.downloadMPD({}, [], selectedHidiveEpisode(), hidiveOptions()), undefined);
 		assert.equal(await service.downloadMPD({ cdn: { video: [], audio: [] } }, [], selectedHidiveEpisode(), hidiveOptions()), undefined);
+	});
+
+	await test('HIDIVE binds different DRM initialization data to the selected DASH tracks', async () => {
+		const { parse } = requireTs(path.join(root, 'modules/module.transform-mpd.ts'), import.meta.url);
+		const protection = (init) => `<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"><cenc:pssh>${init}</cenc:pssh></ContentProtection>`;
+		const segments = '<SegmentTemplate timescale="1" duration="2" media="$Number$.m4s" initialization="init.m4s"/>';
+		const xml = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static" mediaPresentationDuration="PT2S">
+			<BaseURL>https://media.example/</BaseURL><Period>
+			<AdaptationSet mimeType="audio/mp4" lang="fr-FR" codecs="mp4a.40.2">${segments}<Representation id="fra" bandwidth="128000"><BaseURL>fra/</BaseURL></Representation></AdaptationSet>
+			<AdaptationSet mimeType="audio/mp4" lang="de-DE" codecs="mp4a.40.2">${protection('YXVkaW8=')}${segments}<Representation id="deu" bandwidth="128000"><BaseURL>deu/</BaseURL></Representation></AdaptationSet>
+			<AdaptationSet mimeType="video/mp4" codecs="avc1.640028">${segments}<Representation id="video" width="1920" height="1080" bandwidth="5337000">${protection('dmlkZW8=')}<BaseURL>video/</BaseURL></Representation></AdaptationSet>
+			</Period></MPD>`;
+		const catalogue = await parse(xml, undefined, undefined, { preserveTrackProtection: true });
+		assert.deepEqual(
+			catalogue['media.example'].audio.map((track) => [track.language.code, track.pssh_wvd]),
+			[
+				['fra', undefined],
+				['deu', 'YXVkaW8=']
+			]
+		);
+		assert.equal(catalogue['media.example'].video[0].pssh_wvd, 'dmlkZW8=');
+		for (const denyGerman of [false, true]) {
+			const stages = [];
+			const service = loadHidive(catalogue, true, {}, undefined, {
+				'./modules/cdm': {
+					canDecrypt: true,
+					cdm: 'widevine',
+					getKeysWVD: async (init, _url, headers) => {
+						assert.equal(headers.Authorization, 'Bearer fixture-ticket');
+						stages.push(init);
+						return denyGerman && init === 'YXVkaW8=' ? [] : [{ kid: 'fixture', key: Buffer.from(init, 'base64').toString() + '-key' }];
+					}
+				},
+				'./modules/hls-download': {
+					__esModule: true,
+					default: class {
+						constructor({ m3u8json }) {
+							stages.push(new URL(m3u8json.segments[0].uri).pathname.split('/')[1]);
+						}
+						async download() {
+							return { ok: true };
+						}
+					}
+				},
+				'./modules/module.helper': {
+					__esModule: true,
+					default: {
+						exec: (_name, _bin, args) => {
+							const video = args.includes('.video.enc.m4s');
+							assert(args.includes(video ? 'video-key' : 'audio-key'));
+							assert(!args.includes(video ? 'audio-key' : 'video-key'));
+							stages.push(video ? 'decrypt video' : 'decrypt German');
+							return { isOk: true };
+						}
+					}
+				},
+				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, renameSync() {} }
+			});
+			service.cfg.bin = { ffmpeg: 'fixture', mp4decrypt: 'fixture' };
+			const result = await service.downloadMPD(catalogue, [], { ...selectedHidiveEpisode(), jwtToken: 'fixture-ticket' }, hidiveOptions({ dryRun: false, dlsubs: ['none'] }));
+			assert.equal(result?.error, denyGerman ? undefined : false);
+			assert.deepEqual(stages, ['dmlkZW8=', 'YXVkaW8=', ...(denyGerman ? [] : ['video', 'decrypt video', 'fra', 'deu', 'decrypt German'])]);
+		}
+	});
+
+	await test('HIDIVE writes real VTT and ASS sidecar extensions and ignores role settings without provider metadata', async () => {
+		const langs = requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url);
+		for (const noASSConv of [true, false]) {
+			const written = [];
+			const service = loadHidive(hidiveManifest, false, {}, undefined, {
+				'./modules/module.langsData': langs,
+				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.vtt2ass': { default: () => '[Script Info]', __esModule: true },
+				fs: { ...fakeFs(), existsSync: () => true, writeFileSync: (file, body) => written.push([file, body]) }
+			});
+			service.req = { getData: async () => textResponse('WEBVTT') };
+			const result = await service.downloadMPD(
+				hidiveManifest,
+				[{ format: 'vtt', language: 'en-US', url: 'https://subs.example/english.vtt' }],
+				selectedHidiveEpisode(),
+				hidiveOptions({
+					dryRun: false,
+					noaudio: true,
+					novids: true,
+					noASSConv,
+					CC: false,
+					ccTag: 'fixture-caption',
+					dlsubs: ['all']
+				})
+			);
+			assert.equal(result?.error, false);
+			assert.equal(result.data[0].cc, false);
+			assert.equal(result.data[0].signs, undefined);
+			assert.equal(written.length, 1);
+			assert.equal(path.extname(written[0][0]), noASSConv ? '.vtt' : '.ass');
+			assert.equal(written[0][1], noASSConv ? 'WEBVTT' : '[Script Info]');
+			assert(!written[0][0].includes('fixture-caption'));
+		}
+	});
+
+	await test('HIDIVE muxes split DASH tracks with und video, ordered defaults and no forced subtitles', async () => {
+		const Merger = requireTs(path.join(root, 'modules/module.merger.ts'), import.meta.url).default;
+		const [french, german] = languages;
+		const video = { type: 'Video', path: 'hidive-video.m4s', lang: french, uncut: true };
+		const sub = { type: 'Subtitle', path: 'hidive-sub.ass', language: german, cc: false, fonts: [] };
+		for (const [muxer, noaudio, skipSubMux, mp4] of [
+			['ffmpeg', true, false, false],
+			['mkvmerge', false, false, false],
+			['ffmpeg', false, true, true]
+		]) {
+			let args;
+			class CaptureMerger extends Merger {
+				static checkMerger() {
+					return muxer === 'mkvmerge' ? { MKVmerge: 'fixture' } : { FFmpeg: 'fixture' };
+				}
+				static makeFontsList() {
+					assert(!skipSubMux && !mp4);
+					return [];
+				}
+				async merge(type) {
+					args = type === 'mkvmerge' ? this.MkvMerge() : this.FFmpeg();
+					return true;
+				}
+			}
+			const service = loadHidive(undefined, false, {}, undefined, {
+				'./modules/module.cfg-loader': {
+					loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp, fonts: tmp } }),
+					loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh' }),
+					loadBinCfg: async () => ({})
+				},
+				'./modules/module.merger': { default: CaptureMerger, __esModule: true }
+			});
+			const audio = [german, french].map((lang) => ({ type: 'Audio', path: `hidive-audio-${lang.code}.m4s`, lang }));
+			assert(
+				await service.muxStreams([video, ...(!noaudio ? audio : []), sub], {
+					noaudio,
+					skipSubMux,
+					mp4,
+					output: 'hidive-output',
+					nocleanup: true,
+					ccTag: 'CC',
+					ffmpegOptions: [],
+					mkvmergeOptions: []
+				})
+			);
+			if (muxer === 'mkvmerge') {
+				assert.match(args, /--language 0:und/);
+				assert(args.indexOf(audio[0].path) < args.indexOf(audio[1].path));
+				assert.equal((args.match(/--default-track-flag 0:1/g) ?? []).length, 4);
+				assert.equal((args.match(/--forced-display-flag 0:0/g) ?? []).length, 4);
+			} else {
+				assert.match(args, /-metadata:s:v:0 language=und/);
+				assert.match(args, /-disposition:v:0 \+default-forced/);
+				if (noaudio) {
+					assert.doesNotMatch(args, /-map \d+:a/);
+					assert.match(args, /-disposition:s:0 \+default-forced/);
+				}
+				if (skipSubMux) {
+					assert.doesNotMatch(args, /hidive-sub.ass/);
+					assert.match(args, /-disposition:a:1 \+default-forced/);
+				}
+			}
+		}
 	});
 
 	await test('HIDIVE check-auth reports an empty store before loading download binaries', async () => {
@@ -620,7 +1087,7 @@ try {
 		const service = loadHidive(hidiveManifest, true, {}, undefined, {
 			'./modules/hls-download': { default: Downloader, __esModule: true },
 			'./modules/module.filename': { default: (name) => [name], __esModule: true },
-			fs: { ...fakeFs(), existsSync: () => true }
+			fs: { ...fakeFs(), existsSync: () => true, renameSync() {} }
 		});
 		service.cfg.bin = { ffmpeg: '/ffmpeg', mp4decrypt: '/decrypt' };
 		const options = hidiveOptions({ dryRun: false, dubLang: ['fra'], dlsubs: ['none'], partsize: 1, fsRetryTime: 0 });
@@ -698,6 +1165,7 @@ try {
 					assert.equal(headers['User-Agent'], userAgent);
 					if (url.startsWith('https://api.hidive.test/')) {
 						assert.equal(headers.Authorization, 'Bearer ' + account.authorisationToken);
+						if (url.includes('/v5/')) return v5Unavailable();
 						if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({});
 						if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
 						stages.push('metadata');
@@ -774,7 +1242,7 @@ try {
 				['api', 'web', 'android', 'androidtv'].map((slot) => [
 					slot,
 					{
-						auth_type: slot,
+						...(slot !== 'api' && { auth_type: slot }),
 						authorisationToken: jwt(fault === 'different account' && slot === 'web' ? 'other' : 'same', slot),
 						refreshToken: 'fixture-refresh-' + slot,
 						account_info: { email: 'viewer@example.invalid', country: 'AU' },
@@ -798,7 +1266,7 @@ try {
 				},
 				'./modules/module.fetch': {
 					Req: class {
-						async getData(url, { headers }) {
+						async getData(url, { method, headers, body, redirect }) {
 							const slot = ['api', 'web', 'android', 'androidtv'].find((slot) => headers['User-Agent'] === ua(slot));
 							assert(slot);
 							assert.equal(headers['User-Agent'], ua(slot));
@@ -813,26 +1281,48 @@ try {
 									return jsonResponse({ callerCountryCode: 'NZ' });
 								}
 								if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
-								events.push('episode ' + slot);
-								return jsonResponse({
-									...episode,
-									id: fault === 'wrong episode' && slot === astream ? 99 : episode.id,
-									playerUrlCallback: cdn(slot) + '/callback'
-								});
+								if (url.includes('/v5/')) {
+									assert.equal(url, 'https://api.hidive.test/v5/manifest/video/55?includePlaybackDetails=URL&displayGeoblocked=HIDE');
+									assert.equal(method, 'POST');
+									assert.equal(redirect, 'manual');
+									assert.deepEqual(JSON.parse(body), {
+										macros: {},
+										mediaCapabilities: [
+											{ protocols: ['HLS', 'DASH'], audioCodecs: ['aac', 'mp3'], videoCodecs: ['h264', 'vp8', 'vp9', 'hevc', 'av1'] },
+											{
+												protocols: ['HLS', 'DASH'],
+												audioCodecs: ['aac', 'mp3'],
+												videoCodecs: ['h264', 'vp8', 'vp9', 'hevc', 'av1'],
+												keySystem: 'WIDEVINE',
+												robustness: 'software',
+												encryptionMode: ['CBC', 'CTR']
+											}
+										]
+									});
+									events.push('episode ' + slot);
+									return jsonResponse({
+										...episode,
+										id: fault === 'wrong episode' && slot === astream ? 99 : episode.id,
+										streams: [
+											{ protocol: 'HLS', url: cdn(slot) + '/unused-fairplay.m3u8', drm: { keySystems: ['FAIRPLAY'] } },
+											{
+												protocol: 'DASH',
+												url: cdn(slot) + '/playback.mpd',
+												drm: {
+													jwtToken: 'fixture-ticket-' + slot,
+													url: 'https://shield-drm.onvesper.com/api/v2/license',
+													keySystems: ['WIDEVINE', 'PLAYREADY']
+												},
+												subtitles: [{ format: 'vtt', language: 'fr-FR', url: cdn(slot) + '/sub.vtt' }]
+											}
+										]
+									});
+								}
+								assert.fail('Unexpected V4 fallback ' + url);
 							}
 							assert.deepEqual({ ...headers }, { 'User-Agent': ua(slot) });
 							assert(url.startsWith(cdn(slot) + '/'));
-							if (url.endsWith('/callback'))
-								return jsonResponse({
-									dash: [
-										{
-											url: cdn(slot) + '/master.mpd',
-											drm: { jwtToken: 'fixture-ticket-' + slot },
-											subtitles: [{ format: 'vtt', language: 'fr-FR', url: cdn(slot) + '/sub.vtt' }]
-										}
-									]
-								});
-							if (url.endsWith('/master.mpd')) return textResponse(slot);
+							if (url.endsWith('/playback.mpd')) return textResponse(`<MPD slot="${slot}"><Period><AdaptationSet><Representation/></AdaptationSet></Period></MPD>`);
 							assert.equal(url, cdn(astream) + '/sub.vtt');
 							events.push('sub ' + slot);
 							return textResponse('WEBVTT');
@@ -841,19 +1331,21 @@ try {
 				},
 				'./modules/module.transform-mpd': {
 					parse: async (body, _lang, base, profile) => {
-						assert.equal(base, cdn(body) + '/');
-						assert.equal(profile.userAgent, ua(body));
-						events.push('manifest ' + body);
+						const slot = /slot="(\w+)"/.exec(body)[1];
+						assert.equal(base, undefined);
+						assert.equal(profile.manifestUrl, cdn(slot) + '/playback.mpd');
+						assert.equal(profile.userAgent, ua(slot));
+						events.push('manifest ' + slot);
 						const manifest = globalThis.structuredClone(hidiveManifest);
 						for (const role of ['audio', 'video'])
 							for (const rendition of manifest.cdn[role]) {
-								rendition.pssh_wvd = 'fixture-' + body + '-' + role;
+								rendition.pssh_wvd = 'fixture-' + slot + '-' + role;
 								for (const seg of rendition.segments) {
-									seg.uri = cdn(body) + '/' + role + '/' + rendition.bandwidth;
+									seg.uri = cdn(slot) + '/' + role + '/' + rendition.bandwidth;
 									seg.map.uri = seg.uri + '/init';
 								}
 							}
-						if (body === astream && vstream !== astream) manifest.cdn.video = [];
+						if (slot === astream && vstream !== astream) manifest.cdn.video = [];
 						return manifest;
 					}
 				},
@@ -957,6 +1449,7 @@ try {
 			} else
 				assert.deepEqual(streamEvents.slice(slots.length * 2), [
 					'license ' + vstream,
+					...(vstream === astream ? ['license ' + astream] : []),
 					'video ' + vstream,
 					'decrypt video',
 					...(vstream !== astream ? ['license ' + astream] : []),
@@ -1018,6 +1511,8 @@ try {
 			cfg = { cli: config };
 			mediaSessions(options) {
 				assert.deepEqual([options.vstream, options.astream], ['web', 'api']);
+				assert.equal(options.allDubs, false);
+				assert.deepEqual(Array.from(options.dubLang), ['deu', 'fra']);
 				return sessions;
 			}
 			async downloadEpisode(episode, options, bound) {
@@ -1051,12 +1546,12 @@ try {
 			if (id === './base') return Base;
 			if (id === '../../../hidive') return Service;
 			if (id.endsWith('/log')) return { console: fakeConsole };
-			if (id.endsWith('/module.app-args')) return { appArgv: () => ({ vstream: 'androidtv', astream: 'android' }) };
+			if (id.endsWith('/module.app-args')) return { appArgv: () => ({ vstream: 'androidtv', astream: 'android', allDubs: true }) };
 			if (id.endsWith('/module.args')) return requireTs('../modules/module.args.ts', import.meta.url);
 			if (id.endsWith('/module.langsData')) return {};
 			throw new Error('Unexpected GUI dependency ' + id);
 		}).default;
-		await new Handler().downloadItem({ id: '1', e: '1' });
+		await new Handler().downloadItem({ id: '1', e: '1', dubLang: ['deu', 'fra'] });
 		assert.deepEqual(events, [true, 55, 'pause', 'error', 'finish', false, 'done']);
 	});
 
@@ -1104,7 +1599,7 @@ try {
 		for (const single of [false, true]) {
 			const service = loadHidive();
 			service.cfg.bin = { ffmpeg: '/ffmpeg' };
-			service.apiReq = async () => ({ ok: true, res: { text: async () => JSON.stringify(episodeData) } });
+			service.apiReq = async (endpoint) => (endpoint.startsWith('/v5/') ? v5Unavailable() : jsonResponse(episodeData));
 			service.req = hd.req;
 			service.downloadMPD = async () => ({ data: [], fileName: 'episode' });
 			service.muxStreams = async () => false;

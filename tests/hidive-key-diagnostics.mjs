@@ -661,6 +661,18 @@ for (const authenticated of [false, true]) {
 				assert(healed.requests.every((req) => req.headers['User-Agent'] === profile.userAgent));
 				assert.equal(healed.requests.at(-1).headers.Authorization, 'Bearer ' + nextAccess);
 			}
+			const v5 = '/v5/manifest/video/34?includePlaybackDetails=URL&displayGeoblocked=HIDE';
+			const inline = { id: 34, title: 'Fixture', streams: [{ protocol: 'DASH', url: 'https://player.example.test/manifest.mpd' }] };
+			const replayed = fixture(key, [failure(401), initialized(nextAccess), success(inline)], check.saves[0], workingDir);
+			assert.equal((await replayed.service.getPlaybackEpisode(34, replayed.service.accountClient))?.inline?.dash[0]?.url, inline.streams[0].url);
+			assert.deepEqual(paths(replayed), [v5, init, v5]);
+			assert.equal(replayed.requests[0].method, 'POST');
+			assert.equal(replayed.requests[2].body, replayed.requests[0].body);
+			assert.equal(replayed.requests[2].headers.Authorization, 'Bearer ' + nextAccess);
+			const blocked = fixture(key, [failure(429)], check.saves[0], workingDir);
+			assert.equal(await blocked.service.getPlaybackEpisode(34, blocked.service.accountClient), undefined);
+			assert.deepEqual(paths(blocked), [v5]);
+			assert(blocked.logs.some((entry) => entry.includes('HIDIVE episode returned HTTP 429')));
 			for (const response of [
 				failure(500),
 				initialized(jwt('different-account', now + 600)),

@@ -265,6 +265,18 @@ if (dir) {
 			if (endpoint === '/v3/i18n/country-codes') return mode === 'no-country' ? fail(503) : ok({ callerCountryCode: 'NZ' });
 			if (endpoint === '/v4/series/3926') return ok(['playback', 'no-dash'].includes(mode) ? series : { id: 3926, seasons: [] });
 			if (endpoint === '/v4/season/12') return ok({ ...series.seasons[0], series, episodeCount: 1, paging: {}, episodes: [episode] });
+			if (endpoint === '/v5/manifest/video/55') {
+				assert.equal(url.searchParams.get('displayGeoblocked'), 'HIDE');
+				assert.equal(options.method, 'POST');
+				if (mode === 'playback') {
+					return ok({
+						...episode,
+						playerUrlCallback: undefined,
+						streams: [{ protocol: 'DASH', url: mediaOrigin + '/master.mpd', subtitles: [{ format: 'vtt', language: 'en-US', url: mediaOrigin + '/sub.vtt' }] }]
+					});
+				}
+				return fail(405);
+			}
 			if (endpoint === '/v4/vod/55') {
 				assert.equal(url.searchParams.get('includePlaybackDetails'), 'URL');
 				return ok(episode);
@@ -367,6 +379,8 @@ if (dir) {
 		const trackArgs = ['--srz', '3926', '-e', '13', '--dubLang', 'eng', '--vstream', 'android', '--astream', 'android', '--dry-run'];
 		const preview = run('playback', trackArgs);
 		assert.match(preview.events, /^android \/v2\/token\/refresh\nandroid \/v4\/series\/3926/);
+		assert.equal(preview.events.match(/^android \/v5\/manifest\/video\/55$/gm)?.length, 1);
+		assert.equal(preview.events.match(/^media \/callback$/gm)?.length, 1, 'Only catalog subtitle sampling uses the V4 callback');
 		assert.match(preview.output, /Video first media segment URL: https:\/\/fixture-media.invalid\/video-seg-/);
 		assert.match(preview.output, /Audio first media segment URL \(English\): https:\/\/fixture-media.invalid\/audio-seg-/);
 		assert.equal(preview.events.match(/^android \/v3\/i18n\/country-codes$/gm)?.length, 1);

@@ -375,7 +375,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 				configKey: 'hd-vstream',
 				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for video. Each type uses the V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for video. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
@@ -403,7 +403,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 				configKey: 'hd-astream',
 				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for audio. Each type uses the V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for audio. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
@@ -655,7 +655,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 				.map((a) => a.code)
 				.join(
 					', '
-				)}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two dubs prints a multi-stream discovery warning.`,
+				)}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.`,
 		docDescribe: true,
 		group: 'dl',
 		choices: dubLanguageCodes,
@@ -704,7 +704,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'allDubs',
 		describe: 'If selected, all available dubs will get downloaded',
 		docDescribe:
-			'Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. This option always prints a multi-stream discovery warning, even when only one or two dubs are available. --qall instead uses the full-stream warning; warnings are printed only once per command.',
+			'Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. Crunchyroll always prints a multi-stream discovery warning, even when only one or two dubs are available. --qall instead uses the full-stream warning. Warnings are printed only once per command. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.',
 		group: 'dl',
 		service: ['all'],
 		type: 'boolean',

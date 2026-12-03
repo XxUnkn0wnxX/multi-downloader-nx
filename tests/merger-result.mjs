@@ -120,7 +120,7 @@ const layout = {
 	output: '/fake/result.mkv',
 	options: { ffmpeg: [], mkvmerge: [] },
 	defaults: { audio: fr, sub: fr },
-	crunchy: { languages: [enIndia, en, ja], allDubs: false, noaudio: false }
+	trackOrder: { languages: [enIndia, en, ja], allDubs: false, noaudio: false }
 };
 const orderMerger = new Merger(layout);
 const mkv = orderMerger.MkvMerge();
@@ -143,7 +143,7 @@ const combined = new Merger({
 	onlyAudio: [],
 	subtitles: [],
 	videoAndAudio: [vi('short-ja', ja), vi('long-en', en, 1.25)],
-	crunchy: { languages: [en, ja], allDubs: false, noaudio: false }
+	trackOrder: { languages: [en, ja], allDubs: false, noaudio: false }
 });
 assert(combined.MkvMerge().includes('--track-order 0:0,1:1,0:1'), 'retained shortest video stays first while requested English audio is first');
 assert(combined.MkvMerge().includes('--sync 1:-1250'), 'combined audio offset remains on its original input');
@@ -159,7 +159,7 @@ const noAudio = new Merger({
 	onlyAudio: [],
 	subtitles: [],
 	videoAndAudio: [vi('combined', en)],
-	crunchy: { languages: [en], allDubs: false, noaudio: true }
+	trackOrder: { languages: [en], allDubs: false, noaudio: true }
 });
 assert(noAudio.MkvMerge().includes('--no-audio') && noAudio.MkvMerge().includes('--track-order 0:0'));
 assert(!/-map \d+:a:0/.test(noAudio.FFmpeg()));
@@ -173,7 +173,7 @@ for (const splitFirst of [true, false]) {
 		videoAndAudio: [joined],
 		onlyAudio: [vi('mixed-audio', en)],
 		subtitles: [],
-		crunchy: { languages: [en, ja], allDubs: false, noaudio: false }
+		trackOrder: { languages: [en, ja], allDubs: false, noaudio: false }
 	});
 	const mkvMixed = mixed.MkvMerge();
 	assert(mkvMixed.includes(splitFirst ? '--track-order 0:0,2:0,1:1' : '--track-order 0:0,1:0,0:1'), mkvMixed);
@@ -187,7 +187,7 @@ for (const splitFirst of [true, false]) {
 		onlyAudio: [vi('mixed-audio', en)],
 		subtitles: [],
 		keepAllVideos: true,
-		crunchy: { languages: [en, ja], allDubs: false, noaudio: false }
+		trackOrder: { languages: [en, ja], allDubs: false, noaudio: false }
 	});
 	const outputVideos = [...allMixed.FFmpeg().matchAll(/-map (\d+):v:0/g)].map((match) => match[1]);
 	assert.deepEqual(outputVideos, splitFirst ? ['1', '0'] : ['0', '1']);
@@ -200,7 +200,7 @@ const splitVideo = new Merger({
 	videoAndAudio: [],
 	subtitles: [],
 	keepAllVideos: true,
-	crunchy: { languages: [], allDubs: false, noaudio: true }
+	trackOrder: { languages: [], allDubs: false, noaudio: true }
 });
 assert(splitVideo.MkvMerge().includes('--track-order 0:0,1:0'));
 assert.deepEqual(
@@ -211,24 +211,24 @@ const allDubs = new Merger({
 	...layout,
 	onlyAudio: [vi('hindi', hi), vi('french', fr), vi('japanese', ja), vi('english', en)],
 	subtitles: [],
-	crunchy: { languages: [], allDubs: true, noaudio: false }
+	trackOrder: { languages: [], allDubs: true, noaudio: false }
 });
 assert(allDubs.MkvMerge().includes('--track-order 0:0,4:0,3:0,2:0,1:0'), 'allDubs sorts by English names rather than native labels');
 const extraLocales = new Merger({
 	...layout,
 	onlyAudio: [vi('en', en)],
 	subtitles: [sub('extra-hi', hi), sub('extra-fr', fr), sub('extra-ja', ja), sub('extra-en', en)],
-	crunchy: { languages: [en], allDubs: false, noaudio: false }
+	trackOrder: { languages: [en], allDubs: false, noaudio: false }
 });
 assert(extraLocales.MkvMerge().includes('--track-order 0:0,1:0,5:0,4:0,3:0,2:0'), 'subtitle-only languages follow audio then English-name ordering');
 const regionOrder = new Merger({
 	...layout,
 	onlyAudio: [vi('usa', en), { ...vi('india', en), orderLang: { ...enIndia, name: 'English' } }],
 	subtitles: [],
-	crunchy: { languages: [], allDubs: true, noaudio: false }
+	trackOrder: { languages: [], allDubs: true, noaudio: false }
 });
 assert(regionOrder.MkvMerge().includes('--track-order 0:0,2:0,1:0'), 'same-name regional ties use normalized locale');
-const legacyOptions = { ...layout, crunchy: undefined, onlyVid: [vi('legacy-video', en)], onlyAudio: [vi('legacy-audio', en)], subtitles: [] };
+const legacyOptions = { ...layout, trackOrder: undefined, onlyVid: [vi('legacy-video', en)], onlyAudio: [vi('legacy-audio', en)], subtitles: [] };
 const legacy = new Merger(legacyOptions);
 assert(!legacy.MkvMerge().includes('--track-order') && !legacy.MkvMerge().includes('--forced-display-flag'));
 assert(!legacy.FFmpeg().includes('-disposition:'), 'other providers retain their existing mux policy');

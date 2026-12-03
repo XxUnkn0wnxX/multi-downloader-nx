@@ -6180,7 +6180,7 @@ export default class Crunchy implements ServiceClass {
 				.filter((a) => a.type === 'Video')
 				.filter((a) => a.layout === 'combined' || (a.layout === undefined && !hasAudioStreams))
 				.map((a): MergerInput => ({ lang: a.lang, orderLang: a.muxLang, path: a.path, sourceIndex: data.indexOf(a) })),
-			crunchy: { languages: options.muxAudioLanguages ?? [], allDubs: !!options.allDubs, noaudio: !!options.noaudio },
+			trackOrder: { languages: options.muxAudioLanguages ?? [], allDubs: !!options.allDubs, noaudio: !!options.noaudio },
 			chapters: data
 				.filter((a) => a.type === 'Chapters')
 				.map((a): MergerInput => {

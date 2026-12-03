@@ -50,7 +50,7 @@ export type MergerOptions = {
 	keepAllVideos?: boolean;
 	fonts?: ParsedFont[];
 	skipSubMux?: boolean;
-	crunchy?: { languages: LanguageItem[]; allDubs: boolean; noaudio: boolean };
+	trackOrder?: { languages: LanguageItem[]; allDubs: boolean; noaudio: boolean };
 	options: {
 		ffmpeg: string[];
 		mkvmerge: string[];
@@ -123,7 +123,7 @@ class Merger {
 	}
 
 	public FFmpeg(): string {
-		if (this.options.crunchy) return this.crunchyMux('ffmpeg');
+		if (this.options.trackOrder) return this.orderedMux('ffmpeg');
 		const args: string[] = [];
 		const metaData: string[] = [];
 
@@ -212,8 +212,8 @@ class Merger {
 	}
 
 	// Build the final track layout after createDelays has selected and timed the inputs.
-	private crunchyMux(type: 'ffmpeg' | 'mkvmerge'): string {
-		const policy = this.options.crunchy!;
+	private orderedMux(type: 'ffmpeg' | 'mkvmerge'): string {
+		const policy = this.options.trackOrder!;
 		type Input = { path: string; kind: 'combined' | 'video' | 'audio' | 'subtitle'; value: MergerInput | SubtitleInput; video: boolean; audio: boolean };
 		type Track = { input: number; id: number; language?: LanguageItem; sub?: SubtitleInput; original: number };
 		const inputs: Input[] = [];
@@ -391,7 +391,7 @@ class Merger {
 	};
 
 	public MkvMerge = () => {
-		if (this.options.crunchy) return this.crunchyMux('mkvmerge');
+		if (this.options.trackOrder) return this.orderedMux('mkvmerge');
 		const args: string[] = [];
 
 		let hasVideo = false;

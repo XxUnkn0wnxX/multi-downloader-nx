@@ -2,6 +2,9 @@
 import path from 'path';
 import fs from 'fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { DOMParser } from '@xmldom/xmldom';
+import { Parser as HlsParser } from 'm3u8-parser';
+import { parse as inspectDash } from 'mpd-parser';
 
 // package program
 import packageJson from './package.json';
@@ -15,6 +18,7 @@ import { hidiveRateScopes, hidiveRateScope, savedRateWait, remainingRateWait, re
 import { rateLimitNotice } from './modules/module.http-rate-limit';
 import streamdl, { M3U8Json } from './modules/hls-download';
 import { logDownloadSkipped, logStreamParts, logSubtitleDownload } from './modules/module.download-log';
+import { FairPlayError, hasFairPlay, selectHlsAudio } from './modules/module.crunchy-manifests';
 
 // custom modules
 import * as fontsData from './modules/module.fontsData';
@@ -43,8 +47,8 @@ import { Hit, NewHidiveSearch } from './@types/newHidiveSearch';
 import { NewHidiveSeries } from './@types/newHidiveSeries';
 import { Episode, NewHidiveEpisodeExtra, NewHidiveSeason, NewHidiveSeriesExtra } from './@types/newHidiveSeason';
 import { NewHidiveEpisode } from './@types/newHidiveEpisode';
-import { NewHidivePlayback, Subtitle } from './@types/newHidivePlayback';
-import { MPDParsed, parse } from './modules/module.transform-mpd';
+import { Format, NewHidivePlayback, Subtitle } from './@types/newHidivePlayback';
+import { MPDParsed, parse, PlaylistItem } from './modules/module.transform-mpd';
 import { canDecrypt, getKeysWVD, cdm, getKeysPRD } from './modules/cdm';
 import { FetchParams } from './modules/module.fetch';
 import { KeyContainer } from 'widevine';
@@ -62,14 +66,27 @@ type RenewalScope = 'refresh' | 'recovery';
 type MediaSessions = { primary: Hidive; primaryOwner: HidiveClient; audio: Hidive; audioOwner: HidiveClient };
 type MediaPass = { role: 'video' | 'audio'; fileName?: string };
 type HidiveClient = Readonly<{ userAgent?: string }>;
+type PlaybackEpisode = { episode: NewHidiveEpisode; inline?: Pick<NewHidivePlayback, 'dash' | 'hls'> };
+type PlaybackManifest = { dash: Format; body: string; v5: boolean; owner: HidiveClient; episode: NewHidiveEpisode };
+type PlaybackOptions = { dryRun?: boolean; novids?: boolean; noaudio?: boolean; q?: number; x?: number; dubLang?: string[]; allDubs?: boolean };
+type TrackRole = MediaPass['role'] | 'video + audio';
 // Match the direct API sign-in transport, including when aria2c transfers its media.
 const apiUserAgent = 'undici';
+const v5ManifestPrefix = '/v5/manifest/video/';
+const hidiveV5Media = { protocols: ['HLS', 'DASH'], audioCodecs: ['aac', 'mp3'], videoCodecs: ['h264', 'vp8', 'vp9', 'hevc', 'av1'] };
+const hidiveV5Body = {
+	macros: {},
+	mediaCapabilities: [hidiveV5Media, { ...hidiveV5Media, keySystem: 'WIDEVINE', robustness: 'software', encryptionMode: ['CBC', 'CTR'] }]
+};
 const accountProfilePath = '/v2/user/profile';
 const callerCountryPath = '/v3/i18n/country-codes';
 const androidInitPath = '/v1/init?menuTargetPlatform=MOBILE';
 const androidTvInitPath = '/v1/init/?menuTargetPlatform=TV';
 const tvPinIssuePath = '/v3/token/alt/pin';
 const tvPinRedeemPath = '/v2/token/alt/pin';
+const hidiveLicenseUrl = 'https://shield-drm.imggaming.com/api/v2/license';
+const hidiveAdvertisedLicenseUrl = 'https://shield-drm.onvesper.com/api/v2/license';
+const playbackDiscoveryTimeoutMs = 15_000;
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
 const hidiveSignIns = {
@@ -135,6 +152,119 @@ const seriesPath = (id: number) => `/v4/series/${id}?rpp=20`;
 
 function isUnauthorized(result: HidiveApiResult): boolean {
 	return (result.res ?? result.error?.res)?.status === 401;
+}
+
+function playbackVersionUnavailable(status?: number) {
+	return status !== undefined && [405, 408, 410, 500, 501, 502, 503, 504].includes(status);
+}
+
+function playbackFallbackBlocked(response?: Response) {
+	return response?.headers?.has('retry-after') || response?.headers?.has('cf-mitigated');
+}
+
+function canRecoverAccountPlayback(result: HidiveApiResult) {
+	return isUnauthorized(result) && !playbackFallbackBlocked(result.res ?? result.error?.res);
+}
+
+function retryablePlaybackTransport(error: unknown) {
+	const failure = error as { name?: string; code?: string; cause?: { code?: string } } | undefined;
+	const code = failure?.cause?.code ?? failure?.code ?? '';
+	return (
+		failure?.name === 'TimeoutError' ||
+		['ETIMEDOUT', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)
+	);
+}
+
+async function v5RouteUnavailable(response?: Response, error?: unknown) {
+	if (!response) return retryablePlaybackTransport(error);
+	if (playbackFallbackBlocked(response)) return false;
+	if (playbackVersionUnavailable(response.status)) return true;
+	if (response.status !== 404 || typeof response.clone !== 'function') return false;
+	// An episode can also be hidden behind a 404. Require an explicit route error before trying V4.
+	const body = await response
+		.clone()
+		.json()
+		.catch(() => undefined);
+	const code = body?.error?.code ?? body?.code ?? body?.error;
+	return code === 'route_not_found' || code === 'endpoint_not_found';
+}
+
+function usableV5Mpd(body: string, ticket?: string) {
+	if (!body.trimStart().startsWith('<') || /<!DOCTYPE|<!ENTITY/i.test(body)) return false;
+	let invalid = false;
+	const markInvalid = () => {
+		invalid = true;
+	};
+	const parser = new DOMParser({ errorHandler: { warning: markInvalid, error: markInvalid, fatalError: markInvalid } });
+	const mpd = parser.parseFromString(body, 'application/xml')?.documentElement;
+	return (
+		!invalid &&
+		mpd?.localName === 'MPD' &&
+		mpd.getElementsByTagNameNS('*', 'Representation').length > 0 &&
+		(!!ticket || mpd.getElementsByTagNameNS('*', 'ContentProtection').length === 0)
+	);
+}
+
+function httpsMediaUrl(value: unknown, base?: string) {
+	const url = typeof value === 'string' && value ? URL.parse(value, base) : null;
+	return url?.protocol === 'https:' && !url.username && !url.password ? url : null;
+}
+
+function fairPlayDescriptor(format?: Format) {
+	return Array.isArray(format?.drm?.keySystems) && format.drm.keySystems.some((system) => typeof system === 'string' && system.toUpperCase() === 'FAIRPLAY');
+}
+
+function supportedHidiveV5Dash(format: Format) {
+	const { drm } = format;
+	return (
+		!drm ||
+		((drm.url === hidiveLicenseUrl || drm.url === hidiveAdvertisedLicenseUrl) &&
+			isHidiveHeaderCredential(drm.jwtToken) &&
+			Array.isArray(drm.keySystems) &&
+			drm.keySystems.some((system) => system === 'WIDEVINE' || system === 'PLAYREADY'))
+	);
+}
+
+function hidiveStreamServer(servers: string[], choice?: number) {
+	return choice && choice > 0 && choice <= servers.length ? servers[choice - 1] : servers[0];
+}
+
+function pickHidiveDubs<T extends MPDParsed[string]['audio'][number]>(tracks: T[], options: PlaybackOptions) {
+	const identity = (lang: langsData.LanguageItem) => (lang.cr_locale || lang.locale || lang.code).toLowerCase();
+	const byLocale = new Map<string, T[]>();
+	for (const track of tracks) {
+		if (!track.segments.length) continue;
+		const locale = identity(track.language);
+		const group = byLocale.get(locale);
+		if (group) group.push(track);
+		else byLocale.set(locale, [track]);
+	}
+	const groups = [...byLocale.values()];
+	const codes = new Set(groups.map(([track]) => track.language.code));
+	const requested = [...new Set(options.dubLang ?? [])];
+	const missing = options.allDubs ? [] : requested.filter((code) => !codes.has(code));
+	if (missing.length) {
+		const names = [...new Set(missing.map((code) => langsData.languages.find((lang) => lang.code === code)?.name ?? code))];
+		console.error(`Selected audio languages were not found: ${names.join(', ')}`);
+		return;
+	}
+	const priority = (lang: langsData.LanguageItem) => (lang.code === 'eng' ? 0 : lang.code === 'jpn' ? 1 : 2);
+	const ordered = options.allDubs
+		? groups.sort(
+				([a], [b]) =>
+					priority(a.language) - priority(b.language) ||
+					a.language.name.localeCompare(b.language.name, 'en') ||
+					identity(a.language).localeCompare(identity(b.language), 'en')
+			)
+		: requested.flatMap((code) => groups.filter(([track]) => track.language.code === code));
+	if (!ordered.length) {
+		console.error('No audio dubs were found for the selected HIDIVE stream.');
+		return;
+	}
+	return ordered.map((group) => {
+		group.sort((a, b) => a.bandwidth - b.bandwidth);
+		return group[options.q && options.q > 0 ? Math.min(options.q, group.length) - 1 : group.length - 1];
+	});
 }
 
 async function isExplicitApiKeyRejection(response?: Response): Promise<boolean> {
@@ -229,9 +359,6 @@ export default class Hidive implements ServiceClass {
 
 		// load binaries
 		if (!argv.dryRun) this.cfg.bin = await yamlCfg.loadBinCfg();
-		if (argv.allDubs) {
-			argv.dubLang = langsData.dubLanguageCodes;
-		}
 		if (argv.auth) {
 			const username = argv.username ?? (await Helper.question('[Q] LOGIN/EMAIL: '));
 			const password = argv.password ?? (await Helper.password('[Q] PASSWORD: '));
@@ -299,7 +426,7 @@ export default class Hidive implements ServiceClass {
 		if (!requiresAccount || !accessTokenExpired(this.token.authorisationToken)) {
 			result = await request();
 			if (requiresAccount && owner !== this.accountClient) return { ok: false };
-			if (!requiresAccount || result.ok || result.appKeyInvalid || !isUnauthorized(result)) return result;
+			if (!requiresAccount || result.ok || result.appKeyInvalid || !canRecoverAccountPlayback(result)) return result;
 		}
 		console.warn('Refreshing the HIDIVE account session.');
 		const recovery = await this.runRecovery(async () => {
@@ -313,7 +440,7 @@ export default class Hidive implements ServiceClass {
 			if (owner !== this.accountClient) return 'failed';
 			if (result.appKeyInvalid) return 'invalid-api-key';
 			if (result.ok) return 'success';
-			return isUnauthorized(result) ? 'retry' : 'failed';
+			return canRecoverAccountPlayback(result) ? 'retry' : 'failed';
 		}, owner);
 		if (owner !== this.accountClient) return { ok: false };
 		if (recovery === 'sign-in-required') console.error(this.signInRequired);
@@ -389,6 +516,7 @@ export default class Hidive implements ServiceClass {
 			console.debug('[DEBUG] HIDIVE API request:', options.method);
 		}
 		const renewsSession = endpoint === '/v2/token/refresh' || endpoint === '/v1/init/' || endpoint === androidInitPath || endpoint === androidTvInitPath;
+		const isV5Lookup = endpoint.startsWith(v5ManifestPrefix);
 		const apiReqOpts: FetchParams = {
 			method: options.method,
 			headers: options.headers as Record<string, string>,
@@ -397,9 +525,9 @@ export default class Hidive implements ServiceClass {
 			// The request headers, body and provider error text can contain credentials.
 			quietDebug: true,
 			traceHttp: true,
-			signal: signal ?? (renewsSession ? AbortSignal.timeout(15_000) : undefined),
+			signal: signal ?? (renewsSession || isV5Lookup ? AbortSignal.timeout(playbackDiscoveryTimeoutMs) : undefined),
 			...(renewsSession || endpoint === tvPinIssuePath || endpoint === tvPinRedeemPath ? { requireHttp2: true } : {}),
-			...(native === 'androidtv' && { redirect: 'manual' as const })
+			...((native === 'androidtv' || isV5Lookup) && { redirect: 'manual' as const })
 		};
 		const requestToken = this.token;
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
@@ -422,11 +550,12 @@ export default class Hidive implements ServiceClass {
 				return { ok: false, res: apiReq.res, error: apiReq.error };
 			}
 			const appKeyInvalid = await isExplicitApiKeyRejection(response);
+			if (!appKeyInvalid && isV5Lookup && (await v5RouteUnavailable(response, apiReq.error))) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (appKeyInvalid) console.error(`An AniDL maintainer needs to update ${keyName}.`);
 			if (apiReq.error?.name === 'AuthHttp2RequiredError')
 				console.error(`HIDIVE ${native === 'androidtv' ? 'Android TV sign-in and renewal require' : 'session renewal requires'} HTTPS with HTTP/2.`);
 			if (typeof response?.status === 'number' && Number.isInteger(response.status)) console.error(`HTTP status: ${response.status}`);
-			if (appKeyInvalid || response?.status !== 401) console.error('API Request Failed!');
+			if (appKeyInvalid || response?.status !== 401 || playbackFallbackBlocked(response)) console.error('API Request Failed!');
 			return { ok: false, res: apiReq.res, error: apiReq.error, appKeyInvalid };
 		}
 		return { ok: true, res: apiReq.res };
@@ -1166,21 +1295,66 @@ export default class Hidive implements ServiceClass {
 
 	private async getEpisodeData(id: number, owner = this.accountClient): Promise<NewHidiveEpisode | undefined> {
 		const result = await this.apiReq(`/v4/vod/${id}?includePlaybackDetails=URL`, '', 'auth', 'GET', undefined, owner);
-		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidiveEpisode;
+		if (result.ok && result.res) {
+			try {
+				return JSON.parse(await result.res.text()) as NewHidiveEpisode;
+			} catch {
+				console.error('HIDIVE V4 episode metadata could not be read.');
+			}
+		}
 	}
 
 	private async getEpisodePlayback(episode: NewHidiveEpisode, owner = this.accountClient): Promise<NewHidivePlayback | undefined> {
 		if (!episode.playerUrlCallback || owner !== this.accountClient) return;
 		const options = { headers: clientHeaders(owner), quietDebug: true, traceHttp: true };
 		let result = await this.req.getData(episode.playerUrlCallback, options);
-		if (isUnauthorized(result)) {
+		if (canRecoverAccountPlayback(result)) {
 			console.warn('HIDIVE playback authorization expired. Requesting a fresh playback link in 1 second.');
 			await delay(1000);
 			const renewed = await this.getEpisodeData(episode.id, owner);
 			if (renewed?.id !== episode.id || !renewed.playerUrlCallback) return;
 			result = await this.req.getData(renewed.playerUrlCallback, options);
 		}
-		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidivePlayback;
+		if (result.ok && result.res) {
+			try {
+				return JSON.parse(await result.res.text()) as NewHidivePlayback;
+			} catch {
+				console.error('HIDIVE V4 playback details could not be read.');
+			}
+		}
+	}
+
+	private async getV4PlaybackEpisode(id: number, owner: HidiveClient): Promise<PlaybackEpisode | undefined> {
+		const episode = await this.getEpisodeData(id, owner);
+		return episode?.id === id ? { episode } : undefined;
+	}
+
+	private async getPlaybackEpisode(id: number, owner: HidiveClient): Promise<PlaybackEpisode | undefined> {
+		const result = await this.apiReq(`${v5ManifestPrefix}${id}?includePlaybackDetails=URL&displayGeoblocked=HIDE`, hidiveV5Body, 'auth', 'POST', undefined, owner);
+		if (owner !== this.accountClient || result.appKeyInvalid) return;
+		const response = result.res ?? result.error?.res;
+		if (!result.ok && !(await v5RouteUnavailable(response, result.error))) return;
+		if (result.ok && result.res) {
+			const data = (await result.res.json().catch(() => undefined)) as (NewHidiveEpisode & { error?: unknown; streams?: (Format & { protocol?: string })[] }) | undefined;
+			if (data?.error) {
+				console.error('HIDIVE V5 playback was rejected.');
+				return;
+			}
+			if (data?.id !== undefined && data.id !== id) {
+				console.error('HIDIVE V5 playback returned a different episode ID.');
+				return;
+			}
+			if (data?.id === id && typeof data.title === 'string' && Array.isArray(data.streams)) {
+				const dash = data.streams.filter(
+					(stream) => stream?.protocol === 'DASH' && httpsMediaUrl(stream.url) && (fairPlayDescriptor(stream) || supportedHidiveV5Dash(stream))
+				);
+				const hls = data.streams.filter((stream) => stream?.protocol === 'HLS' && httpsMediaUrl(stream.url));
+				if (dash.length || hls.some(fairPlayDescriptor)) return { episode: data, inline: { dash, hls } };
+			}
+		}
+		if (playbackFallbackBlocked(response)) return;
+		console.warn('HIDIVE V5 playback unavailable. Trying V4 playback.');
+		return this.getV4PlaybackEpisode(id, owner);
 	}
 
 	private async sampleSeasonSubtitles(season: NewHidiveSeason, owner: HidiveClient): Promise<string[]> {
@@ -1445,24 +1619,25 @@ export default class Hidive implements ServiceClass {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
-		const episode = await service.getEpisodeData(selected.id, owner);
-		if (episode?.id !== selected.id) {
+		const playback = await service.getPlaybackEpisode(selected.id, owner);
+		if (!playback) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get episode data') };
 		}
-		return service.downloadSelectedEpisode(episode, selected, options, sessions);
+		return service.downloadSelectedEpisode(playback, selected, options, sessions);
 	}
 
 	public async downloadSingleEpisode(id: number, options: Record<string, any>, sessions = this.mediaSessions(options)) {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
-		const episode = await service.getEpisodeData(id, owner);
-		if (episode?.id !== id) {
+		const playback = await service.getPlaybackEpisode(id, owner);
+		if (!playback) {
 			console.error('Failed to get episode data');
 			return { isOk: false, reason: new Error('Failed to get episode data') };
 		}
-		if (!episode.playerUrlCallback) {
+		const { episode } = playback;
+		if (!playback.inline && !episode.playerUrlCallback) {
 			console.error('Failed to download episode: You do not have access to this');
 			return { isOk: false, reason: new Error('You do not have access to this') };
 		}
@@ -1489,57 +1664,215 @@ export default class Hidive implements ServiceClass {
 			seriesTitle: season?.series.title ?? episode.title,
 			isSelected: true
 		};
-		return service.downloadSelectedEpisode(episode, selected, options, sessions);
+		return service.downloadSelectedEpisode(playback, selected, options, sessions);
 	}
 
-	private async episodeSource(episode: NewHidiveEpisode, owner: HidiveClient, dryRun: boolean, role?: 'video' | 'audio') {
-		if (!episode.playerUrlCallback) {
+	private async checkHlsFairPlay(body: string, url: string, owner: HidiveClient, options: PlaybackOptions, role: TrackRole, declared: boolean, video?: PlaybackManifest) {
+		const parser = new HlsParser();
+		const report = (playlist: string, affected: TrackRole, quality?: string) => {
+			if (!quality && video) {
+				try {
+					const visit = inspectDash as unknown as (body: string, options: { manifestUri: string }) => ReturnType<typeof inspectDash>;
+					const variants = visit(video.body, { manifestUri: video.dash.url }).playlists;
+					const servers = [...new Set(variants.map((item) => new URL(item.resolvedUri).host))];
+					const server = servers[(options.x ?? 1) - 1] ?? servers[0];
+					const choices = variants
+						.filter((item) => new URL(item.resolvedUri).host === server)
+						.sort((a, b) => (a.attributes.RESOLUTION?.width ?? 0) - (b.attributes.RESOLUTION?.width ?? 0) || a.attributes.BANDWIDTH - b.attributes.BANDWIDTH);
+					const selected = choices[options.q ? Math.min(options.q, choices.length) - 1 : choices.length - 1];
+					const dimensions = selected?.attributes.RESOLUTION;
+					if (dimensions) quality = `${dimensions.width}x${dimensions.height} (${Math.round(selected.attributes.BANDWIDTH / 1000)} kb/s)`;
+				} catch {
+					// The protected playlist URL is still useful when the other track has malformed rendition metadata.
+				}
+			}
+			if (quality) console.info('Selected quality:', quality);
+			// Keep the playlist URL available for local diagnostics after selection and stop before licensing or segment downloads.
+			console.info('Playlist URL:', playlist);
+			console.error(`HLS ${affected} playlist. ${new FairPlayError().message}`);
+		};
+		try {
+			parser.push(body);
+			parser.end();
+		} catch {
+			if (declared || hasFairPlay(body)) report(url, role);
+			return false;
+		}
+		const variants = (parser.manifest.playlists ?? []).flatMap((variant) => {
+			const target = httpsMediaUrl(variant.uri, url);
+			return target ? [{ variant, target }] : [];
+		});
+		const servers = [...new Set(variants.map(({ target }) => target.host))];
+		const server = servers[(options.x ?? 1) - 1] ?? servers[0];
+		const choices = variants
+			.filter(({ target }) => target.host === server)
+			.sort((a, b) => {
+				return (
+					(a.variant.attributes.RESOLUTION?.width ?? 0) - (b.variant.attributes.RESOLUTION?.width ?? 0) ||
+					(a.variant.attributes.BANDWIDTH ?? 0) - (b.variant.attributes.BANDWIDTH ?? 0)
+				);
+			});
+		const selected = choices[options.q ? Math.min(options.q, choices.length) - 1 : choices.length - 1];
+		const dimensions = selected?.variant.attributes.RESOLUTION;
+		const quality =
+			role !== 'audio' && dimensions ? `${dimensions.width}x${dimensions.height} (${Math.round((selected.variant.attributes.BANDWIDTH ?? 0) / 1000)} kb/s)` : undefined;
+		if (declared || hasFairPlay(body)) {
+			report(url, role, quality);
+			return false;
+		}
+		const renditions = (options.dubLang ?? []).map((code) => {
+			const language = langsData.languages.find((item) => item.code === code);
+			const audio = selectHlsAudio(parser.manifest, selected?.variant, language).selected?.[1];
+			return httpsMediaUrl(audio?.uri, url);
+		});
+		const checked = new Set([url]);
+		const hasInBandAudio = role === 'audio' && !!selected && !selected.variant.attributes.AUDIO;
+		const videoRole: TrackRole = hasInBandAudio ? 'audio' : 'video';
+		const candidates = [
+			...(role !== 'audio' || hasInBandAudio ? [{ target: selected?.target, role: videoRole }] : []),
+			...(role !== 'video' ? renditions.map((target) => ({ target, role: 'audio' as const })) : [])
+		];
+		for (const child of candidates) {
+			if (!child.target || checked.has(child.target.href)) continue;
+			checked.add(child.target.href);
+			const response = await this.req.getData(child.target.href, { headers: clientHeaders(owner), quietDebug: true });
+			if (!response.ok || !response.res) {
+				console.error(`HIDIVE could not read the selected HLS ${child.role} playlist.`);
+				return false;
+			}
+			if (hasFairPlay(await response.res.text())) {
+				report(child.target.href, child.role, quality);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private async episodeSource(
+		lookup: PlaybackEpisode,
+		owner: HidiveClient,
+		options: PlaybackOptions,
+		role?: 'video' | 'audio',
+		video?: PlaybackManifest
+	): Promise<PlaybackManifest | undefined> {
+		const { episode, inline } = lookup;
+		if (!inline && !episode.playerUrlCallback) {
 			console.error('Failed to download episode: You do not have access to this');
 			return;
 		}
-		const playback = await this.getEpisodePlayback(episode, owner);
-		const dash = playback?.dash?.[0];
+		const playback = inline ?? (await this.getEpisodePlayback(episode, owner));
+		if (owner !== this.accountClient) return;
+		const dashStreams = Array.isArray(playback?.dash) ? playback.dash : [];
+		const hlsStreams = Array.isArray(playback?.hls) ? playback.hls : [];
+		const dash = dashStreams.find((stream) => stream?.url && !fairPlayDescriptor(stream));
+		const affected = role ?? (options.novids ? 'audio' : options.noaudio ? 'video' : 'video + audio');
+		const protectedStream = !dash && [...dashStreams, ...hlsStreams].find(fairPlayDescriptor);
+		if (protectedStream) {
+			const url = httpsMediaUrl(protectedStream.url);
+			const response = url && (await this.req.getData(url.href, { headers: clientHeaders(owner), quietDebug: true }));
+			await this.checkHlsFairPlay(response && response.ok && response.res ? await response.res.text() : '', protectedStream.url, owner, options, affected, true, video);
+			return;
+		}
 		if (!dash?.url) {
 			const name = this.token.auth_type === 'androidtv' ? 'Android TV' : 'Android';
 			console.error(playback && isNativeHidive(this.token.auth_type) ? `HIDIVE ${name} V4 playback did not return a DASH manifest.` : 'Playback Request Failed');
 			return;
 		}
-		if (owner !== this.accountClient) return;
 		if (role !== 'audio' && !(await this.showAccount(owner))) return;
 		if (role && this.debug) console.debug('[DEBUG] HIDIVE ' + role + ' source:', this.token.auth_type ?? 'api', owner.userAgent);
-		if (dryRun) console.info(role ? 'DASH ' + role + ' manifest URL:' : 'DASH manifest URL:', dash.url);
-		const response = await this.req.getData(dash.url, { headers: clientHeaders(owner) });
-		if (!response.ok || !response.res) {
-			console.error('MPD Request Failed');
-			return;
+		const response = await this.req.getData(dash.url, {
+			headers: clientHeaders(owner),
+			...(inline && { quietDebug: true, signal: AbortSignal.timeout(playbackDiscoveryTimeoutMs) })
+		});
+		const body = response.ok && response.res ? await response.res.text().catch(() => undefined) : undefined;
+		const hls = body?.trimStart().startsWith('#EXTM3U');
+		if (body && hls && !(await this.checkHlsFairPlay(body, dash.url, owner, options, affected, false, video))) return;
+		// Both tracks must finish manifest preflight before the parser can issue SIDX requests.
+		if (body !== undefined && !hls && (!inline || usableV5Mpd(body, dash.drm?.jwtToken))) {
+			if (options.dryRun) console.info(role ? 'DASH ' + role + ' manifest URL:' : 'DASH manifest URL:', dash.url);
+			return { episode, dash, body, owner, v5: !!inline };
 		}
-		const streams = await parse(await response.res.text(), undefined, dash.url.split('master')[0], { userAgent: owner.userAgent });
-		return { streams, subtitles: dash.subtitles.filter((sub) => sub.format === 'vtt'), ticket: dash.drm?.jwtToken, owner };
+		const manifestResponse = response.res ?? response.error?.res;
+		const status = manifestResponse?.status;
+		if (
+			inline &&
+			!playbackFallbackBlocked(manifestResponse) &&
+			(response.ok || status === 404 || playbackVersionUnavailable(status) || (!manifestResponse && retryablePlaybackTransport(response.error)))
+		) {
+			console.warn('HIDIVE V5 DASH manifest unavailable. Trying V4 playback.');
+			const fallback = await this.getV4PlaybackEpisode(episode.id, owner);
+			return fallback && this.episodeSource(fallback, owner, options, role, video);
+		}
+		console.error(hls ? 'HIDIVE DASH playback returned an HLS playlist.' : 'MPD Request Failed');
 	}
 
-	private async downloadSelectedEpisode(episode: NewHidiveEpisode, selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions: MediaSessions) {
+	private async parsePlaybackManifest(
+		source: PlaybackManifest,
+		options: PlaybackOptions,
+		role?: 'video' | 'audio',
+		video?: PlaybackManifest
+	): Promise<{ streams: MPDParsed; subtitles: NonNullable<Format['subtitles']>; ticket?: string; owner: HidiveClient } | undefined> {
+		const { dash, body, owner, v5 } = source;
+		try {
+			const streams = await parse(body, undefined, v5 ? undefined : dash.url.split('master')[0], {
+				userAgent: owner.userAgent,
+				preserveTrackProtection: true,
+				...(v5 && { manifestUrl: dash.url })
+			});
+			const servers = Object.keys(streams);
+			const selected = streams[hidiveStreamServer(servers, options.x)];
+			if (selected && (role === 'audio' || options.novids || selected.video.some((track) => track.segments.length))) {
+				// HIDIVE supplies language and format without a subtitle role or audio association.
+				const subtitles = Array.isArray(dash.subtitles) ? dash.subtitles.filter((sub) => sub?.format === 'vtt' && (!v5 || httpsMediaUrl(sub.url))) : [];
+				return { streams, subtitles, ticket: dash.drm?.jwtToken, owner };
+			}
+		} catch {
+			// A successful response can still contain an unusable DASH catalogue.
+		}
+		if (owner !== this.accountClient) return;
+		if (v5) {
+			console.warn('HIDIVE V5 DASH manifest unavailable. Trying V4 playback.');
+			const fallback = await this.getV4PlaybackEpisode(source.episode.id, owner);
+			const manifest = fallback && (await this.episodeSource(fallback, owner, options, role, video));
+			return manifest && this.parsePlaybackManifest(manifest, options, role, video);
+		}
+		console.error('HIDIVE DASH manifest could not be parsed.');
+	}
+
+	private async downloadSelectedEpisode(playback: PlaybackEpisode, selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions: MediaSessions) {
 		const { primaryOwner: owner, audio: audioService, audioOwner } = sessions;
 		const mixed = audioService !== this;
-		const video = await this.episodeSource(episode, owner, options.dryRun, mixed ? 'video' : undefined);
-		if (!video) return { isOk: false };
-		let audio = video;
-		let audioEpisode = episode;
+		const videoManifest = await this.episodeSource(playback, owner, options, mixed ? 'video' : undefined);
+		if (!videoManifest) return { isOk: false };
+		let audioManifest = videoManifest;
 		if (mixed) {
-			const other = await audioService.getEpisodeData(episode.id, audioOwner);
-			if (other?.id !== episode.id) {
+			const other = await audioService.getPlaybackEpisode(playback.episode.id, audioOwner);
+			if (!other) {
 				console.error('Failed to get HIDIVE audio episode data.');
 				return { isOk: false };
 			}
-			const source = await audioService.episodeSource(other, audioOwner, options.dryRun, 'audio');
+			const source = await audioService.episodeSource(other, audioOwner, options, 'audio', videoManifest);
 			if (!source) return { isOk: false };
-			audio = source;
-			audioEpisode = other;
+			audioManifest = source;
+		}
+		const video = await this.parsePlaybackManifest(videoManifest, options, mixed ? 'video' : undefined);
+		if (!video) return { isOk: false };
+		const audio = mixed ? await audioService.parsePlaybackManifest(audioManifest, options, 'audio', videoManifest) : video;
+		if (!audio) return { isOk: false };
+		if (!options.noaudio) {
+			const server = hidiveStreamServer(Object.keys(audio.streams), options.x);
+			const dubs = pickHidiveDubs(audio.streams[server]?.audio ?? [], options);
+			if (!dubs) return { isOk: false };
+			// The audio owner's catalogue controls both passes and each episode gets its own selection.
+			options = { ...options, dubLang: [...new Set(dubs.map((dub) => dub.language.code))], allDubs: false };
 		}
 		console.info('[INFO] ' + selected.seriesTitle + ' S' + selected.episodeInformation.seasonNumber + ' - ' + selected.episodeInformation.episodeNumber);
 		console.info('[INFO] Available dubs and subtitles:');
-		console.info('\tAudios: ' + audioEpisode.offlinePlaybackLanguages.map((a) => langsData.languages.find((b) => b.code == a)?.name).join('\n\t\t'));
+		const audioServer = hidiveStreamServer(Object.keys(audio.streams), options.x);
+		const advertisedDubs = new Set(audio.streams[audioServer]?.audio.map((track) => track.language.name));
+		console.info('\tAudios: ' + [...advertisedDubs].join('\n\t\t'));
 		console.info('\tSubs  : ' + audio.subtitles.map((a) => langsData.languages.find((b) => b.new_hd_locale == a.language)?.name).join('\n\t\t'));
-		console.info('[INFO] Selected dub(s): ' + options.dubLang.join(', '));
+		if (!options.noaudio) console.info('[INFO] Selected dub(s): ' + options.dubLang.join(', '));
 		// Each pass consumes only its own authorized episode, manifest and session. Finish the episode once.
 		const result = await this.downloadMPD(
 			video.streams,
@@ -1596,13 +1929,12 @@ export default class Hidive implements ServiceClass {
 		let dlFailed = false;
 		const subsMargin = 0;
 		const chosenFontSize = options.originalFontSize ? undefined : options.fontSize;
-		let encryptionKeys: KeyContainer[] = [];
 		if (!options.dryRun && !canDecrypt && (!options.novids || !options.noaudio)) {
 			console.error('No valid Widevine or PlayReady CDM detected. Please ensure a supported and functional CDM is installed.');
 			return undefined;
 		}
 
-		if (!options.dryRun && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
+		if (!options.dryRun && (videoEnabled || audioEnabled) && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
 
 		if (!options.dryRun && !this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka && (!options.novids || !options.noaudio)) {
 			console.error('Neither Shaka nor MP4Decrypt found. Please ensure at least one of them is installed.');
@@ -1636,10 +1968,9 @@ export default class Hidive implements ServiceClass {
 			return undefined;
 		}
 
-		const serverIndex = options.x > 0 && options.x <= streamServers.length ? options.x - 1 : 0;
-		const selectedServer = streamServers[serverIndex];
+		const selectedServer = hidiveStreamServer(streamServers, options.x);
 		const selectedList = streamPlaylists[selectedServer];
-		if (!selectedList || (pass?.role !== 'audio' && !selectedList.video?.length)) {
+		if (!selectedList || (!options.novids && pass?.role !== 'audio' && !selectedList.video?.length)) {
 			console.error('No video qualities available.');
 			return undefined;
 		}
@@ -1701,32 +2032,10 @@ export default class Hidive implements ServiceClass {
 				}
 			);
 
-		const chosenAudios: (typeof audios)[0][] = [];
-		const audioByLanguage: Record<string, (typeof audios)[0][]> = {};
-		for (const audio of audios) {
-			if (!audioByLanguage[audio.language.code]) audioByLanguage[audio.language.code] = [];
-			audioByLanguage[audio.language.code].push(audio);
-		}
-		for (const dubLang of options.dubLang as string[]) {
-			if (audioByLanguage[dubLang]) {
-				let chosenAudioQuality = options.q === 0 ? audios.length : options.q;
-				if (chosenAudioQuality > audioByLanguage[dubLang].length) {
-					chosenAudioQuality = audioByLanguage[dubLang].length;
-				}
-				chosenAudioQuality--;
-				chosenAudios.push(audioByLanguage[dubLang][chosenAudioQuality]);
-			}
-		}
-		if (chosenAudios.length === 0 && audioEnabled) {
-			console.error(`Chosen audio language(s) does not exist for episode ${selectedEpisode.episodeInformation.episodeNumber}`);
-			return undefined;
-		}
-
-		const videoLanguage = chosenAudios[0]?.language ?? audios[0]?.language ?? langsData.languages.find((lang) => lang.code === options.dubLang[0]);
-		if (videoEnabled && !options.dryRun && !videoLanguage) {
-			console.error('No language for selected video.');
-			return undefined;
-		}
+		const chosenAudios = audioEnabled ? pickHidiveDubs(audios, options) : [];
+		if (!chosenAudios) return undefined;
+		const requestedLanguage = langsData.languages.find((lang) => lang.code === options.dubLang?.[0]);
+		const videoLanguage = chosenAudios[0]?.language ?? requestedLanguage ?? audios[0]?.language ?? langsData.findLang('und');
 		const qualityLines = [];
 		if (pass?.role !== 'audio') qualityLines.push(`Video: ${chosenVideoSegments.resolutionText}`);
 		if (pass?.role !== 'video' && chosenAudios.length) qualityLines.push(`Audio: ${chosenAudios[0].resolutionText}`);
@@ -1772,24 +2081,38 @@ export default class Hidive implements ServiceClass {
 
 		const fileName = pass?.fileName || parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 
-		const videoProtection = videoEnabled ? chosenVideoSegments : undefined;
-		const audioProtection = audioEnabled ? chosenAudios[0] : undefined;
-		const widevineInit = videoProtection?.pssh_wvd ?? audioProtection?.pssh_wvd;
-		const playreadyInit = videoProtection?.pssh_prd ?? audioProtection?.pssh_prd;
-		if (widevineInit && cdm === 'widevine') {
-			encryptionKeys = await getKeysWVD(widevineInit, 'https://shield-drm.imggaming.com/api/v2/license', {
+		const hasProtection = (track: PlaylistItem) => track.protected || track.pssh_wvd || track.pssh_prd;
+		const trackInit = (track: PlaylistItem) => (cdm === 'widevine' ? track.pssh_wvd : track.pssh_prd);
+		const licenses = new Map<string, KeyContainer[]>();
+		const selectedTracks = [...(videoEnabled ? [chosenVideoSegments] : []), ...(audioEnabled ? chosenAudios : [])];
+		for (const track of selectedTracks.filter(hasProtection)) {
+			const pssh = trackInit(track);
+			if (!pssh || !isHidiveHeaderCredential(selectedEpisode.jwtToken)) {
+				console.error('HIDIVE license failed: the selected track is missing compatible license metadata.');
+				return undefined;
+			}
+			// Reuse a license only within this owner's playback response and for identical initialization data.
+			if (licenses.has(pssh)) continue;
+			const headers = {
 				...clientHeaders(owner),
 				Authorization: `Bearer ${selectedEpisode.jwtToken}`,
-				'X-Drm-Info': 'eyJzeXN0ZW0iOiJjb20ud2lkZXZpbmUuYWxwaGEifQ=='
-			});
-		}
-
-		if (playreadyInit && cdm === 'playready') {
-			encryptionKeys = await getKeysPRD(playreadyInit, 'https://shield-drm.imggaming.com/api/v2/license', {
-				...clientHeaders(owner),
-				Authorization: `Bearer ${selectedEpisode.jwtToken}`,
-				'X-Drm-Info': 'eyJzeXN0ZW0iOiJjb20ubWljcm9zb2Z0LnBsYXlyZWFkeSJ9'
-			});
+				'X-Drm-Info': cdm === 'widevine' ? 'eyJzeXN0ZW0iOiJjb20ud2lkZXZpbmUuYWxwaGEifQ==' : 'eyJzeXN0ZW0iOiJjb20ubWljcm9zb2Z0LnBsYXlyZWFkeSJ9'
+			};
+			let failure = 'the license contained no usable keys';
+			let encryptionKeys: KeyContainer[] = [];
+			try {
+				const keys = await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, hidiveLicenseUrl, headers, (reason) => {
+					failure = reason;
+				});
+				encryptionKeys = keys.filter((key) => key?.kid && key.key);
+			} catch {
+				failure = 'the CDM could not process the license';
+			}
+			if (!encryptionKeys.length) {
+				console.error(`HIDIVE license failed: ${failure}.`);
+				return undefined;
+			}
+			licenses.set(pssh, encryptionKeys);
 		}
 
 		if (videoEnabled) {
@@ -1833,12 +2156,9 @@ export default class Hidive implements ServiceClass {
 				console.error(`DL Stats: ${JSON.stringify(videoDownload.parts)}\n`);
 				dlFailed = true;
 			} else {
-				if (chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd) {
+				if (hasProtection(chosenVideoSegments)) {
+					const encryptionKeys = licenses.get(trackInit(chosenVideoSegments)!)!;
 					console.info('Decryption Needed, attempting to decrypt');
-					if (encryptionKeys.length == 0) {
-						console.error('Failed to get encryption keys');
-						return undefined;
-					}
 					if (this.cfg.bin.mp4decrypt || this.cfg.bin.shaka) {
 						let commandBase = `--show-progress ${encryptionKeys.map((kb) => `--key ${kb.kid}:${kb.key}`).join(' ')} `;
 						let commandVideo = commandBase + `"${tempTsFile}.video.enc.m4s" "${tempTsFile}.video.m4s"`;
@@ -1877,8 +2197,12 @@ export default class Hidive implements ServiceClass {
 							});
 						}
 					} else {
-						console.warn('mp4decrypt/shaka not found, files need decryption. Decryption Keys:', encryptionKeys);
+						console.error('mp4decrypt/shaka not found, files need decryption.');
+						return undefined;
 					}
+				} else {
+					fs.renameSync(`${tempTsFile}.video.enc.m4s`, `${tsFile}.video.m4s`);
+					files.push({ type: 'Video', path: `${tsFile}.video.m4s`, lang: videoLanguage!, isPrimary: true });
 				}
 			}
 		} else if (!pass) {
@@ -1886,15 +2210,18 @@ export default class Hidive implements ServiceClass {
 		}
 
 		if (audioEnabled) {
-			for (const audio of chosenAudios) {
-				const chosenAudioSegments = audio;
+			for (const chosenAudioSegments of chosenAudios) {
+				const language = chosenAudioSegments.language;
+				const audioName = chosenAudios.some((other) => other !== chosenAudioSegments && other.language.name === language.name)
+					? `${language.name}.${language.cr_locale || language.locale}`
+					: language.name;
 				//Download Audio (if available)
 				logStreamParts('audio', chosenAudioSegments.segments.length, options.partsize);
-				const tempFile = parseFileName(`temp-${selectedEpisode.id}.${chosenAudioSegments.language.name}`, variables, options.numbers, options.override).join(path.sep);
+				const tempFile = parseFileName(`temp-${selectedEpisode.id}.${audioName}`, variables, options.numbers, options.override).join(path.sep);
 				const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
 				const outFile = pass?.fileName
-					? fileName + '.' + chosenAudioSegments.language.name
-					: parseFileName(options.fileName + '.' + chosenAudioSegments.language.name, variables, options.numbers, options.override).join(path.sep);
+					? fileName + '.' + audioName
+					: parseFileName(options.fileName + '.' + audioName, variables, options.numbers, options.override).join(path.sep);
 				const tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 				const dirName = path.dirname(tsFile);
 				if (!fs.existsSync(dirName)) {
@@ -1932,12 +2259,9 @@ export default class Hidive implements ServiceClass {
 					dlFailed = true;
 					continue;
 				}
-				if (chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd) {
+				if (hasProtection(chosenAudioSegments)) {
+					const encryptionKeys = licenses.get(trackInit(chosenAudioSegments)!)!;
 					console.info('Decryption Needed, attempting to decrypt');
-					if (encryptionKeys.length == 0) {
-						console.error('Failed to get encryption keys');
-						return undefined;
-					}
 					if (this.cfg.bin.mp4decrypt || this.cfg.bin.shaka) {
 						let commandBase = `--show-progress ${encryptionKeys.map((kb) => `--key ${kb.kid}:${kb.key}`).join(' ')} `;
 						let commandAudio = commandBase + `"${tempTsFile}.audio.enc.m4s" "${tempTsFile}.audio.m4s"`;
@@ -1976,8 +2300,12 @@ export default class Hidive implements ServiceClass {
 							console.info('Decryption done for audio');
 						}
 					} else {
-						console.warn('mp4decrypt not found, files need decryption. Decryption Keys:', encryptionKeys);
+						console.error('mp4decrypt/shaka not found, files need decryption.');
+						return undefined;
 					}
+				} else {
+					fs.renameSync(`${tempTsFile}.audio.enc.m4s`, `${tsFile}.audio.m4s`);
+					files.push({ type: 'Audio', path: `${tsFile}.audio.m4s`, lang: chosenAudioSegments.language, isPrimary: chosenAudioSegments.default });
 				}
 			}
 		} else if (!pass) {
@@ -2003,7 +2331,7 @@ export default class Hidive implements ServiceClass {
 						continue;
 					}
 					const sxData: Partial<sxItem> = {};
-					sxData.file = langsData.subsFile(fileName as string, subIndex + '', subLang, false, options.ccTag);
+					sxData.file = langsData.subsFile(fileName as string, subIndex + '', subLang, false, options.ccTag, false, options.noASSConv ? 'vtt' : 'ass');
 					if (path.isAbsolute(sxData.file)) {
 						sxData.path = sxData.file;
 					} else {
@@ -2061,9 +2389,8 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async muxStreams(data: DownloadedMedia[], options: Record<any, any>, inverseTrackOrder: boolean = true): Promise<boolean> {
-		this.cfg.bin = await yamlCfg.loadBinCfg();
-		let hasAudioStreams = false;
-		if (options.novids || data.filter((a) => a.type === 'Video').length === 0) {
+		const videoTracks = data.filter((item) => item.type === 'Video');
+		if (options.novids || !videoTracks.length) {
 			console.info('Skip muxing since no vids are downloaded');
 			return true;
 		}
@@ -2071,65 +2398,21 @@ export default class Hidive implements ServiceClass {
 			console.info('Skip muxing since some subtitles failed to download');
 			return true;
 		}
-		if (data.some((a) => a.type === 'Audio')) {
-			hasAudioStreams = true;
-		}
+		this.cfg.bin = await yamlCfg.loadBinCfg();
+		const audioTracks = data.filter((item) => item.type === 'Audio');
+		const subtitleTracks = options.skipSubMux ? [] : data.filter((item) => item.type === 'Subtitle');
 		const merger = new Merger({
-			onlyVid: hasAudioStreams
-				? data
-						.filter((a) => a.type === 'Video')
-						.map((a): MergerInput => {
-							if (a.type === 'Subtitle') throw new Error('Never');
-							return {
-								lang: a.lang,
-								path: a.path
-							};
-						})
-				: [],
+			onlyVid: videoTracks.map((track): MergerInput => ({ lang: track.lang, path: track.path })),
 			skipSubMux: options.skipSubMux,
 			inverseTrackOrder: inverseTrackOrder,
 			keepAllVideos: options.keepAllVideos,
-			onlyAudio: hasAudioStreams
-				? data
-						.filter((a) => a.type === 'Audio')
-						.map((a): MergerInput => {
-							if (a.type === 'Subtitle') throw new Error('Never');
-							return {
-								lang: a.lang,
-								path: a.path
-							};
-						})
-				: [],
+			onlyAudio: audioTracks.map((track): MergerInput => ({ lang: track.lang, path: track.path })),
 			output: `${options.output}.${options.mp4 ? 'mp4' : 'mkv'}`,
-			subtitles: data
-				.filter((a) => a.type === 'Subtitle')
-				.map((a): SubtitleInput => {
-					if (a.type === 'Video') throw new Error('Never');
-					if (a.type === 'Audio') throw new Error('Never');
-					return {
-						file: a.path,
-						language: a.language,
-						closedCaption: a.cc
-					};
-				}),
-			simul: data
-				.filter((a) => a.type === 'Video')
-				.map((a): boolean => {
-					if (a.type === 'Subtitle') throw new Error('Never');
-					return !a.uncut as boolean;
-				})[0],
-			fonts: Merger.makeFontsList(this.cfg.dir.fonts, data.filter((a) => a.type === 'Subtitle') as sxItem[]),
-			videoAndAudio: hasAudioStreams
-				? []
-				: data
-						.filter((a) => a.type === 'Video')
-						.map((a): MergerInput => {
-							if (a.type === 'Subtitle') throw new Error('Never');
-							return {
-								lang: a.lang,
-								path: a.path
-							};
-						}),
+			subtitles: subtitleTracks.map((track): SubtitleInput => ({ file: track.path, language: track.language, closedCaption: track.cc })),
+			simul: !videoTracks[0].uncut,
+			fonts: !options.mp4 && subtitleTracks.length ? Merger.makeFontsList(this.cfg.dir.fonts, subtitleTracks as sxItem[]) : [],
+			videoAndAudio: [],
+			trackOrder: { languages: audioTracks.map((track) => track.lang), allDubs: false, noaudio: !!options.noaudio },
 			videoTitle: options.videoTitle,
 			options: {
 				ffmpeg: options.ffmpegOptions,

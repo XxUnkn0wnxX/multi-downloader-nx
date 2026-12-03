@@ -30,6 +30,7 @@ type Segment = {
 export type PlaylistItem = {
 	pssh_wvd?: string;
 	pssh_prd?: string;
+	protected?: boolean;
 	bandwidth: number;
 	segments: Segment[];
 };
@@ -76,6 +77,36 @@ function extractPSSH(manifest: string, schemeIdUri: string, psshTagNames: string
 		}
 	}
 	return null;
+}
+
+type TrackProtection = Pick<PlaylistItem, 'pssh_wvd' | 'pssh_prd' | 'protected'>;
+
+function representationProtection(manifest: string) {
+	const children = (node: Element, name: string) =>
+		Array.from(node.childNodes).filter((child): child is Element => child.nodeType === 1 && (child as Element).localName === name);
+	const doc = new DOMParser().parseFromString(manifest, 'application/xml');
+	const protection = new Map<string, TrackProtection>();
+	for (const adaptation of Array.from(doc.getElementsByTagNameNS('*', 'AdaptationSet'))) {
+		for (const representation of children(adaptation, 'Representation')) {
+			const systems = [...children(adaptation, 'ContentProtection'), ...children(representation, 'ContentProtection')];
+			const entry: TrackProtection = {};
+			for (const system of systems) {
+				entry.protected = true;
+				const scheme = system.getAttribute('schemeIdUri')?.toLowerCase();
+				const pssh = children(system, 'pssh')[0]?.textContent?.trim();
+				if (scheme === 'urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed') entry.pssh_wvd = pssh;
+				if (scheme === 'urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95') entry.pssh_prd = pssh || children(system, 'pro')[0]?.textContent?.trim();
+			}
+			const id = representation.getAttribute('id') ?? adaptation.getAttribute('id') ?? '';
+			const prior = protection.get(id);
+			// The playlist parser identifies representations by ID. Refuse ambiguous protection on reused IDs.
+			if (prior && (prior.protected !== entry.protected || prior.pssh_wvd !== entry.pssh_wvd || prior.pssh_prd !== entry.pssh_prd)) {
+				throw new Error('Conflicting protection for a DASH representation');
+			}
+			protection.set(id, entry);
+		}
+	}
+	return protection;
 }
 
 type TrackSelection =
@@ -197,6 +228,7 @@ export async function parse(
 		audioOnly?: boolean;
 		manifestUrl?: string;
 		noNetwork?: boolean;
+		preserveTrackProtection?: boolean;
 		onSkipped?: (reason: string) => void;
 		selection?: TrackSelection;
 		userAgent?: string;
@@ -212,9 +244,10 @@ export async function parse(
 		? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
 		: mpdParse(manifest);
 	const ret: MPDParsed = {};
+	const trackProtection = parseOptions.preserveTrackProtection ? representationProtection(manifest) : undefined;
 
 	// Audio Loop
-	for (const item of parseOptions.videoOnly || parseOptions.selection?.kind === 'video' ? [] : Object.values(parsed.mediaGroups.AUDIO.audio)) {
+	for (const item of parseOptions.videoOnly || parseOptions.selection?.kind === 'video' ? [] : Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {})) {
 		for (const playlist of item.playlists) {
 			const host = new URL(playlist.resolvedUri).hostname;
 			if (!Object.prototype.hasOwnProperty.call(ret, host)) ret[host] = { audio: [], video: [] };
@@ -283,6 +316,11 @@ export async function parse(
 					};
 				})
 			};
+			if (trackProtection) {
+				Object.assign(pItem, trackProtection.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
+				ret[host].audio.push(pItem);
+				continue;
+			}
 
 			const playreadyPssh = extractPSSH(manifest, 'urn:uuid:9A04F079-9840-4286-AB92-E65BE0885F95', ['cenc:pssh', 'mspr:pro']);
 
@@ -362,6 +400,11 @@ export async function parse(
 				};
 			})
 		};
+		if (trackProtection) {
+			Object.assign(pItem, trackProtection.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
+			ret[host].video.push(pItem);
+			continue;
+		}
 
 		const playreadyPssh =
 			(parseOptions.videoOnly && playlist.contentProtection?.['com.microsoft.playready']?.pssh

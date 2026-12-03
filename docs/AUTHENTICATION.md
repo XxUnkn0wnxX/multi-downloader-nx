@@ -236,7 +236,7 @@ Select a viewing profile if HIDIVE asks. The window closes automatically once An
 
 Run `anidl --service hidive --device android` to open the AniDL sign-in window. Enter your HIDIVE email and password, then choose a viewing profile if prompted. Enter the profile PIN if HIDIVE requires one. AniDL closes the window after verifying and saving the Android session. The phone session retains its selected viewing profile and any device ID HIDIVE returns. It renews at `POST https://hidive.api.onvesper.com/api/v2/token/refresh` with the phone app key.
 
-Use `--vstream android` for video or `--astream android` for audio on the V4 playback path. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
+Use `--vstream android` for video or `--astream android` for audio. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
 
 ```sh
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android --dry-run
@@ -259,6 +259,8 @@ anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astr
 In an `endpoints-update` build, run `--service hidive --check-auth` to check your saved sessions. Add `--nosess` to see how the command behaves with empty slots. AniDL checks API, Web, Android phone and Android TV. Each saved sign-in renews with its own credentials and must pass an account profile request. Missing slots report `Not present`, and missing or invalid slots include the command to sign in. The check exits 0 when all four pass and 1 otherwise. A live HTTP 429 stops further online checks.
 
 HIDIVE keeps one API, one Web, one Android phone and one Android TV slot. The most recent successful sign-in replaces its own slot and selects it for status. Checking the saved slots preserves that choice. For media, use `--vstream` and `--astream` to choose `api`, `web`, `android` or `androidtv` independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. A preview or download needs the sign-ins for its selected tracks. If one is missing or invalid, AniDL stops and gives the sign-in command. With only a Web, phone or TV login, select that type for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
+
+Each selected sign-in tries V5 for episode playback and uses V4 as a fallback when the V5 route or DASH source is unavailable. The same saved sign-in owns both attempts.
 
 The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the country HIDIVE reports for the current connection. A country lookup failure leaves this line out and does not invalidate a verified sign-in. Use `--debug` on status or playback to see the saved sign-in type, Web browser or saved viewing profile where available. Status can reuse cached email. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 

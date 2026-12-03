@@ -441,7 +441,7 @@ When AniDL combines a Crunchyroll download, it marks included video, audio and s
 
 Audio follows the `--dubLang` order. With `--allDubs`, available English tracks come first, Japanese second, then other languages by name. Subtitles follow the audio language order, with signs, full subtitles and closed captions grouped in that order for each language. Other subtitle languages follow.
 
-Crunchyroll's automatic default flags take precedence over `defaultAudio` and `defaultSub`. The policy applies to MKV and MP4 output. See [mux flags and track order](fork-changes.md#crunchyroll-mux-flags-and-track-order) for the full behavior.
+Crunchyroll's automatic default flags take precedence over `defaultAudio` and `defaultSub`. The policy applies to MKV and MP4 output. See [mux flags and track order](fork-changes.md#crunchyroll-and-hidive-mux-flags-and-track-order) for the full behavior.
 
 </details>
 

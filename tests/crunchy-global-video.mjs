@@ -2168,10 +2168,10 @@ function resetGlobal(overrides = {}) {
 		assert.equal(observedMerger.onlyVid.length, 1);
 		assert.equal(observedMerger.videoAndAudio.length, 0);
 		assert.deepEqual(
-			Array.from(observedMerger.crunchy.languages, (lang) => lang.code),
+			Array.from(observedMerger.trackOrder.languages, (lang) => lang.code),
 			['jpn', 'eng']
 		);
-		assert.equal(observedMerger.crunchy.noaudio, true);
+		assert.equal(observedMerger.trackOrder.noaudio, true);
 		assert.equal(
 			await service.muxStreams([{ type: 'Video', path: '/synthetic/combined.ts', lang: languageItems[0], layout: 'combined' }], {
 				...mediaOptions,
@@ -2183,7 +2183,7 @@ function resetGlobal(overrides = {}) {
 		);
 		assert.equal(observedMerger.onlyVid.length, 0);
 		assert.equal(observedMerger.videoAndAudio.length, 1);
-		assert.equal(observedMerger.crunchy.allDubs, true);
+		assert.equal(observedMerger.trackOrder.allDubs, true);
 		const regional = { ...languageItems[0], cr_locale: 'en-IN', locale: 'en-IN', name: 'English (India)' };
 		assert.equal(
 			await service.muxStreams(
