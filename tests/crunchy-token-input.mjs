@@ -4423,7 +4423,7 @@ try {
 					if (id === './package.json') return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 					if (id === './modules/module.account-display') return accountDisplay;
 					if (id === './modules/module.fork-display') return forkDisplay;
-					if (id === './modules/module.args') return { cliServices: ['crunchy', 'hidive', 'adn'] };
+					if (id === './modules/module.args') return { cliServices: ['crunchy', 'hidive', 'adn'], groupedDefaultConflicts: () => [] };
 					if (id === './modules/module.app-args')
 						return {
 							appArgv: () => scenario.argv,

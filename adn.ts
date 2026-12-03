@@ -66,7 +66,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 	constructor(private debug = false) {
 		this.cfg = yamlCfg.loadCfg();
 		this.token = yamlCfg.loadADNToken();
-		this.req = new reqModule.Req();
+		this.req = new reqModule.Req(false, 'adn');
 		this.locale = 'fr';
 	}
 
@@ -802,6 +802,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 								fs.mkdirSync(dirName, { recursive: true });
 							}
 							const dlStreamByPl = await new streamdl({
+								request: this.req,
 								output: `${tsFile}.ts`,
 								timeout: options.timeout,
 								m3u8json: chunkPlaylist,

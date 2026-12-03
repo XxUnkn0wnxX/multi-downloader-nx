@@ -2,7 +2,7 @@
 import './modules/module.crunchy-phone-runtime';
 import packageJson from './package.json';
 import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
-import { cliServices } from './modules/module.args';
+import { cliServices, groupedDefaultConflicts } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
 import { claimServiceInstance } from './modules/module.service-instance';
 
@@ -12,6 +12,12 @@ import { claimServiceInstance } from './modules/module.service-instance';
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];
 	if (raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
+		const { prepareCliDefaults } = await import('./modules/module.cfg-loader');
+		try {
+			prepareCliDefaults();
+		} catch {
+			process.exitCode = 1;
+		}
 		if (!raw.length || raw.some((arg) => helpFlags.includes(arg))) {
 			const { getCommander } = await import('./modules/module.app-args');
 			getCommander({}, false).outputHelp();
@@ -53,16 +59,40 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		process.exitCode = 1;
 		return;
 	}
-	const cliDefaults = yamlCfg.loadCliCfg();
+	let cliDefaults: ReturnType<typeof yamlCfg.loadCliCfg>;
+	try {
+		cliDefaults = yamlCfg.loadCliCfg();
+	} catch {
+		process.exitCode = 1;
+		if (raw.some((arg) => helpFlags.includes(arg))) {
+			const { getCommander } = await import('./modules/module.app-args');
+			const help = getCommander({}, false, false, selectedService);
+			help.setOptionValue('service', selectedService);
+			help.outputHelp();
+		}
+		return;
+	}
+	const conflicts = groupedDefaultConflicts(cliDefaults);
+	if (conflicts.length) console.warn(`CLI config duplicates global defaults in ${conflicts.join(', ')}. Provider settings take precedence.`);
 	const argv = appArgv(cliDefaults);
 	if (argv.nosess) yamlCfg.ignoreSavedProviderSessions();
 	const authDecision = crunchyCliAuthDecision(argv);
-	if (argv.service === 'crunchy' && (status === 'valid' || authStatus === 'valid' || authDecision.kind === 'continue') && yamlCfg.isCRDeviceSignInPending()) {
+	if (argv.service === 'crunchy' && (argv.checklangs || status === 'valid' || authStatus === 'valid' || authDecision.kind === 'continue') && yamlCfg.isCRDeviceSignInPending()) {
 		console.error('A Crunchyroll device sign-in is in progress. Finish it or press Ctrl-C in its terminal, then try again.');
 		process.exitCode = 1;
 		return;
 	}
 	if (status === 'valid' || authStatus === 'valid') {
+		const service = argv.service === 'hidive' ? new (await import('./hidive')).default(false, true) : new (await import('./crunchy')).default(false, recoveryBudget, true);
+		if (!(await service.cli())) process.exitCode = 1;
+		return;
+	}
+	if (argv.checklangs) {
+		if (argv.all && argv.but) {
+			console.error('--all and --but exclude each other!');
+			process.exitCode = 1;
+			return;
+		}
 		const service = argv.service === 'hidive' ? new (await import('./hidive')).default(false, true) : new (await import('./crunchy')).default(false, recoveryBudget, true);
 		if (!(await service.cli())) process.exitCode = 1;
 		return;

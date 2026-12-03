@@ -106,7 +106,22 @@ export type ConfigObject = {
 	gui: GUIConfig;
 };
 
-export const loadCliCfg = (): ConfigObject['cli'] => loadYamlCfgFile<ConfigObject['cli']>(cliCfgFile) ?? {};
+export const prepareCliDefaults = (): void => {
+	// Load lazily so unrelated config readers do not initialize CLI defaults.
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const { prepareCliDefaultsAt } = require('./module.cli-config-migration') as typeof import('./module.cli-config-migration');
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const { legacyConfigDestination } = require('./module.args') as typeof import('./module.args');
+	prepareCliDefaultsAt(cliCfgFile, { destination: legacyConfigDestination, acquireLock: acquireOwnerLock, releaseLock: releaseOwnerLock }, (file, result, failed) => {
+		if (failed) console.error(`Could not auto-migrate ${path.basename(file)}. Review the file's YAML, groups and filesystem permissions.`);
+		else if (result) console.info(`CLI defaults migrated: ${path.basename(result.file)} (backup: ${path.basename(result.backup)})`);
+	});
+};
+
+export const loadCliCfg = (): ConfigObject['cli'] => {
+	prepareCliDefaults();
+	return loadYamlCfgFile<ConfigObject['cli']>(cliCfgFile) ?? {};
+};
 
 const loadCfg = (readOnly = false): ConfigObject => {
 	// load cfgs

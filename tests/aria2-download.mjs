@@ -179,6 +179,36 @@ try {
 	for (const invalid of ['file:///test', 'https://user:pass@media.example.invalid/a', `${uri(0)}\n  out=unsafe`, `${uri(0)}\t${uri(1)}`]) {
 		assert.equal(aria2.isAria2Url(invalid), false);
 	}
+	const scopedRequests = [];
+	const proxied = {
+		argv: { proxyAll: true },
+		async getData(target, options) {
+			scopedRequests.push({ target, headers: options.headers });
+			return { ok: true, res: new Response(body(target)) };
+		}
+	};
+	const direct = {
+		argv: { proxyAll: false },
+		async getData() {
+			throw new Error('An aria2-eligible transfer should not use the native client');
+		}
+	};
+	const jobCount = jobs.length;
+	const nativeCount = nativeRequests.length;
+	const [proxiedResult, directResult] = await Promise.all([
+		download(path.join(work, 'provider-proxy.m4s'), { request: proxied, userAgent: 'proxy-fixture' }),
+		download(path.join(work, 'provider-direct.m4s'), { request: direct, userAgent: 'direct-fixture' })
+	]);
+	assert.equal(proxiedResult.ok, true);
+	assert.equal(directResult.ok, true);
+	assert.equal(scopedRequests.length, 6, 'proxied provider sends initialization and media through its own request');
+	assert(scopedRequests.every(({ headers }) => headers['User-Agent'] === 'proxy-fixture'));
+	assert.equal(nativeRequests.length, nativeCount, 'the shared request client is not used');
+	assert(
+		jobs.slice(jobCount).every(({ args }) => args.includes('--user-agent=direct-fixture')),
+		'only the direct provider may use aria2'
+	);
+	jobs.length = jobCount;
 	const track = path.join(work, 'track.m4s');
 	failOn = '/4';
 	assert.equal((await download(track, { userAgent: suppliedUserAgent })).ok, false);

@@ -7,7 +7,7 @@ import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { format } from 'node:util';
 import output from 'node:console';
-import { fileURLToPath, URL } from 'node:url';
+import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { Response } from 'undici';
@@ -32,7 +32,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	const saves = [];
 	const waits = [];
 	const fakeConsole = Object.fromEntries(
-		['info', 'warn', 'error', 'debug'].map((name) => [
+		['log', 'info', 'warn', 'error', 'debug'].map((name) => [
 			name,
 			(...args) =>
 				logs.push(
@@ -80,7 +80,17 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	const module = { exports };
 	vm.runInNewContext(
 		code,
-		{ exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal },
+		{
+			exports,
+			module,
+			require: (id) => stubs[id] ?? {},
+			process,
+			Buffer,
+			URL,
+			URLSearchParams,
+			AbortController: globalThis.AbortController,
+			AbortSignal: globalThis.AbortSignal
+		},
 		{ filename: 'hidive.ts' }
 	);
 	return { service: new module.exports.default(true), logs, requests, saves, waits, cliOptions, stubs };
@@ -100,6 +110,113 @@ const init = '/v1/init/';
 const season = '/v4/example';
 const location = '/v3/i18n/country-codes';
 const country = (callerCountryCode) => success({ callerCountryCode, countryCodes: ['AU', 'NZ'] });
+
+{
+	const hit = (id, name, seasonsCount, type = 'VOD_SERIES') => ({ id, name, type, seasonsCount });
+	const hitPage = () =>
+		success({
+			results: [
+				{ hits: [hit(501, 'Fixture episode', 0, 'VOD_VIDEO')] },
+				{ hits: [hit(101, 'Two seasons', 2), hit(102, 'Missing', 1), hit(103, 'Partial', 2), hit(101, 'Repeat hit', 2), hit(104, 'Different series response', 1)] }
+			]
+		});
+	const page = (id, seasons, moreDataAvailable = false, lastSeen = 0) => success({ id, seasons, paging: { moreDataAvailable, lastSeen } });
+	const first = { id: 201, title: 'First season' };
+	const second = { id: 202, seasonNumber: 2 };
+	const allHits = ['101', '102', '103', '101', '104'];
+	const guestToken = { authorisationToken: 'synthetic-catalogue-guest' };
+	const f = fixture(
+		key,
+		[
+			hitPage(),
+			success(guestToken, 201),
+			page(101, [first], true, 201),
+			page(101, [first, second]),
+			failure(404),
+			page(103, [{ id: 204, title: 'Verified partial season' }], true, 204),
+			page(103, [], true, 204),
+			page(999, [{ id: 205, title: 'Wrong parent' }])
+		],
+		{}
+	);
+	Object.assign(f.cliOptions, { checkStatus: false, dryRun: true, search: 'Fixture search', page: 2 });
+	await f.service.cli();
+	const [algolia, ...metadata] = f.requests;
+	assert.match(algolia.url, /\.algolia\.net\//);
+	assert.equal(algolia.headers.Authorization, undefined);
+	assert(JSON.parse(algolia.body).requests.every(({ params }) => new URLSearchParams(params).get('page') === '1'));
+	const facets = ({ body }) => JSON.parse(body).requests.map(({ params }) => JSON.parse(new URLSearchParams(params).get('facetFilters'))[0]);
+	assert.deepEqual(facets(algolia), ['type:LIVE_EVENT', 'type:VOD_VIDEO', 'type:VOD_PLAYLIST', 'type:VOD_SERIES']);
+	assert.deepEqual(
+		metadata.map(({ url }) => url.slice(apiBase.length)),
+		[
+			guest,
+			'/v4/series/101?rpp=20',
+			'/v4/series/101?rpp=20&lastSeen=201',
+			'/v4/series/102?rpp=20',
+			'/v4/series/103?rpp=20',
+			'/v4/series/103?rpp=20&lastSeen=204',
+			'/v4/series/104?rpp=20'
+		]
+	);
+	assert.equal(metadata[0].method, 'POST');
+	assert.equal(metadata[0].headers.Authorization, undefined);
+	assert(
+		metadata.every(({ useProxy }) => !useProxy),
+		'all catalogue requests follow the search proxy policy'
+	);
+	assert(metadata.slice(1).every(({ method, headers }) => method === 'GET' && headers.Authorization === 'Bearer synthetic-catalogue-guest'));
+	assert(f.logs.some((line) => line.startsWith('[E.501]')));
+	assert(f.logs.some((line) => line.startsWith('[Z.101]')));
+	assert.equal(f.logs.filter((line) => line === '  [S.201] First season').length, 2);
+	assert(f.logs.includes('  [S.202] Season 2'));
+	assert(f.logs.includes('  [S.204] Verified partial season'));
+	assert(f.logs.includes('  Season list incomplete.'));
+	assert.equal(f.logs.filter((line) => line === '  Season IDs unavailable.').length, 2);
+	assert(!f.logs.some((line) => line.includes('[S.205]')));
+	assert.equal(f.saves.length, 0);
+
+	const gui = fixture(key, [hitPage()], {});
+	const compact = await gui.service.doSearch({ search: 'Fixture search' });
+	assert.deepEqual(
+		Array.from(compact.value, (item) => item.id),
+		allHits
+	);
+	assert.equal(gui.requests.length, 1, 'GUI search keeps series-only results without metadata lookups');
+	assert.deepEqual(facets(gui.requests[0]), facets(algolia));
+	assert(!gui.logs.some((line) => line.startsWith('  [S.')));
+	for (const [type, facet] of [
+		['video', 'VOD_VIDEO'],
+		['playlist', 'VOD_PLAYLIST'],
+		['live_event', 'LIVE_EVENT'],
+		['series', 'VOD_SERIES']
+	]) {
+		const responses = [success({ results: [{ hits: [hit(501, 'Fixture hit', 0, facet)] }] })];
+		if (type === 'series') responses.push(success(guestToken, 201), page(501, [first]));
+		const filtered = fixture(key, responses, {});
+		assert.equal((await filtered.service.doSearch({ search: 'Title & test', 'search-type': type }, true)).isOk, true);
+		assert.equal(filtered.requests.length, type === 'series' ? 3 : 1);
+		assert.deepEqual(facets(filtered.requests[0]), ['type:' + facet]);
+		assert.equal(new URLSearchParams(JSON.parse(filtered.requests[0].body).requests[0].params).get('query'), 'Title & test');
+	}
+	const invalid = fixture(key, [], {});
+	assert.equal((await invalid.service.doSearch({ search: 'Invalid', 'search-type': 'movie_listing' }, true)).isOk, false);
+	assert.equal(invalid.requests.length, 0);
+
+	const limited = fixture(key, [hitPage(), success(guestToken, 201), page(101, [first], true, 201), failure(429)], {});
+	const partial = await limited.service.doSearch({ search: 'Fixture search' }, true);
+	assert.deepEqual(
+		Array.from(partial.value, (item) => item.id),
+		allHits
+	);
+	assert.deepEqual(
+		limited.requests.slice(1).map(({ url }) => url.slice(apiBase.length)),
+		[guest, '/v4/series/101?rpp=20', '/v4/series/101?rpp=20&lastSeen=201']
+	);
+	assert(limited.logs.includes('  [S.201] First season'));
+	assert(limited.logs.includes('  Season list incomplete.'));
+	assert.equal(limited.saves.length, 0);
+}
 
 {
 	const api = { auth_type: 'api', authorisationToken: 'fixture-api-start', refreshToken: 'fixture-api-refresh' };

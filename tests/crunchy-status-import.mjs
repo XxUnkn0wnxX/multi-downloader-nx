@@ -121,7 +121,7 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 		}
 		load(path.join(root, 'index.ts'));
 		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(fakeProcess.exitCode ?? 0, exitCode);
+		assert.equal(fakeProcess.exitCode ?? 0, exitCode, [...messages, exitFailure?.stack].filter(Boolean).join('\n'));
 		if (exitFailure) assert.equal(exitFailure.message, `fixture exit ${exitCode}`);
 		assert.equal(process.exitCode, originalExitCode, 'the fixture must not mutate the real process exit code');
 		assert.equal(requests, 0);

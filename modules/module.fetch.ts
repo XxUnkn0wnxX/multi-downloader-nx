@@ -120,9 +120,9 @@ export class Req {
 	private debug: boolean;
 	public argv: typeof argvC;
 
-	constructor(readOnly = false) {
+	constructor(readOnly = false, service?: 'crunchy' | 'hidive' | 'adn') {
 		const cfg = yamlCfg.loadCfg(readOnly);
-		this.argv = yargs.appArgv(cfg.cli, process.env.isGUI ? true : false);
+		this.argv = yargs.appArgv(cfg.cli, process.env.isGUI === 'true', service);
 		this.debug = this.argv.debug ?? false;
 	}
 	get experimentalHttpTrace(): boolean {

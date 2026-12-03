@@ -94,6 +94,9 @@ token.yml
 *_profile.yml
 *_sess.yml
 *.user.yml
+cli-defaults*.yml.legacy*.bak
+cli-defaults*.yml.migration.lock*
+.cli-defaults*.yml.*.migration.tmp
 crunchyendpoints
 docker-compose.yml
 

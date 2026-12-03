@@ -262,10 +262,10 @@ The most recent successful sign-in becomes active for status and replaces only i
 
 | Streaming track | CLI option | Setting in `cli-defaults.yml` | Default |
 | --- | --- | --- | --- |
-| Video | `--vstream` | `hd-vstream` | `api` |
-| Audio | `--astream` | `hd-astream` | `api` |
+| Video | `--vstream` | `vstream` under `hidive:` | `api` |
+| Audio | `--astream` | `astream` under `hidive:` | `api` |
 
-Each track accepts `api`, `web`, `android` or `androidtv`. If you have only one sign-in, select it for both tracks. If you mix two sign-ins, both must belong to the same account. A missing or invalid selection stops the preview or download and prints the sign-in command. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename them to the settings above. [HIDIVE streaming examples](GET-STARTED.md#hidive-streaming)
+Each track accepts `api`, `web`, `android` or `androidtv`. If you have only one sign-in, select it for both tracks. If you mix two sign-ins, both must belong to the same account. A missing or invalid selection stops the preview or download and prints the sign-in command. Flat defaults migrate older `hd-vstream` and `hd-astream` keys to `hidive:`. If your file already has a group, move any remaining top-level settings into `hidive:` yourself. [HIDIVE streaming examples](GET-STARTED.md#hidive-streaming) · [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths)
 
 For streaming, each selected sign-in tries V5 first and uses V4 as a fallback when the V5 route or DASH source is unavailable. The same saved sign-in owns both attempts. With `--offline-lic`, AniDL uses the saved Android phone sign-in for both tracks regardless of your stream settings. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
 

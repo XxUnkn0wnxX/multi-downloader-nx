@@ -33,11 +33,15 @@ The compiled CLI defaults to `lib/config/` for settings and saved sign-ins and `
 - **Linux and macOS** — `export contentDirectory="$HOME/anidl-data"`
 - **Windows Command Prompt** — `set "contentDirectory=%USERPROFILE%\anidl-data"`
 
+Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` in the active config folder, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use an isolated `contentDirectory` to exercise migration without modifying your own defaults. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
+
 The build stages the [bundled subtitle fonts](../fonts/README.md) in `lib/fonts/`. If you set `contentDirectory`, copy the bundled fonts into its `fonts/` subfolder, or point the `fonts` setting in its `config/dir-path.yml` at a folder containing the catalog files. If you have `dir-path.user.yml`, edit that file instead.
 
 Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `./aniDL` in the user guides. Keep the same service and options. Platform-specific packaging commands are listed in [package.json](../package.json).
 
 ## Check a change
+
+The fork’s release target is the CLI. When a shared change touches GUI code, run focused compatibility fixtures for the affected call paths. Full desktop GUI testing is outside this fork’s release scope.
 
 Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 

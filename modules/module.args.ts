@@ -33,7 +33,8 @@ export type TAppArg<T extends boolean | string | number | unknown[], K = any> = 
 	alias?: string;
 	describe: string;
 	sharedHelp?: string;
-	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; configKey?: string; default?: string }>>;
+	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; default?: string }>>;
+	providerConfig?: boolean;
 	docDescribe: true | string; // true means use describe for the docs
 	defaultLabel?: string;
 	default?:
@@ -113,9 +114,20 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'search-type',
 		describe: 'Search by type',
-		docDescribe: 'Search only for type of anime listings (e.g. episodes, series)',
+		sharedHelp: 'Filter HIDIVE search (all, series, video, playlist or live_event). Defaults to all.',
+		docDescribe: 'Search only the selected Crunchyroll category. Set the default in the crunchyroll block of the CLI config.',
 		group: 'search',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
+		providerConfig: true,
+		serviceDocs: {
+			hidive: {
+				usage: '${type}',
+				choices: ['all', 'series', 'video', 'playlist', 'live_event'],
+				default: 'all',
+				description:
+					'Filter HIDIVE search to series, videos (episodes and movies), playlists or live events. Use all to search the four categories. Set the default in the hidive block of the CLI config.'
+			}
+		},
 		type: 'string',
 		usage: '${type}',
 		choices: ['', 'top_results', 'series', 'movie_listing', 'episode'],
@@ -249,7 +261,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			default: 0
 		},
 		docDescribe:
-			'Use the listed quality number. The default is 0 for the maximum quality. Set q in cli-defaults.yml to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.',
+			'Use the listed quality number. The default is 0 for the maximum quality. Set q under global or a provider group to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.',
 		service: ['all'],
 		type: 'number',
 		usage: '${qualityLevel}'
@@ -364,6 +376,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'vstream',
+		providerConfig: true,
 		group: 'dl',
 		alias: 'vs',
 		service: ['crunchy', 'hidive'],
@@ -372,7 +385,6 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			hidive: {
 				usage: '${type}',
 				choices: ['web', 'api', 'android', 'androidtv'],
-				configKey: 'hd-vstream',
 				default: 'api',
 				description:
 					'Use the selected saved HIDIVE sign-in for video. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
@@ -382,16 +394,16 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		describe:
 			'Select a specific Crunchyroll video playback endpoint by device. Use web for the browser profile saved at sign-in. Availability and quality depend on the service.',
 		docDescribe:
-			'Select the video endpoint. Set `cr-vstream` in config. Existing `vstream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the video endpoint. Set `vstream` under `crunchyroll` in the CLI config. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyVideoPlayStreams), 'none'],
 		default: {
-			name: 'cr-vstream',
 			default: 'androidtv'
 		},
 		usage: '${device}'
 	},
 	{
 		name: 'astream',
+		providerConfig: true,
 		group: 'dl',
 		alias: 'as',
 		service: ['crunchy', 'hidive'],
@@ -400,7 +412,6 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			hidive: {
 				usage: '${type}',
 				choices: ['web', 'api', 'android', 'androidtv'],
-				configKey: 'hd-astream',
 				default: 'api',
 				description:
 					'Use the selected saved HIDIVE sign-in for audio. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
@@ -410,10 +421,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		describe:
 			'Select a specific Crunchyroll audio playback endpoint by device. Use web for the browser profile saved at sign-in. Available renditions and bitrate depend on the service, account, and episode.',
 		docDescribe:
-			'Select the audio endpoint independently of the video endpoint. Set `cr-astream` in config. Existing `astream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the audio endpoint independently of the video endpoint. Set `astream` under `crunchyroll` in the CLI config. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyAudioPlayStreams), 'none'],
 		default: {
-			name: 'cr-astream',
 			default: 'android'
 		},
 		usage: '${device}'
@@ -582,6 +592,17 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		docDescribe:
 			'Bypass video/audio timing checks for selected dubs and all-language --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.',
 		default: { default: false },
+		usage: ''
+	},
+	{
+		name: 'checklangs',
+		group: 'dl',
+		service: ['crunchy', 'hidive'],
+		type: 'boolean',
+		describe: 'List episode audio and subtitle languages.',
+		docDescribe:
+			'CLI-only. List advertised audio and subtitle languages for a season (-s), series (--srz) or episode and movie IDs (-e). Separate direct content IDs with commas, or combine a series or season with -e to filter episodes. With --offline-lic, use the Android phone sign-in and report offline availability from catalogue metadata. This mode stops before quality selection or offline acquisition.',
+		default: false,
 		usage: ''
 	},
 	{
@@ -1261,16 +1282,73 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 export const optionAppliesToService = (option: Pick<(typeof args)[number], 'service'>, service?: string) =>
 	option.service.includes('all') || option.service.some((name) => name === service);
 
-const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>, service?: string): unknown => {
-	const scoped = service === 'hidive' ? option.serviceDocs?.hidive : undefined;
-	if (scoped?.configKey) return cfg[scoped.configKey] ?? scoped.default;
+const providerGroups = { crunchy: 'crunchyroll', hidive: 'hidive', adn: 'adn' } as const;
 
+export const configGroupName = (service: string) =>
+	Object.prototype.hasOwnProperty.call(providerGroups, service) ? providerGroups[service as keyof typeof providerGroups] : undefined;
+
+const groupValue = (block: unknown, key: string) =>
+	block && typeof block === 'object' && !Array.isArray(block) && Object.prototype.hasOwnProperty.call(block, key) ? (block as Record<string, unknown>)[key] : undefined;
+
+const acceptsConfigOption = (option: Pick<TAppArg<boolean | number | string | unknown[]>, 'service' | 'compatibilityServices'>, service: string) =>
+	optionAppliesToService(option, service) || option.compatibilityServices?.some((name) => name === service);
+
+export const sharedConfigOption = (option: Pick<TAppArg<boolean | number | string | unknown[]>, 'service' | 'compatibilityServices'>) =>
+	Object.keys(providerGroups).every((name) => acceptsConfigOption(option, name));
+
+export const configCanSet = (option: (typeof args)[number]) => (typeof option.default === 'object' && !Array.isArray(option.default)) || option.name === 'cstream';
+
+export const preferredConfigKey = (option: (typeof args)[number]) => {
 	const defaults = typeof option.default === 'object' && !Array.isArray(option.default) ? option.default : undefined;
-	if (!defaults && option.name !== 'cstream') return option.default;
-	if (defaults?.name && cfg[defaults.name] != null) return normalizeLegacyStream(option.name, cfg[defaults.name]);
-	for (const key of [option.name, option.alias]) {
-		if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return normalizeLegacyStream(option.name, cfg[key]);
+	return defaults?.name ?? (option.name.length === 1 && option.alias && option.alias.length > 1 ? option.alias : option.name);
+};
+
+const configuredGroupValue = (group: unknown, option: (typeof args)[number]) => {
+	for (const key of [preferredConfigKey(option), option.name, option.alias]) {
+		const value = key && groupValue(group, key);
+		if (value !== undefined) return value;
 	}
+};
+
+const configOptionForKey = (key: string) => args.find((option) => configCanSet(option) && [preferredConfigKey(option), option.name, option.alias].includes(key));
+
+export function legacyConfigDestination(key: string): { group: 'crunchyroll' | 'hidive' | 'adn' | 'global'; key: string; providerPrefixed?: boolean } | undefined {
+	const prefixed = /^(cr|hd)-(vstream|astream|search-type)$/.exec(key);
+	if (prefixed) return { group: prefixed[1] === 'cr' ? 'crunchyroll' : 'hidive', key: prefixed[2], providerPrefixed: true };
+	const option = configOptionForKey(key);
+	if (!option) return;
+	for (const provider of ['crunchy', 'hidive', 'adn'] as const) {
+		if (acceptsConfigOption(option, provider)) return { group: providerGroups[provider], key: preferredConfigKey(option) };
+	}
+}
+
+const applicableGlobalDefault = (option: (typeof args)[number], cfg: Record<string, unknown>, provider?: string) => {
+	if (!(provider ? acceptsConfigOption(option, provider) : sharedConfigOption(option))) return undefined;
+	const value = normalizeLegacyStream(option.name, configuredGroupValue(cfg.global, option));
+	const choices = provider === 'hidive' ? (option.serviceDocs?.hidive?.choices ?? option.choices) : option.choices;
+	// Language lists are normalized by their existing parser after choosing the effective default.
+	return value != null && (option.type === 'array' || !choices || choices.some((choice) => choice === value)) ? value : undefined;
+};
+
+export const groupedDefaultConflicts = (cfg: Record<string, unknown>) =>
+	args.filter(configCanSet).flatMap((option) =>
+		Object.entries(providerGroups)
+			.filter(([provider, group]) => applicableGlobalDefault(option, cfg, provider) !== undefined && configuredGroupValue(cfg[group], option) !== undefined)
+			.map(([, group]) => `${group}.${preferredConfigKey(option)}`)
+	);
+
+const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>, service?: string): unknown => {
+	const defaults = typeof option.default === 'object' && !Array.isArray(option.default) ? option.default : undefined;
+	if (!configCanSet(option)) return option.default;
+	const provider = service ?? (option.providerConfig ? 'crunchy' : undefined);
+	const group = provider && configGroupName(provider);
+	if (group && provider && acceptsConfigOption(option, provider)) {
+		const nested = configuredGroupValue(cfg[group], option);
+		if (nested !== undefined) return normalizeLegacyStream(option.name, nested);
+	}
+	const globalValue = applicableGlobalDefault(option, cfg, provider);
+	if (globalValue !== undefined) return globalValue;
+	if (option.providerConfig && provider === 'hidive') return option.serviceDocs?.hidive?.default;
 	return defaults?.default;
 };
 
@@ -1285,22 +1363,15 @@ const getDefault = <T extends boolean | string | number | unknown[]>(name: strin
 };
 
 const buildDefault = () => {
-	const data: Record<string, unknown> = {};
-	const defaultArgs = args.filter((a) => a.default);
-	defaultArgs.forEach((item) => {
-		for (const scoped of Object.values(item.serviceDocs ?? {})) {
-			if (scoped.configKey) data[scoped.configKey] = scoped.default;
-		}
-		if (typeof item.default === 'object') {
-			if (Array.isArray(item.default)) {
-				data[item.name] = item.default;
-			} else {
-				data[(item.default as any).name ?? item.name] = (item.default as any).default;
+	const data: Record<string, Record<string, unknown>> = { global: {}, crunchyroll: {}, hidive: {}, adn: {} };
+	for (const item of args.filter((option) => option.default)) {
+		if (sharedConfigOption(item)) data.global[preferredConfigKey(item)] = configuredDefault(item, {});
+		else {
+			for (const [provider, group] of Object.entries(providerGroups)) {
+				if (optionAppliesToService(item, provider)) data[group][preferredConfigKey(item)] = configuredDefault(item, {}, provider);
 			}
-		} else {
-			data[item.name] = item.default;
 		}
-	});
+	}
 	return data;
 };
 

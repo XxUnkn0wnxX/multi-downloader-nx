@@ -109,7 +109,7 @@ class HidiveHandler extends Base implements MessageHandler {
 	public async downloadItem(data: DownloadData) {
 		this.setDownloading(true);
 		console.debug(`Got download options: ${JSON.stringify(data)}`);
-		const _default = yargs.appArgv(this.hidive.cfg.cli, true);
+		const _default = yargs.appArgv(this.hidive.cfg.cli, true, 'hidive');
 		const options = {
 			..._default,
 			vstream: getDefault('vstream', this.hidive.cfg.cli, 'hidive'),

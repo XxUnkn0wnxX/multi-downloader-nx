@@ -55,6 +55,7 @@ export type HLSOptions = {
 	callback?: HLSCallback;
 	userAgent?: string;
 	signal?: AbortSignal;
+	request?: reqModule.Req;
 };
 
 type Data = {
@@ -92,11 +93,13 @@ type Data = {
 class hlsDownload {
 	private data: Data;
 	private readonly playlistIdentity: string;
+	private readonly request?: reqModule.Req;
 	constructor(options: HLSOptions) {
 		// check playlist
 		if (!options || !options.m3u8json || !options.m3u8json.segments || options.m3u8json.segments.length === 0) {
 			throw new Error('Playlist is empty!');
 		}
+		this.request = options.request;
 		const threads = options.threads || 5;
 		if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('The media segment batch size must be a positive integer.');
 		// init options
@@ -357,7 +360,7 @@ class hlsDownload {
 		} catch {
 			return;
 		}
-		const request = getReq();
+		const request = this.request ?? getReq();
 		if (request.argv.proxyAll) return;
 		const safeOptions = await aria2SafeOptions(aria2c);
 		if (safeOptions)
@@ -504,7 +507,8 @@ class hlsDownload {
 				segOffset,
 				false,
 				this.data.mediaHttp1,
-				this.data.signal
+				this.data.signal,
+				this.request
 			);
 			if (!part) throw Error();
 			// if (this.data.checkPartLength) {
@@ -526,7 +530,16 @@ class hlsDownload {
 		const kURI = extFn.getURI(key.uri, this.data.baseurl);
 		if (!this.data.keys[kURI]) {
 			try {
-				const rkey = await extFn.getData(segIndex, kURI, this.data.userAgent ? { 'User-Agent': this.data.userAgent } : {}, segOffset, true, false, this.data.signal);
+				const rkey = await extFn.getData(
+					segIndex,
+					kURI,
+					this.data.userAgent ? { 'User-Agent': this.data.userAgent } : {},
+					segOffset,
+					true,
+					false,
+					this.data.signal,
+					this.request
+				);
 				return rkey;
 			} catch (error: any) {
 				error.p = segIndex;
@@ -574,14 +587,23 @@ const extFn = {
 		const downloadSpeed = downloadedBytes / (dateElapsed / 1000); //Bytes per second
 		return { percent, time: revParts, downloadSpeed };
 	},
-	getData: async (partIndex: number, uri: string, headers: Record<string, string>, segOffset: number, isKey: boolean, mediaHttp1 = false, signal?: AbortSignal) => {
+	getData: async (
+		partIndex: number,
+		uri: string,
+		headers: Record<string, string>,
+		segOffset: number,
+		isKey: boolean,
+		mediaHttp1 = false,
+		signal?: AbortSignal,
+		request?: reqModule.Req
+	) => {
 		// get file if uri is local
 		if (uri.startsWith('file://')) {
 			const buffer = await fs.readFile(url.fileURLToPath(uri));
 			return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
 		}
 
-		const partReq = await getReq().getData(uri, {
+		const partReq = await (request ?? getReq()).getData(uri, {
 			method: 'GET',
 			mediaHttp1,
 			signal,

@@ -65,9 +65,13 @@ Use `--service adn --auth` and enter your username or email and password when pr
 
 ## Find and download an episode
 
-The walkthrough takes you from a series search to a season ID and the download command. [Find and download one episode](GET-STARTED.md#find-and-download-one-episode)
+Search by title and use a season ID to select episodes. On HIDIVE, copy the number from an `[S.…]` result into `-s`. Use `--checklangs` on Crunchyroll or HIDIVE to inspect the available languages before choosing a dub or subtitle. [Crunchyroll walkthrough](GET-STARTED.md#find-and-download-one-episode) · [HIDIVE walkthrough](GET-STARTED.md#hidive-streaming) · [Check languages](GET-STARTED.md#check-audio-and-subtitle-languages)
 
 The optional `--dry-run` flag shows the stream selection on all three services. It can contact the service for metadata and refresh your login. It stops before downloading media, subtitles or fonts, muxing the output or marking an episode as downloaded.
+
+## CLI defaults
+
+CLI flags can override settings saved for a service or shared across services. AniDL backs up and migrates flat defaults files on startup. [Configure CLI defaults](GET-STARTED.md#set-defaults-and-output-paths)
 
 ## Build from source
 
@@ -83,7 +87,7 @@ The release title shows the fork revision. To check your installed revision, loo
 
 Source and packaged CLI runs check for a newer published Nightly version at startup. The check reads GitHub release/package metadata and prints a download link; it does not install updates or download update packages. Successful lookups are cached for 24 hours, and a batch checks once before processing its episodes.
 
-Use `--skipUpdate` or set `skipUpdate: true` in `config/cli-defaults.yml` to disable the check. The code default is `false`; previews and playback-status commands also skip it. A service command with `--update` prints the Nightly link and exits instead of installing anything.
+Use `--skipUpdate` or set `skipUpdate: true` under `global:` in the CLI defaults to disable the check. The code default is `false`. Previews and playback-status commands also skip it. A service command with `--update` prints the Nightly link and exits instead of installing anything. [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths)
 
 For example, an installed Rev3 detecting published Rev4 prints:
 

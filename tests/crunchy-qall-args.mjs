@@ -149,7 +149,20 @@ for (const { name, runtime, expected } of [
 	assert.equal(unscoped.crunchyLoginInstruction('--device androidtv'), `Run:\n  ${expected} --service crunchy --device androidtv`);
 }
 
-const { args, groups, configuredDefault, getDefault, normalizeLegacyStream, optionAppliesToService } = compile('modules/module.args.ts', {
+const {
+	args,
+	buildDefault,
+	configCanSet,
+	configGroupName,
+	configuredDefault,
+	getDefault,
+	legacyConfigDestination,
+	groupedDefaultConflicts,
+	groups,
+	normalizeLegacyStream,
+	optionAppliesToService,
+	preferredConfigKey
+} = compile('modules/module.args.ts', {
 	'./module.langsData': languageData,
 	'../@types/enums': enums,
 	'../package.json': JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
@@ -162,7 +175,11 @@ assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
 const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config/cli-defaults.yml'), 'utf8'));
-assert.equal(yamlConfig.qall, false, 'the shared CLI defaults set qall to false');
+assert.equal(yamlConfig.crunchyroll.qall, false);
+assert.deepEqual(Object.keys(yamlConfig), ['global', 'crunchyroll', 'hidive', 'adn']);
+assert.deepEqual(Array.from(groupedDefaultConflicts(yamlConfig)), [], 'the shipped config starts without conflicts');
+assert.equal(buildDefault().global.server, 1);
+assert.equal(buildDefault().hidive['search-type'], 'all');
 
 function parse(argv, config = {}, override, directOverride = false, isGUI = false, service = 'crunchy') {
 	const errors = [];
@@ -191,7 +208,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 		appArgs.overrideArguments(config, override, isGUI);
 		return appArgs.argvC;
 	}
-	const parsed = appArgs.appArgv(config, isGUI);
+	const parsed = appArgs.appArgv(config, isGUI, isGUI ? service : undefined);
 	if (!override) return parsed;
 	appArgs.overrideArguments(config, override, isGUI);
 	return appArgs.argvC;
@@ -219,9 +236,9 @@ function throwsCliError(action, pattern) {
 
 const archivedSeason = { but: true, all: false, service: 'hidive', e: '4', s: '120' };
 assert.equal(parse([], {}).q, 0);
-assert.equal(parse([], { q: 3 }).q, 3);
-assert.equal(parse(['-q', '0', '--qall'], { q: 3 }).q, 0);
-assert.equal(parse(['-q', '2', '--dry-run'], { q: 3 }).q, 2);
+assert.equal(parse([], { crunchyroll: { q: 3 } }).q, 3);
+assert.equal(parse(['-q', '0', '--qall'], { crunchyroll: { q: 3 } }).q, 0);
+assert.equal(parse(['-q', '2', '--dry-run'], { crunchyroll: { q: 3 } }).q, 2);
 for (const [argv, config, label] of [
 	[['--downloadArchive'], {}, 'default selection'],
 	[['--downloadArchive'], { all: true }, 'config all:true'],
@@ -297,19 +314,21 @@ for (const field of ['vstream', 'astream', 'cstream']) {
 	assert.equal(
 		configuredDefault(
 			args.find((item) => item.name === field),
-			{ [field]: 'chrome' }
+			{ crunchyroll: { [field]: 'chrome' } },
+			'crunchy'
 		),
 		'web'
 	);
 	assert.equal(
 		configuredDefault(
 			args.find((item) => item.name === field),
-			{ [field]: 'firefox' }
+			{ crunchyroll: { [field]: 'firefox' } },
+			'crunchy'
 		),
 		'web'
 	);
 }
-const migratedStreamConfig = parse([], { vstream: 'chrome', astream: 'firefox' });
+const migratedStreamConfig = parse([], { crunchyroll: { vstream: 'chrome', astream: 'firefox' } });
 assert.equal(migratedStreamConfig.vstream, 'web');
 assert.equal(migratedStreamConfig.astream, 'web');
 assert.equal(parse([], {}, { vstream: 'firefox' }, true).vstream, 'web', 'GUI/archive overrides normalize retired web stream names');
@@ -322,7 +341,7 @@ assert.equal(parse(['--search=--service=crunchy'], {}, undefined, false, false, 
 assert.equal(parse(['--fileName', '--', '--search', 'literal'], {}, undefined, false, false, 'hidive').search, 'literal');
 assert.equal(parse(['--', '--token', '-fixture-private-cookie', '--qall=false'], {}, { e: '1' }).e, '1', 'archive overrides remain options before the delimiter');
 assert.equal(parse(['--', '--token', '-fixture-private-cookie'], {}, undefined, false, false, 'hidive').token, undefined);
-assert.equal(parse(['--', '--qall=false'], { qall: true }).qall, true);
+assert.equal(parse(['--', '--qall=false'], { crunchyroll: { qall: true } }).qall, true);
 assert.equal(parse(['-hq', '--', '--', '--token', '-fixture-private-cookie'], {}, { e: '1' }, true, true).e, '1', 'grouped short options locate the archive override boundary');
 assert.equal(parse(['-hq=2', '--', '--token', '-fixture-private-cookie'], {}, { e: '1' }, true, true).e, '1', 'a grouped attached short value leaves the delimiter active');
 assert.equal(parse(['--service', 'hidive'], {}, undefined, false, true, 'crunchy').service, 'hidive', 'GUI parsing retains service overrides');
@@ -347,7 +366,7 @@ assert.equal(parse(['--auth'], {}, undefined, false, false, 'adn').auth, true);
 		process.stderr.write = originalStderrWrite;
 	}
 }
-const apiArgs = parse(['--device=api', '--dry-run'], { token: 'fixture-default', password: 'fixture-default' }, undefined, false, false, 'hidive');
+const apiArgs = parse(['--device=api', '--dry-run'], { crunchyroll: { token: 'fixture-default', password: 'fixture-default' } }, undefined, false, false, 'hidive');
 assert.equal(apiArgs.device, 'api');
 assert.equal(apiArgs.crunchyAuthExplicit, true);
 assert.equal(apiArgs.dryRun, true);
@@ -410,7 +429,7 @@ assert.equal(parse(['--tsd'], {}, undefined, false, false, 'crunchy').tsd, true,
 assert.equal(parse(['--qall'], {}, undefined, false, false, 'crunchy').qall, true);
 assert.equal(parse(['--no-qall'], {}, undefined, false, false, 'crunchy').qall, false);
 assert.equal(parse(['--', '--tsd'], {}, undefined, false, false, 'hidive').tsd, false, 'an option-looking delimiter operand is not validated as a CLI option');
-assert.equal(parse([], { qall: true }, undefined, false, false, 'hidive').qall, true, 'foreign service config defaults continue to parse');
+assert.equal(parse([], { crunchyroll: { qall: true } }, undefined, false, false, 'hidive').qall, false, 'Crunchyroll-only defaults do not leak into HIDIVE');
 assert.equal(parse(['--allDubs'], {}, undefined, false, false, 'adn').allDubs, true, 'shared all-service options remain valid');
 assert(optionAppliesToService, 'module.args exports the applicability contract');
 for (const [name, services] of [
@@ -443,22 +462,26 @@ for (const [flag, service] of [
 	if (['--srz', '--series', '-srz'].includes(flag)) assert.equal(parsed.srz, '12345');
 	else assert.equal(parsed[flag.slice(2)], flag === '--fontName' ? 'Fixture Font' : flag === '--dlVideoOnce' ? true : 0);
 }
-assert.equal(parse(['--device', 'android'], { token: 'configured-cookie' }).token, undefined);
-assert.equal(parse(['--device', 'web'], { token: 'configured-cookie' }).device, 'web');
-assert.equal(parse(['--device=web'], { token: 'configured-cookie' }).token, undefined);
+assert.equal(parse(['--device', 'android'], { crunchyroll: { token: 'configured-cookie' } }).token, undefined);
+assert.equal(parse(['--device', 'web'], { crunchyroll: { token: 'configured-cookie' } }).device, 'web');
+assert.equal(parse(['--device=web'], { crunchyroll: { token: 'configured-cookie' } }).token, undefined);
 assert.equal(parse(['--device=--token']).device, '--token');
-assert.deepEqual(Array.from(parse([], { dubLang: ['eng,jpn', 'hin'] }).dubLang), ['eng', 'jpn', 'hin']);
-assert.deepEqual(Array.from(parse(['--dubLang', 'zho,chi'], { dubLang: ['hindi'] }).dubLang), ['zho', 'chi']);
-assert.deepEqual(Array.from(parse([], { dubLang: ['hindi'] }, { dubLang: ['eng', 'jpn'] }, true).dubLang), ['eng', 'jpn']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['eng,jpn', 'hin'] } }).dubLang), ['eng', 'jpn', 'hin']);
+assert.deepEqual(Array.from(parse(['--dubLang', 'zho,chi'], { crunchyroll: { dubLang: ['hindi'] } }).dubLang), ['zho', 'chi']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, { dubLang: ['eng', 'jpn'] }, true).dubLang), ['eng', 'jpn']);
 assert.throws(() => parse(['--dubLang', 'eng,hindi', 'jpn,chin', 'hindi']), /exit 1: Invalid language tags for --dubLang: hindi, chin/);
-assert.throws(() => parse([], { dubLang: ['hindi', 'chin'] }), /Invalid language tags for --dubLang: hindi, chin/);
+assert.throws(() => parse([], { crunchyroll: { dubLang: ['hindi', 'chin'] } }), /Invalid language tags for --dubLang: hindi, chin/);
 assert.throws(() => parse([], {}, { dubLang: ['hindi', 'chin'] }, true), /Invalid language tags for --dubLang: hindi, chin/);
 assert.throws(() => parse(['--dubLang', ' , ']), /Invalid language tags for --dubLang: <empty>/);
-assert.deepEqual(Array.from(parse(['--downloadArchive'], { dubLang: ['hindi'] }, { dubLang: ['eng', 'jpn'] }).dubLang), ['eng', 'jpn']);
-assert.deepEqual(Array.from(parse([], { dubLang: ['hindi'] }, undefined, false, true).dubLang), ['hindi'], 'stale GUI defaults do not preempt the queue selection');
-assert.deepEqual(Array.from(parse(['--dubLang', 'eng,jpn', 'hin'], { dubLang: ['hindi'] }, undefined, false, true).dubLang), ['eng', 'jpn', 'hin']);
-assert.deepEqual(Array.from(parse([], { dubLang: ['hindi'] }, { dubLang: ['eng', 'jpn'] }, false, true).dubLang), ['eng', 'jpn']);
-assert.deepEqual(Array.from(parse([], { dubLang: ['hindi'] }, { dubLang: ['hindi', 'chin'] }, false, true).dubLang), ['hindi', 'chin']);
+assert.deepEqual(Array.from(parse(['--downloadArchive'], { crunchyroll: { dubLang: ['hindi'] } }, { dubLang: ['eng', 'jpn'] }).dubLang), ['eng', 'jpn']);
+assert.deepEqual(
+	Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, undefined, false, true).dubLang),
+	['hindi'],
+	'stale GUI defaults do not preempt the queue selection'
+);
+assert.deepEqual(Array.from(parse(['--dubLang', 'eng,jpn', 'hin'], { crunchyroll: { dubLang: ['hindi'] } }, undefined, false, true).dubLang), ['eng', 'jpn', 'hin']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, { dubLang: ['eng', 'jpn'] }, false, true).dubLang), ['eng', 'jpn']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, { dubLang: ['hindi', 'chin'] }, false, true).dubLang), ['hindi', 'chin']);
 
 const parser = compile(
 	'modules/module.app-args.ts',
@@ -473,6 +496,72 @@ const parser = compile(
 	},
 	{ process: { platform: 'darwin', argv: ['node', 'aniDL'] } }
 );
+{
+	const grouped = {
+		q: 1,
+		'search-type': 'episode',
+		'cr-astream': 'android',
+		'hd-astream': 'androidtv',
+		global: { q: 2, vstream: 'android', astream: 'web', server: 3, partsize: 4, dubLang: ['jpn', 'eng'], skipUpdate: true },
+		crunchyroll: { q: 4, vstream: 'androidtv', astream: 'androidtv', 'search-type': '', dlsubs: ['all'], skipSubMux: false, x: 2 },
+		hidive: { q: 0, astream: 'api', 'search-type': 'video', partsize: 2 },
+		adn: { vstream: 'api', partsize: 5 }
+	};
+	const settings = (argv) => [argv.q, argv.vstream, argv.astream, argv['search-type'], argv.x, argv.partsize, argv.skipUpdate];
+	const forService = (service, cli = [], cfg = grouped) => parse(cli, cfg, undefined, false, false, service);
+	assert.deepEqual(settings(forService('crunchy')), [4, 'androidtv', 'androidtv', '', 2, 4, true]);
+	assert.deepEqual(settings(forService('hidive')), [0, 'android', 'api', 'video', 3, 2, true]);
+	assert.deepEqual(settings(forService('adn')), [2, 'androidtv', 'android', '', 3, 5, true]);
+	assert.deepEqual(settings(forService('hidive', ['-q', '5', '--vs', 'web', '--astream', 'android', '--search-type', 'series'])), [5, 'web', 'android', 'series', 3, 2, true]);
+	assert.deepEqual(Array.from(forService('adn').dubLang), ['jpn', 'eng']);
+	assert.equal(forService('crunchy').dlsubsExplicit, true);
+	assert.deepEqual(Array.from(forService('crunchy').configuredSkipOptions).sort(), ['dlsubs', 'skipSubMux']);
+	assert.equal(forService('crunchy', [], { global: { dlsubs: ['all'] } }).dlsubsExplicit, true);
+	assert.deepEqual(Array.from(groupedDefaultConflicts(grouped)).sort(), [
+		'adn.partsize',
+		'crunchyroll.astream',
+		'crunchyroll.q',
+		'crunchyroll.server',
+		'crunchyroll.vstream',
+		'hidive.astream',
+		'hidive.partsize',
+		'hidive.q'
+	]);
+	assert.deepEqual(
+		Array.from(groupedDefaultConflicts({ global: { vstream: 'api' }, crunchyroll: { vstream: 'androidtv' }, hidive: { vstream: 'api' }, adn: { vstream: 'api' } })),
+		['hidive.vstream']
+	);
+	assert.deepEqual(Array.from(groupedDefaultConflicts({ global: { q: null }, crunchyroll: { q: 0 } })), []);
+	const split = { global: { vstream: 'android' }, crunchyroll: { astream: 'androidtv' }, hidive: { astream: 'api' } };
+	assert.deepEqual(settings(forService('crunchy', [], split)).slice(1, 3), ['android', 'androidtv']);
+	assert.deepEqual(settings(forService('hidive', [], split)).slice(1, 3), ['android', 'api']);
+	const common = { global: { vstream: 'api', astream: 'chrome', 'search-type': 'video' }, hidive: { vstream: 'firefox' }, adn: { skipUpdate: false } };
+	assert.deepEqual(settings(forService('crunchy', [], common)).slice(1, 4), ['androidtv', 'web', '']);
+	assert.deepEqual(settings(forService('hidive', [], common)).slice(1, 4), ['web', 'web', 'video']);
+	assert.equal(forService('hidive', [], { global: { vstream: 'api' } }).vstream, 'api');
+	assert.equal(forService('hidive', [], { global: { vstream: 'none', astream: 'none', 'search-type': 'movie_listing' } }).astream, 'api');
+	assert.equal(forService('hidive', [], { global: { 'search-type': 'movie_listing' } })['search-type'], 'all');
+	assert.equal(forService('crunchy', [], { global: { 'search-type': 'series' } })['search-type'], 'series');
+	assert.equal(forService('crunchy', [], { 'search-type': 'episode' })['search-type'], '');
+	assert.equal(forService('hidive', [], { 'search-type': 'episode' })['search-type'], 'all');
+	assert.equal(forService('crunchy', [], { 'cr-search-type': 'series', 'search-type': 'episode' })['search-type'], '');
+	assert.equal(forService('hidive', [], { 'hd-search-type': 'video' })['search-type'], 'all');
+	throwsCliError(() => forService('hidive', ['--search-type', 'movie_listing']), /exit 1/);
+	assert.equal(forService('crunchy', ['--search-type', 'legacy_custom_value'])['search-type'], 'legacy_custom_value');
+	for (const category of ['all', 'series', 'video', 'playlist', 'live_event']) assert.equal(forService('hidive', ['--search-type', category])['search-type'], category);
+	for (const provider of ['crunchy', 'hidive']) {
+		const offline = forService(provider, ['--checklangs', '--offline-lic', '-e', '123456789']);
+		assert.equal(offline.checklangs, true);
+		assert.equal(offline.offlineLic, true);
+	}
+	const guiByProvider = ['crunchy', 'hidive', 'adn'].map((provider) => parser.appArgv(grouped, true, provider));
+	assert.deepEqual(
+		guiByProvider.map((argv) => argv.q),
+		[4, 0, 2]
+	);
+	assert.equal(parser.appArgv(grouped, true, 'crunchy'), guiByProvider[0]);
+	assert.equal(getDefault('vstream', split, 'hidive'), 'android');
+}
 assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-status']), 'valid');
 assert.equal(parser.statusInvocation(['--check-status', '--debug', '--service=crunchy']), 'valid');
 for (const extra of ['--help', '--version', '--tsd', '--dry-run', '--update', '--no-qall', '--qall=false', '--e=', 'unexpected'])
@@ -481,8 +570,8 @@ assert.equal(parser.statusInvocation(['--check-status=false', '--service', 'crun
 assert.equal(parser.statusInvocation(['--check-status', '--service', 'hidive']), 'valid');
 assert.equal(parser.statusInvocation(['--service', 'adn', '--check-status']), 'invalid');
 assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status', '--dry-run']), 'invalid');
-assert.equal(parse([], { 'check-status': true }).checkStatus, undefined);
-assert.equal(parse(['--check-status'], { tsd: true, qall: true }).checkStatus, true);
+assert.equal(parse([], { crunchyroll: { 'check-status': true } }).checkStatus, undefined);
+assert.equal(parse(['--check-status'], { crunchyroll: { tsd: true, qall: true } }).checkStatus, true);
 assert.equal(parser.statusInvocation(['--service=crunchy', '--check-auth'], '--check-auth'), 'valid');
 assert.equal(parser.statusInvocation(['--service=hidive', '--check-auth'], '--check-auth'), 'valid');
 assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status', '--debug']), 'valid');
@@ -490,11 +579,11 @@ for (const extra of ['--check-status', '--device', '--token', '--help', '--debug
 	assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-auth', extra], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth=false', '--service', 'crunchy'], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth', '--service', 'adn'], '--check-auth'), 'invalid');
-assert.equal(parse([], { 'check-auth': true }).checkAuth, undefined);
+assert.equal(parse([], { crunchyroll: { 'check-auth': true } }).checkAuth, undefined);
 assert.equal(parse(['--check-auth']).checkAuth, true);
 assert.equal(parse(['--check-auth'], {}, undefined, false, false, 'hidive').checkAuth, true);
 for (const service of ['crunchy', 'hidive']) {
-	assert.equal(parse([], { nosess: true }, undefined, false, false, service).nosess, false);
+	assert.equal(parse([], { crunchyroll: { nosess: true } }, undefined, false, false, service).nosess, false);
 	assert.equal(parse(['--nosess'], {}, undefined, false, false, service).nosess, true);
 	assert.equal(parser.statusInvocation(['--service', service, '--check-auth', '--nosess'], '--check-auth'), 'valid');
 	assert.equal(parser.statusInvocation(['--service', service, '--check-status', '--debug', '--nosess']), 'valid');
@@ -514,42 +603,42 @@ for (const service of ['crunchy', 'hidive']) {
 	assert.equal(parse(['--check-auth', '--skipUpdate'], {}, undefined, false, false, service).checkAuth, true);
 	assert.equal(parse(['--check-status', '--skipUpdate'], {}, undefined, false, false, service).checkStatus, true);
 }
-const authDiagnostic = parse(['--check-auth'], { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true });
+const authDiagnostic = parse(['--check-auth'], { crunchyroll: { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true } });
 assert.equal(authDiagnostic.checkAuth, true);
 assert.equal(authDiagnostic.debug, false);
 assert.equal(authDiagnostic.proxy, 'http://proxy.invalid:8080');
 assert.equal(authDiagnostic.proxyAll, true);
 assert.equal(parse([]).CC, true);
-assert.equal(parse([], { CC: false }).CC, false);
-for (const argv of [['--CC'], ['--CC', 'true'], ['--CC=true']]) assert.equal(parse(argv, { CC: false }).CC, true);
-for (const argv of [['--CC', 'false'], ['--CC=false']]) assert.equal(parse(argv, { CC: true }).CC, false);
-assert.equal(parse([], { CC: true }, { CC: false }).CC, false);
-assert.equal(parse([], { CC: false }, { CC: true }).CC, true);
-assert.equal(parse([], { CC: true }, { CC: false }, false, true).CC, false);
+assert.equal(parse([], { crunchyroll: { CC: false } }).CC, false);
+for (const argv of [['--CC'], ['--CC', 'true'], ['--CC=true']]) assert.equal(parse(argv, { crunchyroll: { CC: false } }).CC, true);
+for (const argv of [['--CC', 'false'], ['--CC=false']]) assert.equal(parse(argv, { crunchyroll: { CC: true } }).CC, false);
+assert.equal(parse([], { crunchyroll: { CC: true } }, { CC: false }).CC, false);
+assert.equal(parse([], { crunchyroll: { CC: false } }, { CC: true }).CC, true);
+assert.equal(parse([], { crunchyroll: { CC: true } }, { CC: false }, false, true).CC, false);
 assert.throws(() => parse(['--CC', 'maybe']), /Invalid value for --CC: expected true or false/);
-assert.throws(() => parse([], { CC: 'maybe' }), /Invalid value for --CC: expected true or false/);
+assert.throws(() => parse([], { crunchyroll: { CC: 'maybe' } }), /Invalid value for --CC: expected true or false/);
 for (const service of ['hidive', 'adn']) {
-	const parsed = parse(['-s', '12345'], { CC: 'invalid' }, undefined, false, false, service);
+	const parsed = parse(['-s', '12345'], { crunchyroll: { CC: 'invalid' } }, undefined, false, false, service);
 	assert.equal(parsed.s, '12345', `${service} keeps parsing a download selector with a foreign CC setting`);
-	assert.equal(parsed.CC, 'invalid', `${service} ignores Crunchyroll-only CC validation`);
-	assert.equal(parse(['-s', '12345'], { disctmr: 'invalid' }, undefined, false, false, service).s, '12345');
+	assert.equal(parsed.CC, true, `${service} ignores Crunchyroll-only CC validation`);
+	assert.equal(parse(['-s', '12345'], { crunchyroll: { disctmr: 'invalid' } }, undefined, false, false, service).s, '12345');
 	assert.throws(() => parse(['--disctmr', 'invalid'], {}, undefined, false, false, service), /--discovery-timmer is unavailable/);
 }
 assert.equal(parse([]).qall, false, 'qall is false by default');
-assert.equal(parse([], { qall: true }).qall, true, 'qall can be enabled from the YAML config value');
-assert.equal(parse(['--qall'], { qall: false }).qall, true);
-assert.equal(parse(['-qall'], { qall: false }).qall, true, 'the existing short spelling normalization accepts -qall');
-assert.equal(parse(['--qall=false'], { qall: true }).qall, false, 'an explicit false CLI value overrides config');
-assert.equal(parse(['--no-qall'], { qall: true }).qall, false, 'Commander negation overrides config');
-assert.equal(parse(['--qall=true'], { qall: false }).qall, true);
-assert.equal(parse(['--qall=false', '--qall'], { qall: true }).qall, true, 'the last explicit option wins');
-assert.equal(parse(['--qall', '--qall=false'], { qall: true }).qall, false);
+assert.equal(parse([], { crunchyroll: { qall: true } }).qall, true, 'qall can be enabled from the YAML config value');
+assert.equal(parse(['--qall'], { crunchyroll: { qall: false } }).qall, true);
+assert.equal(parse(['-qall'], { crunchyroll: { qall: false } }).qall, true, 'the existing short spelling normalization accepts -qall');
+assert.equal(parse(['--qall=false'], { crunchyroll: { qall: true } }).qall, false, 'an explicit false CLI value overrides config');
+assert.equal(parse(['--no-qall'], { crunchyroll: { qall: true } }).qall, false, 'Commander negation overrides config');
+assert.equal(parse(['--qall=true'], { crunchyroll: { qall: false } }).qall, true);
+assert.equal(parse(['--qall=false', '--qall'], { crunchyroll: { qall: true } }).qall, true, 'the last explicit option wins');
+assert.equal(parse(['--qall', '--qall=false'], { crunchyroll: { qall: true } }).qall, false);
 assert.equal(parse(['--update']).update, true, 'the manual update flag remains accepted by the CLI parser');
 assert.equal(parse(['-update']).update, true, 'the existing single-dash spelling remains accepted');
 for (const flag of ['--qall=false', '--no-qall']) {
-	assert.equal(parse([flag], { qall: true }, { e: '1' }).qall, false, 'archive argument replacement preserves explicit CLI false');
+	assert.equal(parse([flag], { crunchyroll: { qall: true } }, { e: '1' }).qall, false, 'archive argument replacement preserves explicit CLI false');
 }
-assert.equal(parse([], { qall: true }, { qall: false }).qall, false, 'an explicit archive override can disable the setting');
+assert.equal(parse([], { crunchyroll: { qall: true } }, { qall: false }).qall, false, 'an explicit archive override can disable the setting');
 output.log('ok - Crunchyroll qall option, config default and CLI parsing');
 
 assert.equal(parse([]).discoveryTimmer, undefined);
@@ -557,10 +646,10 @@ assert.equal(parse(['--discovery-timmer', '0']).discoveryTimmer, 0);
 assert.equal(parse(['-disctmr', '42']).discoveryTimmer, 42);
 assert.equal(parse(['--disctmr', '12']).discoveryTimmer, 12);
 assert.equal(parse(['--disctmr', '12', '--discovery-timmer', '0']).discoveryTimmer, 0);
-assert.equal(parse([], { disctmr: 4 }).discoveryTimmer, 4);
-assert.equal(parse([], { 'discovery-timmer': 0, disctmr: 5 }).discoveryTimmer, 0);
-assert.equal(parse([], { forcevid: true, forcevideo: true }).bypasssync, false);
-assert.equal(parse([], { bypasssync: true }).bypasssync, true);
+assert.equal(parse([], { crunchyroll: { disctmr: 4 } }).discoveryTimmer, 4);
+assert.equal(parse([], { crunchyroll: { 'discovery-timmer': 0, disctmr: 5 } }).discoveryTimmer, 0);
+assert.equal(parse([], { crunchyroll: { forcevid: true, forcevideo: true } }).bypasssync, false);
+assert.equal(parse([], { crunchyroll: { bypasssync: true } }).bypasssync, true);
 assert.equal(parse(['--bypasssync'], {}).bypasssync, true);
 for (const old of ['--forcevideo', '--forcevid']) {
 	const command = parser
@@ -588,10 +677,12 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		fs.mkdirSync(configDir);
 		fs.writeFileSync(
 			path.join(configDir, 'cli-defaults.yml'),
-			YAML.stringify({ ...legacy, 'cr-vstream': 'android', 'cr-astream': 'web', 'hd-vstream': 'web', 'hd-astream': 'web' })
+			YAML.stringify({ ...legacy, crunchyroll: { vstream: 'android', astream: 'web' }, hidive: { vstream: 'web', astream: 'web' } })
 		);
 		const { loadCliCfg } = compile('modules/module.cfg-loader.ts', {
 			'./module.working-dir': { workingDir: dir },
+			'./module.cli-config-migration': compile('modules/module.cli-config-migration.ts'),
+			'./module.args': { legacyConfigDestination },
 			'./log': { console: output },
 			'./module.log-mask': {},
 			'./module.crunchy-session-store': {}
@@ -599,14 +690,14 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		config = loadCliCfg();
 		assert.deepEqual(tracks(parse([], config)), ['android', 'web']);
 		assert.deepEqual(tracks(hd([], config)), ['web', 'web']);
-		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'web', 'hd-astream': 'api' }));
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ hidive: { vstream: 'web', astream: 'api' } }));
 		assert.deepEqual(tracks(hd([], loadCliCfg())), ['web', 'api']);
 		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
-		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'android', 'hd-astream': 'android' }));
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ hidive: { vstream: 'android', astream: 'android' } }));
 		assert.deepEqual(tracks(hd([], loadCliCfg())), ['android', 'android']);
 		assert.deepEqual(tracks(hd(['--vstream', 'web'], loadCliCfg())), ['web', 'android']);
 		assert.deepEqual(tracks(hd(['--astream', 'api'], loadCliCfg())), ['android', 'api']);
-		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'androidtv', 'hd-astream': 'androidtv' }));
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ hidive: { vstream: 'androidtv', astream: 'androidtv' } }));
 		assert.deepEqual(tracks(hd([], loadCliCfg())), ['androidtv', 'androidtv']);
 		assert.deepEqual(tracks(hd(['--vstream', 'android'], loadCliCfg())), ['android', 'androidtv']);
 		assert.deepEqual(tracks(hd(['--astream', 'web'], loadCliCfg())), ['androidtv', 'web']);
@@ -615,13 +706,15 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 	assert.deepEqual(tracks(parse([], {})), ['androidtv', 'android']);
-	assert.deepEqual(tracks(parse([], legacy)), ['web', 'androidtv']);
-	assert.deepEqual(tracks(parse([], { ...legacy, 'cr-vstream': null })), ['web', 'androidtv']);
+	assert.deepEqual(tracks(parse([], legacy)), ['androidtv', 'android']);
+	assert.deepEqual(tracks(parse([], { ...legacy, 'cr-vstream': null })), ['androidtv', 'android']);
 	assert.deepEqual(tracks(hd([], legacy)), ['api', 'api']);
 	assert.deepEqual(tracks(parse(['--vstream', 'androidtv'], config)), ['androidtv', 'web']);
 	assert.deepEqual(tracks(hd(['--astream', 'api'], config)), ['web', 'api']);
-	assert.deepEqual(tracks(parse([], { ...legacy, 'cr-astream': 'android' })), ['web', 'android']);
-	assert.deepEqual(tracks(hd([], { 'hd-astream': 'web', 'cr-vstream': 'androidtv' })), ['api', 'web']);
+	const retiredKeys = { 'cr-vstream': 'android', 'cr-astream': 'web', 'hd-vstream': 'android', 'hd-astream': 'web' };
+	assert.deepEqual(tracks(parse([], { ...legacy, ...retiredKeys })), ['androidtv', 'android']);
+	assert.deepEqual(tracks(parse([], retiredKeys)), ['androidtv', 'android']);
+	assert.deepEqual(tracks(hd([], { ...legacy, ...retiredKeys })), ['api', 'api']);
 	assert.deepEqual(tracks(parse([], yamlConfig)), ['androidtv', 'android']);
 	assert.deepEqual(tracks(hd([], yamlConfig)), ['api', 'api']);
 	for (const key of ['hd-vstream', 'hd-astream', 'cr-vstream', 'cr-astream']) {
@@ -641,25 +734,25 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	);
 	assert.throws(() => hd(['--cstream', 'web']), /unavailable with --service hidive/);
 }
-assert.equal(parse([], { vs: 'android' }).vstream, 'android');
-assert.equal(parse([], { as: 'web' }).astream, 'web');
+assert.equal(parse([], { crunchyroll: { vs: 'android' } }).vstream, 'android');
+assert.equal(parse([], { crunchyroll: { as: 'web' } }).astream, 'web');
 assert.equal(parse(['--server', '3']).x, 3);
 assert.equal(parse(['-x', '2']).server, 2);
-assert.equal(parse([], { server: 4 }).x, 4);
+assert.equal(parse([], { crunchyroll: { server: 4 } }).x, 4);
 assert.equal(parse([], {}, { server: 2 }).x, 2);
-assert.equal(getDefault('defaultAudio', { defaultAudio: 'jpn' }), 'jpn', 'GUI getDefault returns raw untransformed values');
+assert.equal(getDefault('defaultAudio', { global: { defaultAudio: 'eng' } }), 'eng', 'GUI getDefault returns raw untransformed values');
 for (const key of ['discoveryTimmer', 'discovery-timmer', 'disctmr']) assert.equal(parse([], {}, { [key]: 0 }).discoveryTimmer, 0);
 for (const invalid of [null, false, true, '', ' ', '-1', '1.5', 'Infinity', '1e3', 1.5, -1, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-	assert.throws(() => parse([], { 'discovery-timmer': invalid, disctmr: 5 }), /nonnegative safe integer/);
+	assert.throws(() => parse([], { crunchyroll: { 'discovery-timmer': invalid, disctmr: 5 } }), /nonnegative safe integer/);
 }
 for (const flag of ['--discovery-timmer', '--disctmr', '-disctmr'])
 	for (const invalid of ['-1', '1.5', 'Infinity', '']) assert.throws(() => parse([flag, invalid]), /nonnegative safe integer/);
-assert.equal(parse([], { 'dry-run': true, dryRun: true }).dryRun, false);
-assert.equal(parse(['--dry-run'], { 'dry-run': false }).dryRun, true);
+assert.equal(parse([], { crunchyroll: { 'dry-run': true, dryRun: true } }).dryRun, false);
+assert.equal(parse(['--dry-run'], { crunchyroll: { 'dry-run': false } }).dryRun, true);
 assert.equal(parse(['--dryRun']).dryRun, true);
-assert.equal(parse([], { 'offline-lic': true, offlineLic: true }).offlineLic, false, 'the experimental pipeline requires an explicit CLI opt-in');
-assert.equal(parse(['--offline-lic'], { 'offline-lic': false }).offlineLic, true);
-const crunchyOfflineWithConfiguredStreams = parse(['--offline-lic'], { 'cr-vstream': 'web', 'cr-astream': 'androidtv' });
+assert.equal(parse([], { crunchyroll: { 'offline-lic': true, offlineLic: true } }).offlineLic, false, 'the experimental pipeline requires an explicit CLI opt-in');
+assert.equal(parse(['--offline-lic'], { crunchyroll: { 'offline-lic': false } }).offlineLic, true);
+const crunchyOfflineWithConfiguredStreams = parse(['--offline-lic'], { crunchyroll: { vstream: 'web', astream: 'androidtv' } });
 assert.deepEqual(
 	[crunchyOfflineWithConfiguredStreams.offlineLic, crunchyOfflineWithConfiguredStreams.vstream, crunchyOfflineWithConfiguredStreams.astream],
 	[true, 'web', 'androidtv']
@@ -671,17 +764,23 @@ assert.deepEqual(
 );
 assert.equal(parse(['--offline-lic'], {}, undefined, false, true).offlineLic, false);
 assert.equal(parse(['--offline-lic'], {}, undefined, false, false, 'hidive').offlineLic, true);
-const hidiveOfflineWithConfiguredStreams = parse(['--offline-lic'], { 'hd-vstream': 'web', 'hd-astream': 'androidtv' }, undefined, false, false, 'hidive');
+const hidiveOfflineWithConfiguredStreams = parse(['--offline-lic'], { hidive: { vstream: 'web', astream: 'androidtv' } }, undefined, false, false, 'hidive');
 assert.equal(hidiveOfflineWithConfiguredStreams.offlineLic, true);
 assert.equal(hidiveOfflineWithConfiguredStreams.vstream, 'web');
 assert.equal(hidiveOfflineWithConfiguredStreams.astream, 'androidtv');
-assert.equal(parse([], { 'offline-lic': true }, undefined, false, false, 'hidive').offlineLic, false);
+assert.equal(parse([], { crunchyroll: { 'offline-lic': true } }, undefined, false, false, 'hidive').offlineLic, false);
 assert.throws(() => parse(['--offline-lic'], {}, undefined, false, false, 'adn'), /--offline-lic.*adn/i);
 for (const service of ['crunchy', 'hidive']) {
+	assert.equal(parse([], { crunchyroll: { checklangs: true } }, undefined, false, false, service).checklangs, false);
+	const languages = parse(['--checklangs', '-s', '123456789', '-e', '2', '--offline-lic'], {}, undefined, false, false, service);
+	assert.deepEqual([languages.checklangs, languages.s, languages.e, languages.offlineLic], [true, '123456789', '2', true]);
+	for (const flag of ['--addArchive', '--downloadArchive', '--update'])
+		assert.throws(() => parse(['--checklangs', flag], {}, undefined, false, false, service), /--checklangs cannot be combined/);
 	assert.equal(parse([], {}, undefined, false, false, service).threads, 4);
-	assert.equal(parse([], { threads: 3 }, undefined, false, false, service).threads, 3);
-	assert.equal(parse(['--threads', '16'], { threads: 3 }, undefined, false, false, service).threads, 16);
+	assert.equal(parse([], { global: { threads: 3 } }, undefined, false, false, service).threads, 3);
+	assert.equal(parse(['--threads', '16'], { global: { threads: 3 } }, undefined, false, false, service).threads, 16);
 }
+assert.throws(() => parse(['--checklangs'], {}, undefined, false, false, 'adn'), /--checklangs.*adn/i);
 for (const count of ['0', '17', '1.5', 'invalid']) assert.throws(() => parse(['--threads', count]), /--threads requires an integer from 1 to 16/);
 assert.throws(() => parse(['--threads', '4'], {}, undefined, false, false, 'adn'), /--threads.*adn/i);
 function help(argv, config = {}) {
@@ -726,7 +825,7 @@ for (const [argv, cfg, crunchy] of [
 	[['--service', 'crunchy', '--help'], {}, true],
 	[['--help', '--service', 'crunchy'], {}, true],
 	[['--help', '--service=crunchy'], {}, true],
-	[['--help'], { service: 'crunchy' }, true],
+	[['--help'], { service: 'crunchy' }, false],
 	[['--service', 'hidive', '--help'], {}, false],
 	[['--help', '--service=adn'], {}, false]
 ]) {
@@ -751,6 +850,7 @@ const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
+assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /all, series, video, playlist or live_event.*Defaults to all/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device api opens a window for the same API login as --auth/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /HIDIVE --auth prompts in the terminal/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device web for website sign-in/);
@@ -795,7 +895,7 @@ for (const text of [generalHelp, hidiveServiceHelp, adnServiceHelp]) {
 	assert(!helpFlags(text).has('--extid'));
 }
 for (const hint of ['--srz', '--allDubs', '--extid']) assert(helpFlags(crunchyServiceHelp).has(hint));
-const configuredHelp = help(['--help', '--service', 'crunchy'], { token: 'private-cookie', username: 'private-user', password: 'private-password' });
+const configuredHelp = help(['--help', '--service', 'crunchy'], { crunchyroll: { token: 'private-cookie', username: 'private-user', password: 'private-password' } });
 for (const value of ['private-cookie', 'private-user', 'private-password']) assert(!configuredHelp.includes(value));
 output.log('ok - discovery timer, aliases, config precedence and service-aware help');
 
@@ -831,7 +931,7 @@ const section = (name, service = 'crunchy') => {
 	const scope = service ? providerReferences[service] : globalReference;
 	return scope.split(`#### \`${name}\``)[1]?.split('#### `')[0] ?? '';
 };
-assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`discovery-timmer: ` or `disctmr: `/);
+assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`crunchyroll\.discovery-timmer` or `global\.discovery-timmer`/);
 assert.match(section('--dry-run', null), /`false`[\s\S]*`—`/);
 for (const [name, service] of [
 	['--username', 'hidive'],
@@ -842,8 +942,8 @@ for (const [name, service] of [
 	assert.match(section(name, service), /`undefined`/);
 	assert(!section(name, service).includes('`automatic`'));
 }
-assert.equal((section('-x', null).match(/`x: ` or `server: `/g) ?? []).length, 1);
-assert.match(section('--bypasssync'), /`bypasssync: `/);
+assert.equal((section('-x', null).match(/`global\.server`/g) ?? []).length, 1);
+assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
@@ -860,9 +960,13 @@ for (const flag of ['--device', '--check-auth', '--check-status']) assert(sectio
 assert.match(section('--device', 'hidive'), /same API login as `--auth` in the terminal/);
 assert.match(section('--device', 'hidive'), /`--device android` for the Android phone login/);
 assert.match(section('--check-auth', 'hidive'), /`--service hidive --check-auth`/);
-assert.match(section('--vstream'), /`cr-vstream: ` or `vstream: ` or `vs: `/);
-assert.match(section('--astream'), /`cr-astream: ` or `astream: ` or `as: `/);
-assert(providerReferences.hidive.includes('`hd-vstream: `') && providerReferences.hidive.includes('`hd-astream: `'));
+assert.match(section('--vstream'), /`crunchyroll\.vstream` or `global\.vstream`/);
+assert.match(section('--astream'), /`crunchyroll\.astream` or `global\.astream`/);
+assert.match(section('--vstream', 'hidive'), /`hidive\.vstream` or `global\.vstream`/);
+assert.match(section('--astream', 'hidive'), /`hidive\.astream` or `global\.astream`/);
+assert.match(section('--search-type', 'hidive'), /`all`, `series`, `video`, `playlist`, `live_event`/);
+assert.match(section('--search-type', 'hidive'), /`hidive\.search-type` or `global\.search-type`/);
+assert.match(section('--search-type', 'crunchy'), /`crunchyroll\.search-type` or `global\.search-type`/);
 
 const serverOption = args.find((argument) => argument.name === 'x');
 serverOption.default.name = 'server';
@@ -870,7 +974,7 @@ let generated = '';
 try {
 	compile('modules/build-docs.ts', {
 		'../package.json': { name: 'fixture', version: '1', fork: { channel: 'Nightly', revision: 12 } },
-		'./module.args': { args, groups, cliServices: ['crunchy', 'hidive', 'adn'], optionAppliesToService },
+		'./module.args': { args, configCanSet, configGroupName, groups, cliServices: ['crunchy', 'hidive', 'adn'], optionAppliesToService, preferredConfigKey },
 		'./module.fork-display': compile('modules/module.fork-display.ts'),
 		fs: {
 			writeFileSync: (outputPath, text) => {
@@ -885,19 +989,19 @@ try {
 }
 const generatedServer = generated.split('#### `-x`')[1].split('#### `')[0];
 assert(generated.startsWith('# fixture v1 (Nightly) [Rev12]'));
-assert.equal((generatedServer.match(/`server: `/g) ?? []).length, 1, 'matching canonical and alias keys render only once');
+assert.equal((generatedServer.match(/`global\.server`/g) ?? []).length, 1, 'matching canonical and alias keys render only once');
 
-assert.equal(parse([], { tsd: true }).tsd, true);
-assert.equal(parse([], { tsd: true }).tsdExplicit, false);
-assert.equal(parse(['--tsd'], { tsd: false }).tsdExplicit, true);
-assert.equal(parse([], { tsd: false }).tsd, false);
-assert.equal(parse(['--tsd'], { tsd: false }).tsd, true);
+assert.equal(parse([], { crunchyroll: { tsd: true } }).tsd, true);
+assert.equal(parse([], { crunchyroll: { tsd: true } }).tsdExplicit, false);
+assert.equal(parse(['--tsd'], { crunchyroll: { tsd: false } }).tsdExplicit, true);
+assert.equal(parse([], { crunchyroll: { tsd: false } }).tsd, false);
+assert.equal(parse(['--tsd'], { crunchyroll: { tsd: false } }).tsd, true);
 assert.equal(parse([]).dlsubsExplicit, false, 'built-in dlsubs fallback is not explicit');
-assert.equal(parse([], { dlsubs: ['all'] }).dlsubsExplicit, true, 'configured dlsubs matching the built-in fallback is explicit');
+assert.equal(parse([], { crunchyroll: { dlsubs: ['all'] } }).dlsubsExplicit, true, 'configured dlsubs matching the built-in fallback is explicit');
 const skipDefaults = { dlsubs: ['none'], skipSubMux: true, dlVideoOnce: true };
-assert.deepEqual(Array.from(parse([], skipDefaults).configuredSkipOptions).sort(), Object.keys(skipDefaults).sort());
-assert.deepEqual(Array.from(parse(['--dlsubs', 'all', '--skipSubMux'], skipDefaults).configuredSkipOptions), ['dlVideoOnce']);
-assert.deepEqual(Array.from(parse([], skipDefaults, { dlsubs: ['en'] }).configuredSkipOptions).sort(), ['dlVideoOnce', 'skipSubMux']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: skipDefaults }).configuredSkipOptions).sort(), Object.keys(skipDefaults).sort());
+assert.deepEqual(Array.from(parse(['--dlsubs', 'all', '--skipSubMux'], { crunchyroll: skipDefaults }).configuredSkipOptions), ['dlVideoOnce']);
+assert.deepEqual(Array.from(parse([], { crunchyroll: skipDefaults }, { dlsubs: ['en'] }).configuredSkipOptions).sort(), ['dlVideoOnce', 'skipSubMux']);
 assert.equal(parse(['--dlsubs', 'jpn']).dlsubsExplicit, true, 'CLI dlsubs is explicit');
 for (const args of [
 	['--nosubs', '--dlsubs', 'all'],
@@ -912,11 +1016,11 @@ assert.equal(parse(['--dlsubs', 'jpn'], {}, undefined, false, true).dlsubsExplic
 assert.equal(parse(['--', '--dlsubs', 'jpn']).dlsubsExplicit, false, 'delimiter operands are not parsed as CLI options');
 assert.equal(parse(['--downloadArchive'], {}, { s: '123' }).dlsubsExplicit, false, 'archive replay keeps built-in dlsubs fallback implicit');
 assert.equal(parse(['--dlsubs', 'jpn', '--downloadArchive'], {}, { s: '123' }).dlsubsExplicit, true, 'archive replay preserves explicit CLI dlsubs');
-assert.equal(parse([], { dlsubs: ['eng'] }, { s: '123' }).dlsubsExplicit, true, 'archive replay keeps configured dlsubs explicit');
+assert.equal(parse([], { crunchyroll: { dlsubs: ['eng'] } }, { s: '123' }).dlsubsExplicit, true, 'archive replay keeps configured dlsubs explicit');
 assert.equal(parse(['--', '--dlsubs', 'jpn', '--downloadArchive'], {}, { s: '123' }).dlsubsExplicit, false, 'archive replay ignores delimiter operands');
 assert.equal(parse(['--tsd']).requestedActionOrSelector, false);
-assert.equal(parse([], { tsd: true, all: true }).requestedActionOrSelector, true);
-assert.equal(parse([], { tsd: true, all: false }).requestedActionOrSelector, false);
+assert.equal(parse([], { crunchyroll: { tsd: true, all: true } }).requestedActionOrSelector, true);
+assert.equal(parse([], { crunchyroll: { tsd: true, all: false } }).requestedActionOrSelector, false);
 for (const argv of [
 	['--search', 'ab'],
 	['--search', ''],

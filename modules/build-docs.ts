@@ -1,7 +1,7 @@
 import packageJSON from '../package.json';
 import fs from 'fs';
 import path from 'path';
-import { args, cliServices, groups, optionAppliesToService } from './module.args';
+import { args, cliServices, configCanSet, configGroupName, groups, optionAppliesToService, preferredConfigKey } from './module.args';
 import { displayVersion } from './module.fork-display';
 
 const serviceLabels: Record<(typeof cliServices)[number], string> = {
@@ -37,6 +37,8 @@ This tool is not responsible for your actions; please make an informed decision 
 - \`\${someText}\` shows that you should replace this text with your own.
   - For example: \`--username \${someText}\` → \`--username Izuco\`.
 
+The **Config defaults** column shows dotted YAML paths, such as \`global.q\`. Use nested mapping keys in the file. Shared options can also be set in a provider group. For example, \`crunchyroll.q\` overrides \`global.q\` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
+
 Quality-list rates use decimal \`kb/s\` (1 kb/s = 1,000 bits/s). \`KiB/s\` measures 1,024 bytes/s. Manifest bandwidth is an advertised rate and may differ from a file's measured average.
 
 ## Global options
@@ -70,7 +72,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					'**Alias**',
 					...(choices ? ['**Choices**'] : []),
 					...(argument.default !== undefined ? ['**Default**'] : []),
-					'**cli-default Entry**'
+					'**Config defaults**'
 				];
 				const separator = columns.map(() => '---');
 				const defaultValue =
@@ -84,12 +86,9 @@ const renderOptions = (options: typeof args, service?: string) => {
 									? (argument.defaultLabel ?? 'undefined')
 									: (argument.default as any).default
 							: argument.default);
-				let configEntry = '`—`';
-				if (typeof argument.default === 'object' && !Array.isArray(argument.default)) {
-					const keys = [...new Set([argument.default.name, argument.name, argument.alias].filter((key) => key !== undefined))];
-					configEntry = keys.map((key) => `\`${key}: \``).join(' or ');
-				}
-				if (serviceDoc?.configKey) configEntry = '`' + serviceDoc.configKey + ': `';
+				const configKey = preferredConfigKey(argument);
+				const configGroups = [service && configGroupName(service), 'global'].filter(Boolean);
+				const configEntry = configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
 				const cells = [
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
@@ -127,7 +126,7 @@ const providerSections = cliServices.map((service) => {
 <summary>Show options for <code>--service ${service}</code> (${label})</summary>
 
 Use \`--service ${service}\` before these options. For the full help on your computer, run \`aniDL --service ${service} --help\`.
-${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll)\n' : ''}
+${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll)\n' : service === 'hidive' ? '\n[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)\n' : ''}
 ${renderOptions(options, service)}
 
 </details>`;

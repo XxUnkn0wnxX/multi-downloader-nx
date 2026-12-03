@@ -408,6 +408,19 @@ type PlaybackRouting = {
 	offline?: Extract<OfflineEligibility, { kind: 'offline' }> & { controller: AbortController };
 };
 type PlaybackSelection = Pick<CrunchyDownloadOptions, 'cstream' | 'vstream' | 'astream' | 'novids' | 'noaudio' | 'hslang' | 'offlineLic'>;
+type CrunchyLanguageMetadata = {
+	audio_locale?: string;
+	versions?: { audio_locale: string }[] | null;
+	subtitle_locales?: string[];
+	available_offline?: boolean;
+};
+
+function nextSeasonSelector(episode: string, width: number, labels: { ep: number[]; sp: number }) {
+	const number = parseInt(episode, 10);
+	if (!/^\d+$/.test(episode) || labels.ep.includes(number)) return 'S' + String(++labels.sp).padStart(width, '0');
+	labels.ep.push(number);
+	return String(number).padStart(width, '0');
+}
 
 type GlobalVideoPass = {
 	kind: 'video' | 'audio';
@@ -453,7 +466,7 @@ export default class Crunchy implements ServiceClass {
 	) {
 		this.cfg = yamlCfg.loadCfg(readOnly);
 		this.token = yamlCfg.loadCRToken();
-		this.req = new reqModule.Req(readOnly);
+		this.req = new reqModule.Req(readOnly, 'crunchy');
 		this.locale = 'en-US';
 	}
 
@@ -867,6 +880,7 @@ export default class Crunchy implements ServiceClass {
 		}
 		this.locale = argv.locale;
 		if (argv.debug) this.debug = true;
+		if (argv.checklangs) return this.checkLanguages(argv);
 
 		// load binaries
 		this.cfg.bin = await yamlCfg.loadBinCfg();
@@ -2689,7 +2703,7 @@ export default class Crunchy implements ServiceClass {
 			q: data.search,
 			n: '5',
 			start: data.page ? `${(data.page - 1) * 5}` : '0',
-			type: data['search-type'] ?? getDefault('search-type', this.cfg.cli),
+			type: data['search-type'] ?? getDefault('search-type', this.cfg.cli, 'crunchy'),
 			locale: this.locale
 		}).toString();
 		const searchReq = await this.req.getData(`${api.search}?${searchParams}`, searchReqOpts);
@@ -3086,7 +3100,7 @@ export default class Crunchy implements ServiceClass {
 		all: boolean,
 		selection?: Pick<CrunchyMultiDownload, 'dubLang' | 'allDubs'>
 	): Promise<ResponseBase<CrunchyEpMeta[]>> {
-		selection ??= { dubLang: yargs.appArgv(this.cfg.cli).dubLang };
+		selection ??= { dubLang: yargs.appArgv(this.cfg.cli, process.env.isGUI === 'true', 'crunchy').dubLang };
 		if (!this.signedCms) {
 			console.error('Authentication required!');
 			return { isOk: false, reason: new Error('Authentication required') };
@@ -3191,16 +3205,8 @@ export default class Crunchy implements ServiceClass {
 				item.season_title = 'NO_TITLE';
 				item.series_title = 'NO_TITLE';
 			}
-			const epNum = item.episode;
-			let isSpecial = false;
 			item.isSelected = false;
-			if (!epNum.match(/^\d+$/) || epNumList.ep.indexOf(parseInt(epNum, 10)) > -1) {
-				isSpecial = true;
-				epNumList.sp++;
-			} else {
-				epNumList.ep.push(parseInt(epNum, 10));
-			}
-			const selEpId = isSpecial ? 'S' + epNumList.sp.toString().padStart(epNumLen, '0') : '' + parseInt(epNum, 10).toString().padStart(epNumLen, '0');
+			const selEpId = nextSeasonSelector(item.episode, epNumLen, epNumList);
 			// set data
 			const images = (item.images?.thumbnail ?? [[{ source: '/notFound.png' }]])[0];
 			const epMeta: CrunchyEpMeta = {
@@ -5211,7 +5217,7 @@ export default class Crunchy implements ServiceClass {
 							const suffix = playlist.segments[0].map ? 'm4s' : 'ts';
 							const output = `${tsFile}.${track.kind}.${suffix}`;
 							logStreamParts(track.kind, playlist.segments.length, options.partsize);
-							const transfer = await new streamdl({
+							const transfer = await new streamdl({ request: this.req,
 								output, timeout: options.timeout, m3u8json: playlist, threads: options.partsize,
 								aria2c: this.cfg.bin.aria2c, aria2Threads: options.threads, fsRetryTime: options.fsRetryTime * 1000,
 								override: options.force, signal: offlineSignal, userAgent: this.mediaUserAgent(track.owner),
@@ -5261,11 +5267,11 @@ export default class Crunchy implements ServiceClass {
 						const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
 						const parseLanguage = langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || '');
 						const vstreamPlaylists = globalPass?.kind === 'audio' ? {} : fresh
-							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { userAgent: videoUserAgent, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: options.dryRun && astreamPlaylistsReq !== vstreamPlaylistsReq });
+							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
+							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: options.dryRun && astreamPlaylistsReq !== vstreamPlaylistsReq });
 						const astreamPlaylists = globalPass?.kind === 'video' || hlsAudioPreview ? {} : globalPass?.kind === 'audio'
-							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { userAgent: audioUserAgent, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true }) : vstreamPlaylists;
+							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
+							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true }) : vstreamPlaylists;
 						const dashAudio = dashAudioQualities(astreamPlaylists, options.x, globalPass ? 0 : options.q);
 						const { audios, selected: chosenAudioQuality } = dashAudio;
 						const extra = !globalPass && !options.novids && vcurStream.hardsub_lang === '-' && !(dlVideoOnce && options.dlVideoOnce)
@@ -5386,8 +5392,8 @@ export default class Crunchy implements ServiceClass {
 								const headers = keyHeaders(token, owner);
 								try {
 									const keys = routing.offline
-										? await getOfflineKeysWVD(pssh, api.drm_widevine_offline, headers, offlineSignal, recordFailure, api.drm_widevine_offline_backup)
-										: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, streamingLicense, headers, recordFailure);
+										? await getOfflineKeysWVD(pssh, api.drm_widevine_offline, headers, offlineSignal, recordFailure, api.drm_widevine_offline_backup, this.req)
+										: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, streamingLicense, headers, recordFailure, this.req);
 									const usable = keys.filter((key) => key?.kid && key.key);
 									if (usable.length) {
 										console.info(`${backend} ${track} license accepted.`);
@@ -5432,6 +5438,7 @@ export default class Crunchy implements ServiceClass {
 								segments: chosenVideoSegments.segments
 							};
 							const videoDownload = await new streamdl({
+								request: this.req,
 								mediaHttp1: true,
 								signal: routing.offline ? acquisitionController.signal : undefined,
 								output: chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd ? `${tempTsFile}.video.enc.m4s` : `${tsFile}.video.m4s`,
@@ -5480,6 +5487,7 @@ export default class Crunchy implements ServiceClass {
 								segments: chosenAudioSegments.segments
 							};
 							const audioDownload = await new streamdl({
+								request: this.req,
 								mediaHttp1: true,
 								signal: routing.offline ? acquisitionController.signal : undefined,
 								output: chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd ? `${tempTsFile}.audio.enc.m4s` : `${tsFile}.audio.m4s`,
@@ -5683,7 +5691,7 @@ export default class Crunchy implements ServiceClass {
 									else addHlsAudioPreview();
 								} else if (audioFormat === 'DASH') {
 									const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
-									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
+									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
 									dashAudioSegments = audio.audios[audio.selected]?.segments;
 									console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
@@ -6213,9 +6221,111 @@ export default class Crunchy implements ServiceClass {
 		return true;
 	}
 
+	private async readLanguageCatalogue<T>(path: string, auth: FetchParams): Promise<T[] | undefined> {
+		const query = new URLSearchParams({ force_locale: '', preferred_audio_language: 'ja-JP', locale: this.locale });
+		const result = await this.req.getData(`${api.content_cms}/${path}?${query}`, {
+			...auth,
+			quietDebug: true,
+			redirect: 'manual',
+			signal: AbortSignal.timeout(15_000)
+		});
+		const response = result.res ?? result.error?.res;
+		if (!result.ok || !response?.ok) {
+			console.error(`Crunchyroll catalogue request failed${response ? ` (HTTP ${response.status})` : ''}.`);
+			return;
+		}
+		const page = (await response.json().catch(() => undefined)) as { data?: T[]; total?: number } | undefined;
+		if (!Array.isArray(page?.data) || (typeof page.total === 'number' && page.total > page.data.length)) {
+			console.error('Crunchyroll catalogue returned incomplete episode metadata.');
+			return;
+		}
+		return page.data;
+	}
+
+	private async checkLanguages(options: ReturnType<typeof yargs.appArgv>): Promise<boolean> {
+		const { s, series, e, all, but, offlineLic } = options;
+		const selector = parseSelect(e ?? '');
+		const validId = (value: string) => /^[0-9A-Z]{9,}$/.test(value);
+		if ((s && !validId(s)) || (series && !validId(series)) || (!s && !series && (!selector.values.length || selector.values.some((value) => !validId(value))))) {
+			console.error('Use --checklangs with -s SEASON_ID, --srz SERIES_ID or -e CONTENT_ID.');
+			return false;
+		}
+		let auth: FetchParams;
+		if (offlineLic) {
+			const routing = await this.resolvePlaybackRouting({ ...options, novids: false, noaudio: false });
+			if (!routing) return false;
+			auth = this.playbackHeaders(routing.video);
+		} else {
+			if (!(await this.refreshToken(true, true))) return false;
+			auth = { headers: { Authorization: `Bearer ${this.token.access_token}`, ...this.deviceHeaders() } };
+		}
+		const wanted = (keys: string[]) => all || !e || selector.isSelected(keys) !== !!but;
+		let shown = 0;
+		let complete = true;
+		const print = (heading: string, items: CrunchyLanguageMetadata[]) => {
+			const dubs = [...new Set(items.flatMap((item) => [item.audio_locale, ...(item.versions ?? []).map((version) => version.audio_locale)]).filter(Boolean))];
+			const subs = [...new Set(items.flatMap((item) => item.subtitle_locales ?? []).filter(Boolean))];
+			console.info(heading);
+			if (offlineLic) {
+				const count = items.filter((item) => item.available_offline === true).length;
+				const availability = count > 0 ? 'Advertised' : items.every((item) => item.available_offline === false) ? 'Unavailable' : 'Unreported';
+				console.info(`  Offline availability: ${availability}`);
+			}
+			const audio = dubs.map((locale) => {
+				const lang = langsData.languages.find((item) => item.cr_locale === locale);
+				return lang ? `${lang.name} (${lang.code}, ${locale})` : locale;
+			});
+			const qualifier = offlineLic ? ' (catalogue)' : '';
+			console.info(`  Audio${qualifier}: ${audio.join(', ') || 'Unreported'}`);
+			console.info(`  Subtitles${qualifier}: ${subs.join(', ') || (items.every((item) => Array.isArray(item.subtitle_locales)) ? 'None advertised' : 'Unreported')}`);
+			shown++;
+		};
+		if (series) {
+			const result = await this.listSeriesID(series, options, auth);
+			if (result.incomplete) return false;
+			for (const [key, { items }] of Object.entries(result.data)) {
+				const first = items[0];
+				const ordinal = key.startsWith('E') ? key.slice(1) : key;
+				const number = options.absolute ? String(first.episode_number ?? first.episode ?? ordinal) : ordinal;
+				if (wanted([number, ...items.flatMap((item) => [item.id, ...(item.versions ?? []).map((version) => version.guid)])]))
+					print(`[${key}] [E:${first.id}] ${first.title}`, items);
+			}
+		} else if (s) {
+			const episodes = await this.readLanguageCatalogue<CrunchyEpisode>(`seasons/${encodeURIComponent(s)}/episodes`, auth);
+			if (!episodes) return false;
+			const labels = { ep: [] as number[], sp: 0 };
+			for (const item of episodes) {
+				const number = nextSeasonSelector(item.episode, options.numbers, labels);
+				if (wanted([number, item.id, ...(item.versions ?? []).map((version) => version.guid)])) print(`[${number}] [E:${item.id}] ${item.title}`, [item]);
+			}
+		} else {
+			const ids = [...new Set(selector.values)];
+			for (let i = 0; i < ids.length; i += 25) {
+				const batch = ids.slice(i, i + 25);
+				const objects = await this.readLanguageCatalogue<AndroidObject>(`objects/${batch.map(encodeURIComponent).join(',')}`, auth);
+				if (!objects) return false;
+				const byId = new Map(objects.map((item) => [item.id, item]));
+				for (const id of batch) {
+					const item = byId.get(id);
+					const metadata = item?.episode_metadata ?? item?.movie_metadata ?? item?.movie_listing_metadata;
+					if (!item || !metadata) {
+						console.error(`Crunchyroll content ${id} did not return episode or movie metadata.`);
+						complete = false;
+						continue;
+					}
+					const kind = item.episode_metadata ? 'E' : item.movie_metadata ? 'M' : 'F';
+					print(`[${kind}:${id}] ${item.title}`, [metadata]);
+				}
+			}
+		}
+		if (!shown) console.error('No Crunchyroll episodes or movies matched the selection.');
+		return shown > 0 && complete;
+	}
+
 	public async listSeriesID(
 		id: string,
-		data?: CrunchyMultiDownload
+		data?: CrunchyMultiDownload,
+		catalogueAuth?: FetchParams
 	): Promise<{
 		list: Episode[];
 		data: Record<
@@ -6225,12 +6335,15 @@ export default class Crunchy implements ServiceClass {
 				langs: langsData.LanguageItem[];
 			}
 		>;
+		incomplete?: boolean;
 	}> {
-		if (!(await this.refreshToken(true, true))) return { data: {}, list: [] };
+		if (!catalogueAuth && !(await this.refreshToken(true, true))) return { data: {}, list: [] };
 		let serieshasversions = true;
-		const parsed = await this.parseSeriesById(id);
-		if (!parsed) return { data: {}, list: [] };
-		const result = this.parseSeriesResult(parsed);
+		const parsed = catalogueAuth ? undefined : await this.parseSeriesById(id);
+		const seasons = catalogueAuth
+			? await this.readLanguageCatalogue<SeriesSearchItem>(`series/${encodeURIComponent(id)}/seasons`, catalogueAuth)
+			: parsed && Object.values(this.parseSeriesResult(parsed)).flatMap((group) => Object.values(group));
+		if (!seasons) return { data: {}, list: [], incomplete: true };
 		const episodes: Record<
 			string,
 			{
@@ -6238,51 +6351,59 @@ export default class Crunchy implements ServiceClass {
 				langs: langsData.LanguageItem[];
 			}
 		> = {};
-		for (const season of Object.keys(result) as unknown as number[]) {
-			for (const key of Object.keys(result[season])) {
-				const s = result[season][key];
-				if (data?.s && s.id !== data.s) continue;
-				(await this.getSeasonDataById(s))?.data?.forEach((episode) => {
-					//TODO: Make sure the below code is ok
-					//Prepare the episode array
-					let item;
-					const seasonIdentifier = s.identifier ? s.identifier.split('|')[1] : `S${episode.season_number}`;
-					if (!Object.prototype.hasOwnProperty.call(episodes, `${seasonIdentifier}E${episode.episode || episode.episode_number}`)) {
-						item = episodes[`${seasonIdentifier}E${episode.episode || episode.episode_number}`] = {
-							items: [] as CrunchyEpisode[],
-							langs: [] as langsData.LanguageItem[]
-						};
-					} else {
-						item = episodes[`${seasonIdentifier}E${episode.episode || episode.episode_number}`];
-					}
+		const checkedSeasons = new Set<string>();
+		for (const s of seasons) {
+			if (data?.s && s.id !== data.s) continue;
+			if (catalogueAuth && checkedSeasons.has(s.id)) continue;
+			checkedSeasons.add(s.id);
+			const rows = catalogueAuth
+				? await this.readLanguageCatalogue<CrunchyEpisode>(`seasons/${encodeURIComponent(s.id)}/episodes`, catalogueAuth)
+				: (await this.getSeasonDataById(s))?.data;
+			if (catalogueAuth && !rows) return { data: {}, list: [], incomplete: true };
+			rows?.forEach((episode) => {
+				//TODO: Make sure the below code is ok
+				//Prepare the episode array
+				let item;
+				const seasonIdentifier = s.identifier ? s.identifier.split('|')[1] : `S${episode.season_number}`;
+				if (!Object.prototype.hasOwnProperty.call(episodes, `${seasonIdentifier}E${episode.episode || episode.episode_number}`)) {
+					item = episodes[`${seasonIdentifier}E${episode.episode || episode.episode_number}`] = {
+						items: [] as CrunchyEpisode[],
+						langs: [] as langsData.LanguageItem[]
+					};
+				} else {
+					item = episodes[`${seasonIdentifier}E${episode.episode || episode.episode_number}`];
+				}
+				if (catalogueAuth) {
+					item.items.push(episode);
+					return;
+				}
 
-					if (episode.versions) {
-						//Iterate over episode versions for audio languages
-						for (const version of episode.versions) {
-							//Make sure there is only one of the same language
-							if (!item.langs.find((a) => a?.cr_locale == version.audio_locale)) {
-								//Push to arrays if there is no duplicates of the same language.
-								item.items.push(episode);
-								item.langs.push(langsData.languages.find((a) => a.cr_locale == version.audio_locale) as langsData.LanguageItem);
-							}
-						}
-						//Sort audio tracks according to the order of languages passed to the 'dubLang' option
-						const argv = yargs.appArgv(this.cfg.cli);
-						if (!argv.allDubs) {
-							item.langs.sort((a, b) => argv.dubLang.indexOf(a.code) - argv.dubLang.indexOf(b.code));
-						}
-					} else {
-						//Episode didn't have versions, mark it as such to be logged.
-						serieshasversions = false;
+				if (episode.versions) {
+					//Iterate over episode versions for audio languages
+					for (const version of episode.versions) {
 						//Make sure there is only one of the same language
-						if (!item.langs.find((a) => a?.cr_locale == episode.audio_locale)) {
+						if (!item.langs.find((a) => a?.cr_locale == version.audio_locale)) {
 							//Push to arrays if there is no duplicates of the same language.
 							item.items.push(episode);
-							item.langs.push(langsData.languages.find((a) => a.cr_locale == episode.audio_locale) as langsData.LanguageItem);
+							item.langs.push(langsData.languages.find((a) => a.cr_locale == version.audio_locale) as langsData.LanguageItem);
 						}
 					}
-				});
-			}
+					//Sort audio tracks according to the order of languages passed to the 'dubLang' option
+					const argv = yargs.appArgv(this.cfg.cli, process.env.isGUI === 'true', 'crunchy');
+					if (!argv.allDubs) {
+						item.langs.sort((a, b) => argv.dubLang.indexOf(a.code) - argv.dubLang.indexOf(b.code));
+					}
+				} else {
+					//Episode didn't have versions, mark it as such to be logged.
+					serieshasversions = false;
+					//Make sure there is only one of the same language
+					if (!item.langs.find((a) => a?.cr_locale == episode.audio_locale)) {
+						//Push to arrays if there is no duplicates of the same language.
+						item.items.push(episode);
+						item.langs.push(langsData.languages.find((a) => a.cr_locale == episode.audio_locale) as langsData.LanguageItem);
+					}
+				}
+			});
 		}
 
 		const itemIndexes = {
@@ -6303,6 +6424,7 @@ export default class Crunchy implements ServiceClass {
 		const specials = Object.entries(episodes).filter((a) => a[0].startsWith('S')),
 			normal = Object.entries(episodes).filter((a) => a[0].startsWith('E')),
 			sortedEpisodes = Object.fromEntries([...normal, ...specials]);
+		if (catalogueAuth) return { data: sortedEpisodes, list: [] };
 
 		for (const key of Object.keys(sortedEpisodes)) {
 			const item = sortedEpisodes[key];

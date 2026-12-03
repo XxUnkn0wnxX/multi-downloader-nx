@@ -70,6 +70,8 @@ type HidiveClient = Readonly<{ userAgent?: string }>;
 type PlaybackEpisode = { episode: NewHidiveEpisode; inline?: Pick<NewHidivePlayback, 'dash' | 'hls'> };
 type PlaybackManifest = { dash: Format; body: string; v5: boolean; owner: HidiveClient; episode: NewHidiveEpisode };
 type PlaybackOptions = { dryRun?: boolean; novids?: boolean; noaudio?: boolean; q?: number; x?: number; dubLang?: string[]; allDubs?: boolean; offlineLic?: boolean };
+type SearchSeasons = { seasons: NewHidiveSeries['seasons']; complete: boolean };
+type HidiveLanguageEpisode = Pick<Episode, 'id' | 'title'> & Partial<Pick<Episode, 'episodeInformation' | 'contentDownload' | 'offlinePlaybackLanguages'>>;
 type HidiveOfflineLicense = { url: string; keyIds: string[] };
 type HidiveOfflineSource = {
 	streams: MPDParsed;
@@ -160,7 +162,7 @@ function accessTokenExpired(token: string): boolean {
 	return typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= Date.now() / 1000;
 }
 
-const seriesPath = (id: number) => `/v4/series/${id}?rpp=20`;
+const seriesPath = (id: number, lastSeen?: number) => `/v4/series/${id}?rpp=20${lastSeen === undefined ? '' : `&lastSeen=${lastSeen}`}`;
 
 function isUnauthorized(result: HidiveApiResult): boolean {
 	return (result.res ?? result.error?.res)?.status === 401;
@@ -309,7 +311,7 @@ export default class Hidive implements ServiceClass {
 		const type = this.token.auth_type;
 		const userAgent = isNativeHidive(type) ? api[`hd_${type}_userAgent`] : type === 'web' ? this.token.web_auth_profile?.userAgent : apiUserAgent;
 		this.accountClient = Object.freeze({ userAgent });
-		this.req = new reqModule.Req(readOnly);
+		this.req = new reqModule.Req(readOnly, 'hidive');
 	}
 
 	public async cli() {
@@ -318,6 +320,7 @@ export default class Hidive implements ServiceClass {
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkSavedSignIns();
 		if (argv.checkStatus) return this.checkStatus();
+		if (argv.checklangs) return this.checkLanguages(argv);
 		if (argv.nosess && !argv.dryRun && (argv.auth || argv.crunchyAuthExplicit)) console.info('This HIDIVE sign-in is temporary and ends when the command exits.');
 		if (argv.crunchyAuthExplicit && argv.device === 'androidtv') return this.signInAndroidTv(!!argv.dryRun);
 		if (argv.crunchyAuthExplicit && argv.device === 'web') {
@@ -377,7 +380,7 @@ export default class Hidive implements ServiceClass {
 			if (password === undefined) return false;
 			return (await this.signIn({ username, password })).isOk;
 		} else if (argv.search && argv.search.length > 2) {
-			await this.doSearch({ ...argv, search: argv.search as string });
+			return (await this.doSearch({ ...argv, search: argv.search as string }, true)).isOk;
 		} else if (argv.s && !isNaN(parseInt(argv.s, 10)) && parseInt(argv.s, 10) > 0) {
 			const sessions = this.mediaSessions(argv);
 			if (!sessions) return false;
@@ -480,7 +483,7 @@ export default class Hidive implements ServiceClass {
 		method: 'GET' | 'POST',
 		authHeader?: string,
 		signal?: AbortSignal,
-		recordRateLimit = true
+		{ recordRateLimit = true, optionalNotFound = false }: { recordRateLimit?: boolean; optionalNotFound?: boolean } = {}
 	): Promise<HidiveApiResult> {
 		const type = this.token.auth_type;
 		const native = isNativeHidive(type) ? type : undefined;
@@ -549,6 +552,7 @@ export default class Hidive implements ServiceClass {
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
 		if (!apiReq.ok || !apiReq.res) {
 			const response = apiReq.res ?? apiReq.error?.res;
+			if (optionalNotFound && response?.status === 404) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if ((endpoint === accountProfilePath || endpoint === callerCountryPath) && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (response?.status === 429) {
 				const scope = recordRateLimit && !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
@@ -770,7 +774,7 @@ export default class Hidive implements ServiceClass {
 
 		let list = initBody?.userProfiles;
 		if (!Array.isArray(list?.items)) {
-			const result = await candidate.apiReqOnce('/v1/profile', '', 'auth', 'GET', undefined, signal, false);
+			const result = await candidate.apiReqOnce('/v1/profile', '', 'auth', 'GET', undefined, signal, { recordRateLimit: false });
 			list = result.ok && (await result.res?.json().catch(() => undefined));
 		}
 		if (!Array.isArray(list?.items) || signal.aborted) return fail('the viewing profiles');
@@ -800,7 +804,7 @@ export default class Hidive implements ServiceClass {
 						'POST',
 						undefined,
 						selectionSignal,
-						false
+						{ recordRateLimit: false }
 					);
 					const body = result.ok && (await result.res?.json().catch(() => undefined));
 					const chosen = candidate.nativeCredentials(body, identity.subject, 'authToken');
@@ -908,7 +912,7 @@ export default class Hidive implements ServiceClass {
 	private requestRenewal(scope: RenewalScope, signal?: AbortSignal, recordRateLimit = true) {
 		if (scope === 'recovery') {
 			const endpoint = this.token.auth_type === 'androidtv' ? androidTvInitPath : this.token.auth_type === 'android' ? androidInitPath : '/v1/init/';
-			return this.apiReqOnce(endpoint, '', 'both', 'GET', undefined, signal, recordRateLimit);
+			return this.apiReqOnce(endpoint, '', 'both', 'GET', undefined, signal, { recordRateLimit });
 		}
 		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST', undefined, signal);
 	}
@@ -1200,7 +1204,14 @@ export default class Hidive implements ServiceClass {
 		return result === 'success';
 	}
 
-	public async doSearch(data: SearchData): Promise<SearchResponse> {
+	public async doSearch(data: SearchData, showSeasonIds = false): Promise<SearchResponse> {
+		const categories = { live_event: 'LIVE_EVENT', video: 'VOD_VIDEO', playlist: 'VOD_PLAYLIST', series: 'VOD_SERIES' };
+		const type = showSeasonIds ? (data['search-type'] ?? 'all') : 'all';
+		const selected = Object.entries(categories).filter(([key]) => type === 'all' || key === type);
+		if (!selected.length) {
+			console.error('HIDIVE --search-type accepts all, series, video, playlist or live_event.');
+			return { isOk: false, reason: new Error('Invalid HIDIVE search type') };
+		}
 		const owner = this.accountClient;
 		if (this.hasAccountSession() && !(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
 		const searchReq = await this.req.getData(
@@ -1209,40 +1220,15 @@ export default class Hidive implements ServiceClass {
 				method: 'POST',
 				headers: clientHeaders(this.accountClient),
 				body: JSON.stringify({
-					requests: [
-						{
-							indexName: 'prod-dce.hidive-livestreaming-events',
-							params:
-								'query=' +
-								encodeURIComponent(data.search) +
-								'&facetFilters=%5B%22type%3ALIVE_EVENT%22%5D&hitsPerPage=25' +
-								(data.page ? '&page=' + (data.page - 1) : '')
-						},
-						{
-							indexName: 'prod-dce.hidive-livestreaming-events',
-							params:
-								'query=' +
-								encodeURIComponent(data.search) +
-								'&facetFilters=%5B%22type%3AVOD_VIDEO%22%5D&hitsPerPage=25' +
-								(data.page ? '&page=' + (data.page - 1) : '')
-						},
-						{
-							indexName: 'prod-dce.hidive-livestreaming-events',
-							params:
-								'query=' +
-								encodeURIComponent(data.search) +
-								'&facetFilters=%5B%22type%3AVOD_PLAYLIST%22%5D&hitsPerPage=25' +
-								(data.page ? '&page=' + (data.page - 1) : '')
-						},
-						{
-							indexName: 'prod-dce.hidive-livestreaming-events',
-							params:
-								'query=' +
-								encodeURIComponent(data.search) +
-								'&facetFilters=%5B%22type%3AVOD_SERIES%22%5D&hitsPerPage=25' +
-								(data.page ? '&page=' + (data.page - 1) : '')
-						}
-					]
+					requests: selected.map(([, facet]) => ({
+						indexName: 'prod-dce.hidive-livestreaming-events',
+						params: new URLSearchParams({
+							query: data.search,
+							facetFilters: JSON.stringify([`type:${facet}`]),
+							hitsPerPage: '25',
+							...(data.page ? { page: String(data.page - 1) } : {})
+						}).toString()
+					}))
 				})
 			}
 		);
@@ -1251,20 +1237,20 @@ export default class Hidive implements ServiceClass {
 			return { isOk: false, reason: new Error('Search failed. No more information provided') };
 		}
 		const searchData = JSON.parse(await searchReq.res.text()) as NewHidiveSearch;
-		const searchItems: Hit[] = [];
+		const searchItems = searchData.results.flatMap((category) => category.hits);
+		const seasonLists = showSeasonIds ? await this.searchSeasonIds(searchItems) : undefined;
 		console.info('Search Results:');
-		for (const category of searchData.results) {
-			for (const hit of category.hits) {
-				searchItems.push(hit);
-				let fullType: string;
-				if (hit.type == 'VOD_SERIES') {
-					fullType = `Z.${hit.id}`;
-				} else if (hit.type == 'VOD_VIDEO') {
-					fullType = `E.${hit.id}`;
-				} else {
-					fullType = `${hit.type} #${hit.id}`;
+		for (const hit of searchItems) {
+			const fullType = hit.type === 'VOD_SERIES' ? `Z.${hit.id}` : hit.type === 'VOD_VIDEO' ? `E.${hit.id}` : `${hit.type} #${hit.id}`;
+			console.log(`[${fullType}] ${hit.name} ${hit.seasonsCount ? '(' + hit.seasonsCount + ' Seasons)' : ''}`);
+			if (seasonLists && hit.type === 'VOD_SERIES') {
+				const list = seasonLists.get(hit.id);
+				for (const season of list?.seasons ?? []) {
+					const title = season.title || (Number.isSafeInteger(season.seasonNumber) ? `Season ${season.seasonNumber}` : 'Season');
+					console.log(`  [S.${season.id}] ${title}`);
 				}
-				console.log(`[${fullType}] ${hit.name} ${hit.seasonsCount ? '(' + hit.seasonsCount + ' Seasons)' : ''}`);
+				if (!list?.complete || list.seasons.length < hit.seasonsCount) console.info(`  ${list?.seasons.length ? 'Season list incomplete' : 'Season IDs unavailable'}.`);
+				else if (!list.seasons.length) console.info('  No seasons found.');
 			}
 		}
 		return {
@@ -1283,8 +1269,60 @@ export default class Hidive implements ServiceClass {
 		};
 	}
 
-	public async getSeries(id: number, owner = this.accountClient) {
-		const getSeriesData = await this.apiReq(seriesPath(id), '', 'auth', 'GET', undefined, owner);
+	private async searchSeasonIds(hits: Hit[]) {
+		const ids = new Set(hits.filter((hit) => hit.type === 'VOD_SERIES' && Number.isSafeInteger(hit.id) && hit.id > 0).map((hit) => hit.id));
+		const lists = new Map<number, SearchSeasons>();
+		if (!ids.size) return lists;
+		// Use one catalogue guest token for this search page without changing the saved sign-in.
+		const catalogue = new Hidive(this.debug, true, {});
+		const deadline = AbortSignal.timeout(25_000);
+		const requestSignal = () => AbortSignal.any([deadline, AbortSignal.timeout(6_000)]);
+		const guest = await catalogue.apiReqOnce('/v2/login/guest/checkin', '', 'none', 'POST', undefined, requestSignal());
+		if (!guest.ok || !guest.res) return lists;
+		const token = (await guest.res.json().catch(() => undefined))?.authorisationToken;
+		if (!isHidiveHeaderCredential(token)) return lists;
+		for (const id of ids) {
+			const list: SearchSeasons = { seasons: [], complete: false };
+			lists.set(id, list);
+			const knownSeasons = new Set<number>();
+			const seenCursors = new Set<number>();
+			let lastSeen: number | undefined;
+			let everySeasonHasAnId = true;
+			while (!deadline.aborted) {
+				// Match the search and guest request's proxy mode for every catalogue page.
+				const result = await catalogue.apiReqOnce(seriesPath(id, lastSeen), '', 'other', 'GET', `Bearer ${token}`, requestSignal(), { optionalNotFound: true });
+				const response = result.res ?? result.error?.res;
+				if (!result.ok || !response?.ok) {
+					await response?.body?.cancel().catch(() => {});
+					if (!response || result.appKeyInvalid || response.status === 401 || response.status === 429 || response.status >= 500 || playbackFallbackBlocked(response))
+						return lists;
+					break;
+				}
+				const page = (await response.json().catch(() => undefined)) as NewHidiveSeries | undefined;
+				if (page?.id !== id || !Array.isArray(page.seasons)) break;
+				for (const season of page.seasons) {
+					if (!season || !Number.isSafeInteger(season.id) || season.id <= 0) everySeasonHasAnId = false;
+					else if (!knownSeasons.has(season.id)) {
+						knownSeasons.add(season.id);
+						list.seasons.push(season);
+					}
+				}
+				if (page.paging?.moreDataAvailable === false) {
+					list.complete = everySeasonHasAnId;
+					break;
+				}
+				const cursor = page.paging?.lastSeen;
+				if (!page.paging?.moreDataAvailable || !Number.isSafeInteger(cursor) || cursor <= 0 || seenCursors.has(cursor)) break;
+				seenCursors.add(cursor);
+				lastSeen = cursor;
+			}
+			if (deadline.aborted) return lists;
+		}
+		return lists;
+	}
+
+	public async getSeries(id: number, owner = this.accountClient, lastSeen?: number) {
+		const getSeriesData = await this.apiReq(seriesPath(id, lastSeen), '', 'auth', 'GET', undefined, owner);
 		if (!getSeriesData.ok || !getSeriesData.res) {
 			console.error('Failed to get Series Data');
 			return { isOk: false };
@@ -1371,6 +1409,146 @@ export default class Hidive implements ServiceClass {
 		if (playbackFallbackBlocked(response)) return;
 		console.warn('HIDIVE V5 playback unavailable. Trying V4 playback.');
 		return this.getV4PlaybackEpisode(id, owner);
+	}
+
+	private async languageCataloguePages<T extends { id: number; paging?: { moreDataAvailable: boolean; lastSeen: number } }>(
+		id: number,
+		read: (id: number, lastSeen?: number) => Promise<{ isOk: boolean; value?: T }>
+	) {
+		const pages: T[] = [];
+		const cursors = new Set<number>();
+		let cursor: number | undefined;
+		while (true) {
+			const result = await read(id, cursor);
+			const page = result.isOk ? result.value : undefined;
+			if (page?.id !== id) return;
+			pages.push(page);
+			if (!page.paging?.moreDataAvailable) return pages;
+			cursor = page.paging.lastSeen;
+			if (!Number.isSafeInteger(cursor) || cursor <= 0 || cursors.has(cursor)) return;
+			cursors.add(cursor);
+		}
+	}
+
+	private async checkLanguages(options: ReturnType<typeof yargs.appArgv>): Promise<boolean> {
+		const parent = options.s ?? options.srz;
+		const targets = parent
+			? [parent]
+			: (options.e ?? '')
+					.trim()
+					.split(/[,\s]+/)
+					.filter(Boolean);
+		if (!targets.length || targets.some((target) => !/^\d+$/.test(target) || !Number.isSafeInteger(Number(target)) || Number(target) <= 0)) {
+			console.error('Use --checklangs with -s SEASON_ID, --srz SERIES_ID or -e CONTENT_ID.');
+			return false;
+		}
+		const [id] = targets.map(Number);
+		const sessions = this.mediaSessions({ ...options, novids: true, noaudio: false });
+		if (!sessions) return false;
+		const service = sessions.audio;
+		const owner = sessions.audioOwner;
+		let episodes: HidiveLanguageEpisode[];
+		if (options.s || options.srz) {
+			const ids = new Set<number>();
+			if (options.s) ids.add(id);
+			else {
+				const series = await service.languageCataloguePages(id, (seriesId, cursor) => service.getSeries(seriesId, owner, cursor));
+				if (!series || series.some((page) => !Array.isArray(page.seasons))) {
+					console.error('HIDIVE series catalogue could not be read completely.');
+					return false;
+				}
+				for (const page of series) {
+					for (const season of page.seasons) {
+						if (!Number.isSafeInteger(season?.id) || season.id <= 0) {
+							console.error('HIDIVE series returned an invalid season ID.');
+							return false;
+						}
+						ids.add(season.id);
+					}
+				}
+			}
+			const selected = parseSelect(options.e ?? '');
+			const byId = new Map<number, HidiveLanguageEpisode>();
+			for (const seasonId of ids) {
+				const pages = await service.languageCataloguePages(seasonId, (season, cursor) => service.getSeason(season, cursor, owner));
+				if (!pages || pages.some((page) => !Array.isArray(page.episodes))) {
+					console.error(`HIDIVE season ${seasonId} catalogue could not be read completely.`);
+					return false;
+				}
+				for (const { episodes: rows } of pages) {
+					for (const row of rows) {
+						if (!Number.isSafeInteger(row?.id) || row.id <= 0 || typeof row.title !== 'string') continue;
+						if (row.duration === 10 || /\d{1,2}\/\d{1,2}\/\d{2,4} \d{1,2}:\d{2} UTC/.test(row.title)) continue;
+						const number = row.title.includes(' - ') ? parseFloat(row.title.split(' - ')[0].replace('E', '')) : row.episodeInformation?.episodeNumber;
+						if (options.all || !options.e || selected.isSelected([String(number), String(row.id)]) !== !!options.but) byId.set(row.id, row);
+					}
+				}
+			}
+			episodes = [...byId.values()];
+		} else episodes = [...new Set(targets.map(Number))].map((contentId) => ({ id: contentId, title: `Content ${contentId}` }));
+		if (!episodes.length) {
+			console.error('No HIDIVE episodes matched the selection.');
+			return false;
+		}
+		const describe = (raw: string) => {
+			const lang = langsData.languages.find(({ code, cr_locale, new_hd_locale }) =>
+				[code, cr_locale, new_hd_locale].some((value) => value?.toLowerCase() === raw.toLowerCase())
+			);
+			return lang ? `${lang.name} (${lang.code})` : raw;
+		};
+		for (const row of episodes) {
+			if (options.offlineLic) {
+				const episode = row.contentDownload?.permission && Array.isArray(row.offlinePlaybackLanguages) ? row : await service.getEpisodeData(row.id, owner, false);
+				if (episode?.id !== row.id) {
+					console.error(`HIDIVE content ${row.id} did not return offline catalogue metadata.`);
+					return false;
+				}
+				console.info(`[E.${episode.id}] ${episode.title}`);
+				console.info(`  Offline availability: ${episode.contentDownload?.permission === 'ALLOWED' ? 'Allowed' : (episode.contentDownload?.permission ?? 'Unreported')}`);
+				const audio = Array.isArray(episode.offlinePlaybackLanguages) ? [...new Set(episode.offlinePlaybackLanguages)].map(describe) : [];
+				console.info(`  Offline audio: ${audio.join(', ') || 'Unreported'}`);
+				console.info('  Offline subtitles: Unreported by the catalogue');
+				continue;
+			}
+			const lookup = await service.getPlaybackEpisode(row.id, owner);
+			if (!lookup) {
+				console.error(`HIDIVE content ${row.id} did not return playback language metadata.`);
+				return false;
+			}
+			const playback = lookup.inline ?? (httpsMediaUrl(lookup.episode.playerUrlCallback) && (await service.getEpisodePlayback(lookup.episode, owner)));
+			const dash = playback && (Array.isArray(playback.dash) ? playback.dash : []).find((stream) => httpsMediaUrl(stream?.url) && !fairPlayDescriptor(stream));
+			if (!dash || owner !== service.accountClient) {
+				console.error(`HIDIVE episode ${row.id} did not offer a supported DASH manifest for language inspection.`);
+				return false;
+			}
+			const result = await service.req.getData(dash.url, {
+				headers: clientHeaders(owner),
+				quietDebug: true,
+				redirect: 'manual',
+				signal: AbortSignal.timeout(playbackDiscoveryTimeoutMs)
+			});
+			const body = result.ok && result.res ? await result.res.text().catch(() => undefined) : undefined;
+			if (!body || !usableV5Mpd(body, dash.drm?.jwtToken)) {
+				console.error(`HIDIVE episode ${row.id} returned an unreadable DASH manifest for language inspection.`);
+				return false;
+			}
+			try {
+				const read = inspectDash as unknown as (xml: string, opts: { manifestUri: string }) => ReturnType<typeof inspectDash>;
+				const audio = Object.values(read(body, { manifestUri: dash.url }).mediaGroups?.AUDIO?.audio ?? {}).flatMap((track) =>
+					typeof track.language === 'string' && track.language ? [describe(track.language)] : []
+				);
+				const subs = Array.isArray(dash.subtitles)
+					? dash.subtitles.flatMap((sub) => (sub?.format === 'vtt' && sub.language && httpsMediaUrl(sub.url) ? [sub.language] : []))
+					: [];
+				console.info(`[E.${lookup.episode.id}] ${lookup.episode.title}`);
+				console.info(`  Audio: ${[...new Set(audio)].join(', ') || 'Unreported'}`);
+				console.info(`  Subtitles: ${[...new Set(subs)].join(', ') || (Array.isArray(dash.subtitles) ? 'None advertised' : 'Unreported')}`);
+			} catch {
+				console.error(`HIDIVE episode ${row.id} language tracks could not be read.`);
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private async sampleSeasonSubtitles(season: NewHidiveSeason, owner: HidiveClient): Promise<string[]> {
@@ -1839,6 +2017,7 @@ export default class Hidive implements ServiceClass {
 		const { dash, body, owner, v5 } = source;
 		try {
 			const streams = await parse(body, undefined, v5 ? undefined : dash.url.split('master')[0], {
+				request: this.req,
 				userAgent: owner.userAgent,
 				preserveTrackProtection: true,
 				...(v5 && { manifestUrl: dash.url })
@@ -1919,7 +2098,7 @@ export default class Hidive implements ServiceClass {
 		}
 		if (!usableV5Mpd(body, ticket)) return;
 		try {
-			const parsed = await parse(body, undefined, undefined, { userAgent: owner.userAgent, manifestUrl: media.href, preserveTrackProtection: true });
+			const parsed = await parse(body, undefined, undefined, { request: this.req, userAgent: owner.userAgent, manifestUrl: media.href, preserveTrackProtection: true });
 			const server = hidiveStreamServer(Object.keys(parsed), options.x);
 			const selected = parsed[server];
 			if (!selected) return;
@@ -2330,8 +2509,8 @@ export default class Hidive implements ServiceClass {
 					failure = reason;
 				};
 				const keys = offline
-					? await getOfflineKeysWVD(pssh, offline.url, { ...headers, app: 'dice' }, undefined, reportFailure)
-					: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, hidiveLicenseUrl, headers, reportFailure);
+					? await getOfflineKeysWVD(pssh, offline.url, { ...headers, app: 'dice' }, undefined, reportFailure, undefined, this.req)
+					: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, hidiveLicenseUrl, headers, reportFailure, this.req);
 				encryptionKeys = keys.filter((key) => key?.kid && key.key);
 			} catch {
 				failure = 'the CDM could not process the license';
@@ -2357,6 +2536,7 @@ export default class Hidive implements ServiceClass {
 				segments: chosenVideoSegments.segments
 			};
 			const videoDownload = await new streamdl({
+				request: this.req,
 				userAgent: owner.userAgent,
 				mediaHttp1: true,
 				output: `${tempTsFile}.video.enc.m4s`,
@@ -2459,6 +2639,7 @@ export default class Hidive implements ServiceClass {
 					segments: chosenAudioSegments.segments
 				};
 				const audioDownload = await new streamdl({
+					request: this.req,
 					userAgent: owner.userAgent,
 					mediaHttp1: true,
 					output: `${tempTsFile}.audio.enc.m4s`,

@@ -379,28 +379,30 @@ try {
 		playerUrlCallback: 'https://playback.example/player',
 		offlinePlaybackLanguages: ['fra', 'deu']
 	};
-	await test('HIDIVE --srz and --series select a numeric series and pass the requested episode through the CLI', async () => {
-		for (const [alias, seriesId, episodeId] of [
+	await test('HIDIVE -s, --srz and --series pass the numeric catalogue and episode selections through the CLI', async () => {
+		for (const [alias, id, episodeId] of [
 			['--srz', '12345', '4'],
-			['--series', '67890', '7']
+			['--series', '67890', '7'],
+			['-s', '18884', '1']
 		]) {
-			const argv = { service: 'hidive', srz: seriesId, series: seriesId, e: episodeId, dryRun: true };
+			const useSeason = alias === '-s';
+			const argv = { service: 'hidive', ...(useSeason ? { s: id } : { srz: id, series: id }), e: episodeId, dryRun: true };
 			const service = loadHidive(undefined, false, argv);
 			const selectedEpisode = { episodeInformation: { episodeNumber: Number(episodeId) } };
 			const selections = [];
 			const downloads = [];
-			service.selectSeries = async (...args) => {
+			service[useSeason ? 'selectSeason' : 'selectSeries'] = async (...args) => {
 				selections.push(args);
-				return { isOk: true, showData: { id: Number(seriesId) }, value: [selectedEpisode] };
+				return { isOk: true, showData: { id: Number(id) }, value: [selectedEpisode] };
 			};
 			service.downloadEpisode = async (episode, options) => {
 				downloads.push({ episode, options });
 				return { isOk: true };
 			};
-			assert.equal(await service.cli(), undefined);
+			assert.equal(await service.cli(), useSeason ? true : undefined);
 			assert.deepEqual(
 				selections.map((args) => args.slice(0, 4)),
-				[[Number(seriesId), episodeId, undefined, undefined]],
+				[[Number(id), episodeId, undefined, undefined]],
 				alias
 			);
 			assert.equal(selections[0][4].primary, service);
@@ -408,6 +410,84 @@ try {
 			assert.equal(downloads[0].episode, selectedEpisode);
 			assert.equal(downloads[0].options.e, episodeId);
 		}
+	});
+	await test('HIDIVE --checklangs follows catalogue cursors and reads only selected episode manifests', async () => {
+		const calls = [];
+		const selection = { checklangs: true, srz: '1011', e: '2', astream: 'api', vstream: 'web' };
+		const service = loadHidive(undefined, false, selection, undefined, {
+			'./modules/module.parseSelect': requireTs(path.join(root, 'modules/module.parseSelect.ts'), import.meta.url)
+		});
+		const item = (id, episodeNumber) => ({
+			...episodeData,
+			id,
+			title: `E${episodeNumber} - Episode ${episodeNumber}`,
+			episodeInformation: { season: 10, seasonNumber: 1, episodeNumber }
+		});
+		const rows = {
+			'/v4/series/1011?rpp=20': { id: 1011, seasons: [{ id: 10 }], paging: { moreDataAvailable: true, lastSeen: 10 } },
+			'/v4/series/1011?rpp=20&lastSeen=10': { id: 1011, seasons: [{ id: 11 }], paging: { moreDataAvailable: false } },
+			'/v4/season/10?rpp=20': { id: 10, episodes: [item(55, 1)], paging: { moreDataAvailable: true, lastSeen: 55 } },
+			'/v4/season/10?rpp=20&lastSeen=55': { id: 10, episodes: [item(56, 2)], paging: { moreDataAvailable: false } },
+			'/v4/season/11?rpp=20': { id: 11, episodes: [item(57, 3)], paging: { moreDataAvailable: false } },
+			'/v5/manifest/video/56?includePlaybackDetails=URL&displayGeoblocked=HIDE': {
+				...item(56, 2),
+				streams: [{ protocol: 'DASH', url: playback.dash[0].url, subtitles: playback.dash[0].subtitles }]
+			}
+		};
+		const mpd =
+			'<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S"><Period><AdaptationSet mimeType="audio/mp4" lang="fr-FR"><Representation id="audio" bandwidth="128000"><BaseURL>audio.mp4</BaseURL><SegmentBase indexRange="20-50"><Initialization range="0-19"/></SegmentBase></Representation></AdaptationSet></Period></MPD>';
+		service.apiReq = async (endpoint) => {
+			calls.push(endpoint);
+			assert(rows[endpoint], `unexpected catalogue or manifest route ${endpoint}`);
+			return jsonResponse(rows[endpoint]);
+		};
+		service.req = {
+			getData: async (url) => {
+				calls.push(url);
+				assert.equal(url, playback.dash[0].url, 'no SIDX or other asset request');
+				return textResponse(mpd);
+			}
+		};
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(calls, [...Object.keys(rows), playback.dash[0].url]);
+		assert(logs.some(([, value]) => value === '  Audio: French (fra)'));
+		assert(logs.some(([, value]) => value === '  Subtitles: fr-FR, de-DE'));
+		assert(logs.every(([, value]) => !/Quality|Playlist URL/.test(value)));
+		assert(Object.values(effects).every((count) => count === 0));
+
+		calls.length = 0;
+		const originalApiReq = service.apiReq;
+		service.apiReq = async (endpoint) => {
+			if (!endpoint.endsWith('&lastSeen=55')) return originalApiReq(endpoint);
+			calls.push(endpoint);
+			return { ok: false, res: { status: 429 } };
+		};
+		assert.equal(await service.cli(), false);
+		assert.deepEqual(calls, Object.keys(rows).slice(0, 4), 'a catalogue rate limit stops before another season or manifest');
+	});
+	await test('HIDIVE offline --checklangs batches a movie and episode using the phone catalogue', async () => {
+		const calls = [];
+		const service = loadHidive(undefined, false, { checklangs: true, offlineLic: true, e: '55,540,55', astream: 'web', vstream: 'web' });
+		service.token = {
+			auth_type: 'android',
+			authorisationToken: 'synthetic-phone-access',
+			refreshToken: 'synthetic-phone-refresh',
+			viewing_profile_id: null,
+			android_sign_in_id: 'synthetic-phone'
+		};
+		service.apiReq = async (endpoint) => {
+			calls.push(endpoint);
+			if (endpoint === '/v4/vod/55') return jsonResponse({ ...episodeData, contentDownload: { permission: 'ALLOWED' }, offlinePlaybackLanguages: ['fra'] });
+			assert.equal(endpoint, '/v4/vod/540');
+			return jsonResponse({ id: 540, title: 'Fixture movie', contentDownload: { permission: 'DENIED' }, offlinePlaybackLanguages: ['deu'] });
+		};
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(calls, ['/v4/vod/55', '/v4/vod/540']);
+		assert(logs.some(([, value]) => value === '  Offline audio: French (fra)'));
+		assert(logs.some(([, value]) => value === '[E.540] Fixture movie'));
+		assert(logs.some(([, value]) => value === '  Offline availability: DENIED'));
+		assert(logs.some(([, value]) => value === '  Offline subtitles: Unreported by the catalogue'));
+		assert(Object.values(effects).every((count) => count === 0));
 	});
 	hd.apiReq = async (endpoint) => (endpoint.startsWith('/v5/') ? v5Unavailable() : jsonResponse(episodeData));
 	hd.req = {
@@ -1667,7 +1747,7 @@ try {
 
 	await test('HIDIVE queued downloads retain the selected sessions and stop the queue on transfer failure', async () => {
 		const events = [];
-		const config = { 'hd-vstream': 'web', 'hd-astream': 'api', 'cr-vstream': 'androidtv', astream: 'android' };
+		const config = { hidive: { vstream: 'web', astream: 'api' }, crunchyroll: { vstream: 'androidtv' }, astream: 'android' };
 		const sessions = {
 			primary: {
 				selectSeries: async (id, episode, but, all, bound) => {

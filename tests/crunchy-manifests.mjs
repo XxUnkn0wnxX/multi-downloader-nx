@@ -408,6 +408,17 @@ const parseFixtureLicense = (body) => {
 	assert.equal(payload, 'fixture-license-response');
 	return [{ kid: 'fixture-kid', key: 'fixture-key' }];
 };
+const fixtureLicenseRequest = async (url, { method, body, headers }) => {
+	const backend = body.toString() === 'fixture-widevine-challenge' ? 'widevine' : 'playready';
+	assert.equal(body.toString(), `fixture-${backend}-challenge`);
+	assert.equal(method, 'POST');
+	assert.equal(url, `${licenseOrigin}/${backend}`);
+	const role = headers['x-cr-video-token'] === 'audio-token' || distinctFixtureLicenseIndex > 0 ? 'audio' : 'video';
+	distinctFixtureLicenseIndex++;
+	const responseBody = distinctFixtureLicenseKeys ? `fixture-license-response:${role}` : 'fixture-license-response';
+	timeline.push({ kind: 'license', backend, url, headers, responseBody });
+	return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
+};
 // Exercise the production POST and response handling, with in-memory devices and transport.
 const fixtureCdm = compile(
 	'modules/cdm.ts',
@@ -428,15 +439,7 @@ const fixtureCdm = compile(
 		'./module.fetch': {
 			Req: class {
 				async getData(url, { method, body, headers }) {
-					const backend = body.toString() === 'fixture-widevine-challenge' ? 'widevine' : 'playready';
-					assert.equal(body.toString(), `fixture-${backend}-challenge`);
-					assert.equal(method, 'POST');
-					assert.equal(url, `${licenseOrigin}/${backend}`);
-					const role = headers['x-cr-video-token'] === 'audio-token' || distinctFixtureLicenseIndex > 0 ? 'audio' : 'video';
-					distinctFixtureLicenseIndex++;
-					const responseBody = distinctFixtureLicenseKeys ? `fixture-license-response:${role}` : 'fixture-license-response';
-					timeline.push({ kind: 'license', backend, url, headers, responseBody });
-					return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
+					return fixtureLicenseRequest(url, { method, body, headers });
 				}
 			}
 		}
@@ -775,6 +778,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 		async getData(target, opts = {}) {
 			requests.push([target, opts.method, opts]);
 			timeline.push({ kind: opts.method ?? 'GET', target });
+			if (target.startsWith(`${licenseOrigin}/`)) return fixtureLicenseRequest(target, opts);
 			if (target === 'https://example.test/profile')
 				return { ok: true, res: { status: 200, json: async () => ({ account_id: 'synthetic-same-account', username: 'synthetic' }) } };
 			if (target === 'https://example.test/me') return { ok: true, res: { json: async () => ({ external_id: 'synthetic' }) } };

@@ -90,6 +90,8 @@ if (home) {
 			if (endpoint === '/api/v3/i18n/country-codes') return ok({ callerCountryCode: 'NZ' });
 			if (url.hostname.endsWith('.algolia.net')) {
 				assert.equal(options.headers.Authorization, undefined);
+				const queries = JSON.parse(options.body).requests.map(({ params }) => JSON.parse(new URLSearchParams(params).get('facetFilters'))[0]);
+				if (args.includes('fixture-grouped')) assert.deepEqual(queries, [args.includes('series') ? 'type:VOD_SERIES' : 'type:VOD_VIDEO']);
 				return ok({ results: [] });
 			}
 		}
@@ -129,7 +131,7 @@ if (home) {
 		for (const [file, contents] of Object.entries(original)) fs.writeFileSync(path.join(config, file), contents);
 		fs.writeFileSync(
 			path.join(config, 'cli-defaults.yml'),
-			'skipUpdate: true\ntoken: fixture-cookie-config-path\nusername: fixture-config-user\npassword: fixture-config-password\n'
+			'global:\n  skipUpdate: true\n  token: fixture-cookie-config-path\n  username: fixture-config-user\n  password: fixture-config-password\n'
 		);
 		for (const service of ['crunchy', 'hidive']) {
 			const check = run(service, ['--check-auth'], 1, []);
@@ -149,6 +151,17 @@ if (home) {
 			run('hidive', signin, 0, ['/api/v2/login/guest/checkin', '/api/v2/login', '/api/v2/user/profile', '/api/v3/i18n/country-codes']),
 			/sign-in is temporary[\s\S]*Auth complete!/
 		);
+		fs.writeFileSync(
+			path.join(config, 'cli-defaults.user.yml'),
+			'global:\n  skipUpdate: true\n  q: 2\n  vstream: android\ncrunchyroll:\n  q: 4\nhidive:\n  q: 0\n  search-type: video\n  astream: api\nadn: {}\n'
+		);
+		const grouped = run('hidive', ['--search', 'fixture-grouped'], 0, ['/1/indexes/*/queries']);
+		assert.match(grouped, /CLI config duplicates global defaults in crunchyroll\.q, hidive\.q\. Provider settings take precedence/);
+		assert.equal(grouped.split('CLI config duplicates global defaults').length, 2, 'one visible warning per startup');
+		assert.match(run('hidive', ['--search', 'fixture-grouped', '--search-type', 'series'], 0, ['/1/indexes/*/queries']), /Search Results/);
+		const selectors = run('hidive', ['-e', '13', '--dry-run'], 1, []);
+		assert.match(selectors, /Video endpoint "android" has no saved/);
+		assert.match(selectors, /Audio endpoint "api" has no saved/);
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}

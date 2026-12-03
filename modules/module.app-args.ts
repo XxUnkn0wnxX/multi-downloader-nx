@@ -20,6 +20,7 @@ export let argvC: {
 	force: 'Y' | 'y' | 'N' | 'n' | 'C' | 'c';
 	skipUpdate: boolean;
 	dryRun?: boolean;
+	checklangs?: boolean;
 	offlineLic?: boolean;
 	checkStatus?: boolean;
 	checkAuth?: boolean;
@@ -251,6 +252,7 @@ const actionSelectors = new Set([
 	'e',
 	'extid',
 	'offline-lic',
+	'checklangs',
 	'all',
 	'but',
 	'update',
@@ -280,13 +282,21 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 			if (!explicit(name)) delete parsed[name];
 		}
 	}
+	const crunchyConfigScopes = [cfg.global, cfg.crunchyroll];
+	const configuredForCrunchy = (name: string) =>
+		crunchyConfigScopes.some((scope) => scope && typeof scope === 'object' && (scope as Record<string, unknown>)[name] !== undefined);
 	if (parsed.service === 'crunchy') {
 		const skipOptions = ['novids', 'noaudio', 'nosubs', 'dlsubs', 'hslang', 'dlVideoOnce', 'skipmux', 'skipSubMux', 'skipMuxOnSubFail'];
-		parsed.configuredSkipOptions = skipOptions.filter((name) => cfg[name] !== undefined && !explicit(name));
+		parsed.configuredSkipOptions = skipOptions.filter((name) => !explicit(name) && configuredForCrunchy(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
 	parsed['offline-lic'] = parsed.offlineLic = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && explicit('offlineLic') && parsed.offlineLic === true;
-	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || cfg.dlsubs !== undefined);
+	parsed.checklangs = !isGUI && explicit('checklangs') && parsed.checklangs === true;
+	if (parsed.checklangs && ['auth', 'device', 'token', 'update', 'addArchive', 'downloadArchive'].some(explicit)) {
+		console.error('--checklangs cannot be combined with sign-in, update or archive commands.');
+		process.exit(1);
+	}
+	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || configuredForCrunchy('dlsubs'));
 	parsed.requestedActionOrSelector =
 		program.args.length > 0 ||
 		args.some((item) => {
@@ -397,20 +407,31 @@ export function statusInvocation(argv: string[], flag: '--check-status' | '--che
 	return status === 1 && service === 1 ? 'valid' : 'invalid';
 }
 
+const guiArguments = new Map<string, ArgvType>();
+
 const appArgv = (
 	cfg: {
 		[key: string]: unknown;
 	},
-	isGUI = false
+	isGUI = false,
+	guiService?: 'crunchy' | 'hidive' | 'adn'
 ) => {
-	if (argvC) return argvC;
+	const provider = isGUI ? guiService : currentCliService(false);
+	const cached = isGUI && guiService ? guiArguments.get(guiService) : argvC;
+	if (cached) return cached;
 	const raw = process.argv.slice(2);
 	const authStatus = isGUI ? 'none' : statusInvocation(raw, '--check-auth');
 	if (authStatus === 'invalid') throw new Error(checkAuthUsage);
 	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error(checkStatusUsage);
 	const diagnostic = authStatus === 'valid' || (currentCliService(isGUI) === 'hidive' && statusInvocation(raw) === 'valid');
-	const defaults = diagnostic ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
-	const argv = getCommander(defaults, isGUI, !isGUI, currentCliService(isGUI));
+	const defaults = diagnostic
+		? {
+				global: Object.fromEntries(
+					args.filter(({ name }) => name === 'proxy' || name === 'proxyAll').map((option) => [option.name, configuredDefault(option, cfg, provider)])
+				)
+			}
+		: cfg;
+	const argv = getCommander(defaults, isGUI, !isGUI, provider);
 	const processed = processArgv(argv, !isGUI);
 	argv.parse(processed.argv);
 	const parsed = argv.opts() as ArgvType;
@@ -434,7 +455,8 @@ const appArgv = (
 		process.exit(0);
 	}
 
-	argvC = parsed;
+	if (isGUI && guiService) guiArguments.set(guiService, parsed);
+	else argvC = parsed;
 	return parsed;
 };
 
@@ -535,7 +557,8 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			if (item.name === 'service' && requireSingleService && program.getOptionValueSource('service') === 'cli') program.error(singleServiceError);
 			if (['CC', 'device', 'token'].includes(item.name)) return value;
 			if (item.transformer) return item.transformer(value);
-			if (['cstream', 'vstream', 'astream'].includes(item.name) && item.choices && !item.choices.includes(value)) {
+			const checkedChoice = ['cstream', 'vstream', 'astream'].includes(item.name) || (service === 'hidive' && item.name === 'search-type');
+			if (checkedChoice && item.choices && !item.choices.includes(value)) {
 				const hint = service !== 'hidive' && ['chrome', 'firefox'].includes(value) ? ' Use web and choose the browser at sign-in with --device web <browser>.' : '';
 				program.error(`Invalid value '${value}' for --${item.name}. Allowed: ${item.choices.join(', ')}.${hint}`);
 			}

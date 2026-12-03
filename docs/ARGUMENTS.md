@@ -20,6 +20,8 @@ This tool is not responsible for your actions; please make an informed decision 
 - `${someText}` shows that you should replace this text with your own.
   - For example: `--username ${someText}` → `--username Izuco`.
 
+The **Config defaults** column shows dotted YAML paths, such as `global.q`. Use nested mapping keys in the file. Shared options can also be set in a provider group. For example, `crunchyroll.q` overrides `global.q` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
+
 Quality-list rates use decimal `kb/s` (1 kb/s = 1,000 bits/s). `KiB/s` measures 1,024 bytes/s. Manifest bandwidth is an advertised rate and may differ from a file's measured average.
 
 ## Global options
@@ -34,7 +36,7 @@ Print the application version. Put the service selector first, for example `aniD
 ### Authentication
 #### `--auth`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
@@ -43,7 +45,7 @@ Use `--service hidive --auth` or `--service adn --auth` to sign in with a userna
 ### Fonts
 #### `--fontName`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--fontName ${fontName}` | `string` | `No` | `—` | `—` |
 
@@ -52,14 +54,14 @@ Set the font to use in subtiles
 ### Search
 #### `--search`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--search ${search}` | `string` | `No` | `-f` | `—` |
 
 Search of an anime by the given string
 #### `--page`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--page ${page}` | `number` | `No` | `-p` | `—` |
 
@@ -68,14 +70,14 @@ Select a page of search results. The first page is 1 on Crunchyroll and HIDIVE, 
 ### Downloading
 #### `-s`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `-s ${ID}` | `string` | `No` | `—` | `—` |
 
 Select a season ID on Crunchyroll or HIDIVE, or a show ID on ADN. On Crunchyroll, combine -s with --srz to select one season of a series, or use --dubLang or --allDubs to select audio languages.
 #### `-e`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `-e ${selection}` | `string` | `No` | `--episode` | `—` |
 
@@ -84,115 +86,115 @@ For multiple selection: 1-4 OR 1,2,3,4
 For special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter
 #### `-q`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `-q ${qualityLevel}` | `number` | `No` | `—` | `0` | `q: ` |
+| All services | `-q ${qualityLevel}` | `number` | `No` | `—` | `0` | `global.q` |
 
-Use the listed quality number. The default is 0 for the maximum quality. Set q in cli-defaults.yml to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.
+Use the listed quality number. The default is 0 for the maximum quality. Set q under global or a provider group to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.
 #### `-x`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `-x ${server}` | `number` | `No` | `--server` | [`1`, `2`, `3`, `4`] | `1` | `x: ` or `server: ` |
+| All services | `-x ${server}` | `number` | `No` | `--server` | [`1`, `2`, `3`, `4`] | `1` | `global.server` |
 
 Select the server to use
 #### `--dlsubs`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--dlsubs ${sub1} ${sub2}` | `array` | `No` | `—` | [`all`, `none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `all` | `dlsubs: ` |
+| All services | `--dlsubs ${sub1} ${sub2}` | `array` | `No` | `—` | [`all`, `none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `all` | `global.dlsubs` |
 
 Download subtitles by language tag (space-separated)
 Crunchy Only: un, en, en-IN, es-419, es-419, es-ES, pt-BR, pt-PT, fr, de, ar, ar, it, ru, tr, hi, zh-CN, zh-TW, zh-HK, ko, ca-ES, pl-PL, th-TH, ta-IN, ms-MY, vi-VN, id-ID, te-IN, ja
 #### `--skipMuxOnSubFail`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--skipMuxOnSubFail` | `boolean` | `No` | `—` | `false` | `skipMuxOnSubFail: ` |
+| All services | `--skipMuxOnSubFail` | `boolean` | `No` | `—` | `false` | `global.skipMuxOnSubFail` |
 
 Skips muxing when a subtitle download fails.
 #### `--dry-run`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
 Streaming previews show available qualities and selected stream URLs. With HIDIVE `--offline-lic`, the preview reports eligibility, quality tier and selected languages, then stops before acquisition or media URL lookup. For streaming, Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll and HIDIVE CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--novids` | `boolean` | `No` | `—` | `—` |
 
 Skip downloading videos
 #### `--nosubs`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--nosubs` | `boolean` | `No` | `—` | `—` |
 
 Skip subtitle downloads, including languages selected with --dlsubs
 #### `--dubLang`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--dubLang ${dub1} ${dub2}` | `array` | `No` | `—` | [`und`, `eng`, `spa`, `spa-419`, `spa-ES`, `por`, `fra`, `deu`, `ara-ME`, `ara`, `ita`, `rus`, `tur`, `hin`, `cmn`, `zho`, `chi`, `zh-HK`, `kor`, `cat`, `pol`, `tha`, `tam`, `may`, `vie`, `ind`, `tel`, `jpn`] | `jpn` | `dubLang: ` |
+| All services | `--dubLang ${dub1} ${dub2}` | `array` | `No` | `—` | [`und`, `eng`, `spa`, `spa-419`, `spa-ES`, `por`, `fra`, `deu`, `ara-ME`, `ara`, `ita`, `rus`, `tur`, `hin`, `cmn`, `zho`, `chi`, `zh-HK`, `kor`, `cat`, `pol`, `tha`, `tam`, `may`, `vie`, `ind`, `tel`, `jpn`] | `jpn` | `global.dubLang` |
 
 Set the language to download: 
 Crunchy Only: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
 Separate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.
 #### `--all`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--all` | `boolean` | `No` | `—` | `false` | `all: ` |
+| All services | `--all` | `boolean` | `No` | `—` | `false` | `global.all` |
 
 Used to download all episodes from the show
 #### `--fontSize`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--fontSize ${fontSize}` | `number` | `No` | `—` | `55` | `fontSize: ` |
+| All services | `--fontSize ${fontSize}` | `number` | `No` | `—` | `55` | `global.fontSize` |
 
 Set the ASS subtitle font size. On Crunchyroll and HIDIVE, set `originalFontSize: false` in the CLI defaults to use your chosen size when converting WebVTT. ADN uses the size directly.
 #### `--allDubs`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--allDubs` | `boolean` | `No` | `—` | `—` |
 
 Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. Crunchyroll always prints a multi-stream discovery warning, even when only one or two dubs are available. --qall instead uses the full-stream warning. Warnings are printed only once per command. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.
 #### `--but`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--but` | `boolean` | `No` | `—` | `—` |
 
 Download everything but the -e selection
 #### `--downloadArchive`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--downloadArchive` | `boolean` | `No` | `—` | `—` |
 
 Check saved collections for the selected service and skip episodes already marked complete. If there are no entries for this service, AniDL tells you and exits. Older HIDIVE or ADN entries saved under an episode ID may still need correction.
 #### `--partsize`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--partsize ${amount}` | `number` | `No` | `—` | `10` | `partsize: ` |
+| All services | `--partsize ${amount}` | `number` | `No` | `—` | `10` | `global.partsize` |
 
 Set the number of segments per batch in the built-in downloader or the maximum number of concurrent segment downloads with aria2c.
 #### `--fsRetryTime`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--fsRetryTime ${time in seconds}` | `number` | `No` | `—` | `5` | `fsRetryTime: ` |
+| All services | `--fsRetryTime ${time in seconds}` | `number` | `No` | `—` | `5` | `global.fsRetryTime` |
 
 Wait this many seconds before retrying a failed media-file write. The built-in and aria2c downloaders retry only when the last saved batch is intact.
 #### `--force`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--force ${option}` | `string` | `No` | `—` | [`y`, `Y`, `n`, `N`, `c`, `C`] | `—` |
 
@@ -201,76 +203,76 @@ If a file already exists, the tool will ask you how to proceed. With this, you c
 ### Muxing
 #### `--mp4`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--mp4` | `boolean` | `No` | `—` | `false` | `mp4: ` |
+| All services | `--mp4` | `boolean` | `No` | `—` | `false` | `global.mp4` |
 
 If selected, the output file will be an mp4 file (not recommended tho)
 #### `--skipmux`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--skipmux` | `boolean` | `No` | `—` | `—` |
 
 Skip muxing video, audio and subtitles
 #### `--nocleanup`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--nocleanup` | `boolean` | `No` | `—` | `false` | `nocleanup: ` |
+| All services | `--nocleanup` | `boolean` | `No` | `—` | `false` | `global.nocleanup` |
 
 Retain mux input tracks, subtitles, chapters and encrypted download inputs where applicable. Decryption and muxing still run. Internal temporary duplicates and completed-download resume markers may still be removed. Failed muxes retain their inputs even without this flag.
 #### `--skipSubMux`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--skipSubMux` | `boolean` | `No` | `—` | `false` | `skipSubMux: ` |
+| All services | `--skipSubMux` | `boolean` | `No` | `—` | `false` | `global.skipSubMux` |
 
 Keep downloaded subtitles as separate files when muxing video and audio
 #### `--forceMuxer`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--forceMuxer ${muxer}` | `string` | `No` | `—` | [`ffmpeg`, `mkvmerge`] | `undefined` | `forceMuxer: ` |
+| All services | `--forceMuxer ${muxer}` | `string` | `No` | `—` | [`ffmpeg`, `mkvmerge`] | `undefined` | `global.forceMuxer` |
 
 Force the program to use said muxer or don't mux if the given muxer is not present
 #### `--videoTitle`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--videoTitle ${title}` | `string` | `No` | `—` | `—` |
 
 Set the video track name of the merged file
 #### `--mkvmergeOptions`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--mkvmergeOptions ${args}` | `array` | `No` | `—` | `--no-date,--disable-track-statistics-tags,--engage no_variable_data` | `mkvmergeOptions: ` |
+| All services | `--mkvmergeOptions ${args}` | `array` | `No` | `—` | `--no-date,--disable-track-statistics-tags,--engage no_variable_data` | `global.mkvmergeOptions` |
 
 Set the options given to mkvmerge
 #### `--ffmpegOptions`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--ffmpegOptions ${args}` | `array` | `No` | `—` | `` | `ffmpegOptions: ` |
+| All services | `--ffmpegOptions ${args}` | `array` | `No` | `—` | `` | `global.ffmpegOptions` |
 
 Set the options given to ffmpeg
 
 ### Filename Template
 #### `--fileName`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--fileName ${fileName}` | `string` | `No` | `—` | `[${service}] ${showTitle} - S${season}E${episode} [${height}p]` | `fileName: ` |
+| All services | `--fileName ${fileName}` | `string` | `No` | `—` | `[${service}] ${showTitle} - S${season}E${episode} [${height}p]` | `global.fileName` |
 
 Set the filename template. Use ${variable_name} to insert variables.
 You can also create folders by inserting a path seperator in the filename
 You may use 'title', 'episode', 'showTitle', 'seriesTitle', 'season', 'width', 'height', 'service' as variables.
 #### `--numbers`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--numbers ${number}` | `number` | `No` | `—` | `2` | `numbers: ` |
+| All services | `--numbers ${number}` | `number` | `No` | `—` | `2` | `global.numbers` |
 
 Set how long a number in the title should be at least.
 Set in config: 3; Episode number: 5; Output: 005
@@ -278,62 +280,62 @@ Set in config: 2; Episode number: 1; Output: 01
 Set in config: 1; Episode number: 20; Output: 20
 #### `--override`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--override "${toOverride}='${value}'"` | `array` | `No` | `—` | `` | `override: ` |
+| All services | `--override "${toOverride}='${value}'"` | `array` | `No` | `—` | `` | `global.override` |
 
 Override a template variable
 
 ### Debug
 #### `--debug`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--debug` | `boolean` | `No` | `—` | `false` | `debug: ` |
+| All services | `--debug` | `boolean` | `No` | `—` | `false` | `global.debug` |
 
 Show local version and platform details, alone or with --help. Add --debug to a service command for detailed output. In console and file logs, saved Crunchyroll and HIDIVE user access and refresh tokens show only their last four characters after `****`. Tokens of four characters or fewer show only `****`. Other request details and URLs can still contain sensitive information.
 
 ### Utilities
 #### `--service`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--service ${service}` | `string` | `Yes` | `—` | [`crunchy`, `hidive`, `adn`] | `` | `service: ` |
+| All services | `--service ${service}` | `string` | `Yes` | `—` | [`crunchy`, `hidive`, `adn`] | `` | `global.service` |
 
 Start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands.
 #### `--update`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--update` | `boolean` | `No` | `—` | `—` |
 
 Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
 #### `--skipUpdate`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--skipUpdate` | `boolean` | `No` | `—` | `false` | `skipUpdate: ` |
+| All services | `--skipUpdate` | `boolean` | `No` | `—` | `false` | `global.skipUpdate` |
 
 Skip AniDL's startup update check
 #### `--proxy`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--proxy ${proxy_url}` | `string` | `No` | `—` | `` | `proxy: ` |
+| All services | `--proxy ${proxy_url}` | `string` | `No` | `—` | `` | `global.proxy` |
 
 Uses Proxy on geo-restricted or geo-defining endpoints (e.g. `https://127.0.0.1:1080` or `http://127.0.0.1:1080`)
 #### `--proxyAll`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--proxyAll` | `boolean` | `No` | `—` | `false` | `proxyAll: ` |
+| All services | `--proxyAll` | `boolean` | `No` | `—` | `false` | `global.proxyAll` |
 
 Proxies everything, not recommended. Proxy needs to be defined.
 
 ### Help
 #### `--help`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--help` | `boolean` | `No` | `-h` | `—` |
 
@@ -355,30 +357,30 @@ Use `--service crunchy` before these options. For the full help on your computer
 ### Authentication
 #### `--device`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --device [type] [browser]` | `string` | `No` | `—` | `—` |
 
 Use `--device androidtv` for TV activation, `--device android` for phone sign-in, or `--device web` to sign in through the Crunchyroll window with Firefox. Use `--device web firefox` to select Firefox explicitly or `--device web chrome` to select Chrome. Put the browser name immediately after `web`. Each successful web sign-in replaces the same portable web session. The saved browser profile is used for subsequent web playback requests. `--dry-run` previews without opening a window or exchanging tokens. Android TV still requests a real activation code. [Sign-in guide](AUTHENTICATION.md#crunchyroll).
 #### `--silentAuth`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --silentAuth` | `boolean` | `No` | `—` | `false` | `silentAuth: ` |
+| Crunchyroll | `--service crunchy --silentAuth` | `boolean` | `No` | `—` | `false` | `crunchyroll.silentAuth` or `global.silentAuth` |
 
 For Crunchyroll CLI, use --device or --token.
 #### `--token`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --token [cookie-or-file]` | `string` | `No` | `—` | `undefined` | `token: ` |
+| Crunchyroll | `--service crunchy --token [cookie-or-file]` | `string` | `No` | `—` | `undefined` | `crunchyroll.token` or `global.token` |
 
 Start with `--service crunchy`. Use `--service crunchy --token` for input examples. Supply the UUID-shaped etp_rt cookie value (optionally prefixed with etp_rt=), or the path to a file containing the raw token or a Netscape cookies export. The file may have any name or extension. The resulting web session is saved alongside any TV and phone sessions. [Browser cookie steps](AUTHENTICATION.md#browser-cookie).
 
 ### Fonts
 #### `--dlFonts`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --dlFonts` | `boolean` | `No` | `—` | `—` |
 
@@ -387,21 +389,21 @@ Download the full Crunchyroll subtitle font catalog into the configured fonts di
 ### Search
 #### `--search-type`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --search-type ${type}` | `string` | `No` | `—` | [`''`, `top_results`, `series`, `movie_listing`, `episode`] | `` | `search-type: ` |
+| Crunchyroll | `--service crunchy --search-type ${type}` | `string` | `No` | `—` | [`''`, `top_results`, `series`, `movie_listing`, `episode`] | `` | `crunchyroll.search-type` or `global.search-type` |
 
-Search only for type of anime listings (e.g. episodes, series)
+Search only the selected Crunchyroll category. Set the default in the crunchyroll block of the CLI config.
 #### `--locale`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `locale: ` |
+| Crunchyroll, ADN | `--service crunchy --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `crunchyroll.locale` or `global.locale` |
 
 Set the local that will be used for the API.
 #### `--new`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --new` | `boolean` | `No` | `—` | `—` |
 
@@ -410,242 +412,249 @@ List up to 50 recently updated series per request. Consecutive `--page` values s
 ### Downloading
 #### `--absolute`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --absolute` | `boolean` | `No` | `—` | `—` |
 
 Use absolute numbers for the episode. If not set, it will use the default index numbers
 #### `--movie-listing`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --movie-listing ${ID}` | `string` | `No` | `--flm` | `—` |
 
 Get video list by Movie Listing ID
 #### `--show-raw`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --show-raw ${ID}` | `string` | `No` | `--sraw` | `—` |
 
 Get Raw Show data
 #### `--season-raw`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --season-raw ${ID}` | `string` | `No` | `--seraw` | `—` |
 
 Get Raw Season data
 #### `--show-list-raw`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --show-list-raw` | `boolean` | `No` | `--slraw` | `—` |
 
 Get Raw Show list data
 #### `--series`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --series ${ID}` | `string` | `No` | `--srz` | `—` |
 
 Use the numeric series ID for HIDIVE. On Crunchyroll, use the series ID. This supports multiple --dubLang languages and --allDubs. Add -s to select one Crunchyroll season.
 #### `--extid`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --extid ${selection}` | `string` | `No` | `--externalid` | `—` |
 
 Look up or download a title by its legacy Crunchyroll ID.
 #### `--qall`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --qall` | `boolean` | `No` | `—` | `false` | `qall: ` |
+| Crunchyroll | `--service crunchy --qall` | `boolean` | `No` | `—` | `false` | `crunchyroll.qall` or `global.qall` |
 
 Scan all languages and show every eligible Crunchyroll video quality in streaming mode. The experimental `--offline-lic` mode ignores `--qall` and prints a notice. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. This sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; switching --qall can change them.
 #### `--discovery-timmer`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --discovery-timmer ${milliseconds}` | `number` | `No` | `--disctmr` | `automatic` | `discovery-timmer: ` or `disctmr: ` |
+| Crunchyroll | `--service crunchy --discovery-timmer ${milliseconds}` | `number` | `No` | `--disctmr` | `automatic` | `crunchyroll.discovery-timmer` or `global.discovery-timmer` |
 
 Set an exact pause in milliseconds between normal eight-request discovery batches, or before each request for multi-dub or --qall discovery. Unset uses automatic 250–400 ms batch gaps with response-time credit and a six-second added-wait budget, or 700–1100 ms per request for multi-dub or --qall. Zero disables normal pacing. Fixed pauses are not capped at six seconds; discovery and request deadlines and 429 recovery still apply.
 #### `--dlVideoOnce`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `dlVideoOnce: ` |
+| Crunchyroll, ADN | `--service crunchy --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `crunchyroll.dlVideoOnce` or `global.dlVideoOnce` |
 
 On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. With HLS, later dubs use the selected audio rendition. When audio is carried inside the variant, fetching it also transfers the embedded video. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
 #### `--chapters`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --chapters` | `boolean` | `No` | `—` | `true` | `chapters: ` |
+| Crunchyroll, ADN | `--service crunchy --chapters` | `boolean` | `No` | `—` | `true` | `crunchyroll.chapters` or `global.chapters` |
 
 Will fetch the chapters and add them into the final video.
 #### `--originalFontSize`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service crunchy --originalFontSize` | `boolean` | `No` | `—` | `true` | `originalFontSize: ` |
+| Crunchyroll, HIDIVE | `--service crunchy --originalFontSize` | `boolean` | `No` | `—` | `true` | `crunchyroll.originalFontSize` or `global.originalFontSize` |
 
 If selected, it will prefer to keep the original Font Size defined by the service.
 #### `--cstream`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --cstream ${device}` | `string` | `No` | `--cs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `—` |
+| Crunchyroll | `--service crunchy --cstream ${device}` | `string` | `No` | `--cs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `crunchyroll.cstream` or `global.cstream` |
 
 (Please use --vstream and --astream instead, this will deprecate soon)
 #### `--vstream`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `cr-vstream: ` or `vstream: ` or `vs: ` |
+| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `crunchyroll.vstream` or `global.vstream` |
 
-Select the video endpoint. Set `cr-vstream` in config. Existing `vstream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the video endpoint. Set `vstream` under `crunchyroll` in the CLI config. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--astream`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `cr-astream: ` or `astream: ` or `as: ` |
+| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `crunchyroll.astream` or `global.astream` |
 
-Select the audio endpoint independently of the video endpoint. Set `cr-astream` in config. Existing `astream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the audio endpoint independently of the video endpoint. Set `astream` under `crunchyroll` in the CLI config. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--tsd`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --tsd` | `boolean` | `No` | `—` | `false` | `tsd: ` |
+| Crunchyroll | `--service crunchy --tsd` | `boolean` | `No` | `—` | `false` | `crunchyroll.tsd` or `global.tsd` |
 
 Before each episode, check account capacity with the selected video session, or the audio session for audio-only work. Clear the validated session list only when full and the command clear allowance is available. Finish all planned deletions and fresh verification before resuming below the API-derived account limit. Explicit standalone --tsd uses the active login to clear listed sessions and requires verified zero. After a qualifying playback refusal, capacity checks, any permitted reset and verification use the login and user agent of the refused request. With --debug, TSD traces requests and reports the capacity decision. Actual TSD intervention uses bounded recovery instead of ordinary retry tiers for that unresolved acquisition group; otherwise ordinary recovery remains available. This does not log out and may not clear a rate limit. See [Crunchyroll playback recovery](CRUNCHYROLL-RECOVERY.md).
 #### `--hslang`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --hslang ${hslang}` | `string` | `No` | `—` | [`none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `none` | `hslang: ` |
+| Crunchyroll | `--service crunchy --hslang ${hslang}` | `string` | `No` | `—` | [`none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `none` | `crunchyroll.hslang` or `global.hslang` |
 
 Download video with specific hardsubs
 #### `--noASSConv`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service crunchy --noASSConv` | `boolean` | `No` | `—` | `false` | `noASSConv: ` |
+| Crunchyroll, HIDIVE | `--service crunchy --noASSConv` | `boolean` | `No` | `—` | `false` | `crunchyroll.noASSConv` or `global.noASSConv` |
 
 Disables VTT conversion to ASS.
 #### `--noSubFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --noSubFix` | `boolean` | `No` | `—` | `false` | `noSubFix: ` |
+| Crunchyroll | `--service crunchy --noSubFix` | `boolean` | `No` | `—` | `false` | `crunchyroll.noSubFix` or `global.noSubFix` |
 
 Disables all subtitle fixes and downloads raw subtitles.
 #### `--srtAssFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --srtAssFix` | `boolean` | `No` | `—` | `true` | `srtAssFix: ` |
+| Crunchyroll | `--service crunchy --srtAssFix` | `boolean` | `No` | `—` | `true` | `crunchyroll.srtAssFix` or `global.srtAssFix` |
 
 Fixes the recently changed Crunchyroll subtitles provided by Closed Caption Converter.
 #### `--layoutResFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --layoutResFix` | `boolean` | `No` | `—` | `true` | `layoutResFix: ` |
+| Crunchyroll | `--service crunchy --layoutResFix` | `boolean` | `No` | `—` | `true` | `crunchyroll.layoutResFix` or `global.layoutResFix` |
 
 Applies the LayoutRes Fix to all ASS subtitles.
 #### `--scaledBorderAndShadowFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --scaledBorderAndShadowFix` | `boolean` | `No` | `—` | `true` | `scaledBorderAndShadowFix: ` |
+| Crunchyroll | `--service crunchy --scaledBorderAndShadowFix` | `boolean` | `No` | `—` | `true` | `crunchyroll.scaledBorderAndShadowFix` or `global.scaledBorderAndShadowFix` |
 
 Applies the ScaledBorderAndShadow Fix to all ASS subtitles.
 #### `--scaledBorderAndShadow`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --scaledBorderAndShadow ${yes/no}` | `string` | `No` | `—` | [`yes`, `no`] | `yes` | `scaledBorderAndShadow: ` |
+| Crunchyroll | `--service crunchy --scaledBorderAndShadow ${yes/no}` | `string` | `No` | `—` | [`yes`, `no`] | `yes` | `crunchyroll.scaledBorderAndShadow` or `global.scaledBorderAndShadow` |
 
 Select if ScaledBorderAndShadow should be set to "yes" or "no".
 #### `--originalScriptFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --originalScriptFix` | `boolean` | `No` | `—` | `true` | `originalScriptFix: ` |
+| Crunchyroll | `--service crunchy --originalScriptFix` | `boolean` | `No` | `—` | `true` | `crunchyroll.originalScriptFix` or `global.originalScriptFix` |
 
 Removes the URL in the Original Script line of the ASS subtitles, it prevents from bricking the subs in VLC (Fonts not loading when url not returning 200).
 #### `--subtitleTimestampFix`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --subtitleTimestampFix` | `boolean` | `No` | `—` | `false` | `subtitleTimestampFix: ` |
+| Crunchyroll | `--service crunchy --subtitleTimestampFix` | `boolean` | `No` | `—` | `false` | `crunchyroll.subtitleTimestampFix` or `global.subtitleTimestampFix` |
 
 Fixes subtitle dialogues that go over the video length (deletes dialogues where start is over video length and updates the end timestamp when end is over video length).
 #### `--bypasssync`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --bypasssync` | `boolean` | `No` | `—` | `false` | `bypasssync: ` |
+| Crunchyroll | `--service crunchy --bypasssync` | `boolean` | `No` | `—` | `false` | `crunchyroll.bypasssync` or `global.bypasssync` |
 
 Bypass video/audio timing checks for selected dubs and all-language --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.
+#### `--checklangs`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service crunchy --checklangs` | `boolean` | `No` | `—` | `false` | `—` |
+
+CLI-only. List advertised audio and subtitle languages for a season (-s), series (--srz) or episode and movie IDs (-e). Separate direct content IDs with commas, or combine a series or season with -e to filter episodes. With --offline-lic, use the Android phone sign-in and report offline availability from catalogue metadata. This mode stops before quality selection or offline acquisition.
 #### `--offline-lic`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
 CLI-only. Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Scans the selected dubs with the compact quality list and ignores `--qall`. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).
 #### `--noaudio`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --noaudio` | `boolean` | `No` | `—` | `—` |
 
 Skip downloading audio
 #### `--CC`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --CC ${boolean}` | `boolean` | `No` | `—` | `true` | `CC: ` |
+| Crunchyroll | `--service crunchy --CC ${boolean}` | `boolean` | `No` | `—` | `true` | `crunchyroll.CC` or `global.CC` |
 
 Include tracks identified as closed captions by Crunchyroll. Use --CC false or CC: false to skip captions while keeping selected regular subtitles and signs. Use --CC true to include captions for one command. The default is true; ccTag only controls the caption label.
 #### `--waittime`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --waittime ${waittime}` | `number` | `No` | `—` | `0` | `waittime: ` |
+| Crunchyroll, ADN | `--service crunchy --waittime ${waittime}` | `number` | `No` | `—` | `0` | `crunchyroll.waittime` or `global.waittime` |
 
 Set the wait between downloads in milliseconds
 #### `--addArchive`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --addArchive` | `boolean` | `No` | `—` | `—` |
 
 Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts -s for a season.
 #### `--threads`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
+| Crunchyroll, HIDIVE | `--service crunchy --threads ${amount}` | `number` | `No` | `—` | `4` | `crunchyroll.threads` or `global.threads` |
 
 Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in the active `bin-path.yml` or `bin-path.user.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--keepAllVideos`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --keepAllVideos` | `boolean` | `No` | `—` | `false` | `keepAllVideos: ` |
+| Crunchyroll, ADN | `--service crunchy --keepAllVideos` | `boolean` | `No` | `—` | `false` | `crunchyroll.keepAllVideos` or `global.keepAllVideos` |
 
 If set to true, it will keep all videos in the merge process, rather than discarding the extra videos.
 #### `--syncTiming`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --syncTiming` | `boolean` | `No` | `—` | `false` | `syncTiming: ` |
+| Crunchyroll, ADN | `--service crunchy --syncTiming` | `boolean` | `No` | `—` | `false` | `crunchyroll.syncTiming` or `global.syncTiming` |
 
 If enabled attempts to sync timing for multi-dub downloads.
 NOTE: This is currently experimental and syncs audio and subtitles, though subtitles has a lot of guesswork
@@ -654,16 +663,16 @@ If you find bugs with this, please report it in the discord or github
 ### Filename Template
 #### `--ccTag`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --ccTag ${tag}` | `string` | `No` | `—` | `cc` | `ccTag: ` |
+| Crunchyroll | `--service crunchy --ccTag ${tag}` | `string` | `No` | `—` | `cc` | `crunchyroll.ccTag` or `global.ccTag` |
 
 Set the label appended to closed-caption tracks and filenames; this does not select signs or control caption downloads.
 
 ### Debug
 #### `--nosess`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --nosess` | `boolean` | `No` | `—` | `false` | `—` |
 
@@ -672,30 +681,30 @@ CLI-only diagnostic option. Ignore saved sign-ins for this invocation, including
 ### Utilities
 #### `--check-auth`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
 Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Both commands accept `--nosess` and `--skipUpdate`. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-status` | `boolean` | `No` | `—` | `—` |
 
 Run with optional `--debug`, `--nosess` or `--skipUpdate`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 #### `--raw`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --raw` | `boolean` | `No` | `—` | `false` | `raw: ` |
+| Crunchyroll | `--service crunchy --raw` | `boolean` | `No` | `—` | `false` | `crunchyroll.raw` or `global.raw` |
 
 Print the V2 browse response for `--new`. The results are in `data`, and `total` is the catalog count for the query.
 #### `--rawoutput`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --rawoutput ${path}` | `string` | `No` | `—` | `` | `rawoutput: ` |
+| Crunchyroll | `--service crunchy --rawoutput ${path}` | `string` | `No` | `—` | `` | `crunchyroll.rawoutput` or `global.rawoutput` |
 
 Save the raw response from --new --raw to this file
 
@@ -710,117 +719,135 @@ Save the raw response from --new --raw to this file
 
 Use `--service hidive` before these options. For the full help on your computer, run `aniDL --service hidive --help`.
 
+[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)
+
 
 
 ### Authentication
 #### `--device`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --device [api\|android\|androidtv\|web] [browser]` | `string` | `No` | `—` | `—` |
 
 Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. Use `--device androidtv` to request a TV PIN and open the HIDIVE approval page. API, Android phone, Android TV and Web each have a saved slot. The password and Web windows close after AniDL verifies and saves the sign-in. `--dry-run` previews the window routes offline. The Android TV preview requests a PIN and skips browser launch and approval. Add `--nosess` for a temporary sign-in or `--skipUpdate` to skip the startup update check. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).
 #### `--username`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service hidive --username ${username}` | `string` | `No` | `—` | `undefined` | `username: ` |
+| HIDIVE, ADN | `--service hidive --username ${username}` | `string` | `No` | `—` | `undefined` | `hidive.username` or `global.username` |
 
 Set the username to use for authentication. For Crunchyroll CLI, use --device or --token.
 #### `--password`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service hidive --password ${password}` | `string` | `No` | `—` | `undefined` | `password: ` |
+| HIDIVE, ADN | `--service hidive --password ${password}` | `string` | `No` | `—` | `undefined` | `hidive.password` or `global.password` |
 
 Set the password to use for authentication. With HIDIVE `--auth`, omit this option to enter the password at a masked prompt. For Crunchyroll CLI, use --device or --token.
+
+### Search
+#### `--search-type`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HIDIVE | `--service hidive --search-type ${type}` | `string` | `No` | `—` | [`all`, `series`, `video`, `playlist`, `live_event`] | `all` | `hidive.search-type` or `global.search-type` |
+
+Filter HIDIVE search to series, videos (episodes and movies), playlists or live events. Use all to search the four categories. Set the default in the hidive block of the CLI config.
 
 ### Downloading
 #### `--series`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --series ${ID}` | `string` | `No` | `--srz` | `—` |
 
 Use the numeric series ID for HIDIVE. On Crunchyroll, use the series ID. This supports multiple --dubLang languages and --allDubs. Add -s to select one Crunchyroll season.
 #### `--originalFontSize`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service hidive --originalFontSize` | `boolean` | `No` | `—` | `true` | `originalFontSize: ` |
+| Crunchyroll, HIDIVE | `--service hidive --originalFontSize` | `boolean` | `No` | `—` | `true` | `hidive.originalFontSize` or `global.originalFontSize` |
 
 If selected, it will prefer to keep the original Font Size defined by the service.
 #### `--vstream`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`, `android`, `androidtv`] | `api` | `hd-vstream: ` |
+| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`, `android`, `androidtv`] | `api` | `hidive.vstream` or `global.vstream` |
 
 Use the selected saved HIDIVE sign-in for video. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--astream`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`, `android`, `androidtv`] | `api` | `hd-astream: ` |
+| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`, `android`, `androidtv`] | `api` | `hidive.astream` or `global.astream` |
 
 Use the selected saved HIDIVE sign-in for audio. Each type tries V5 first and uses V4 if the playback route or DASH source is unavailable. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--noASSConv`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service hidive --noASSConv` | `boolean` | `No` | `—` | `false` | `noASSConv: ` |
+| Crunchyroll, HIDIVE | `--service hidive --noASSConv` | `boolean` | `No` | `—` | `false` | `hidive.noASSConv` or `global.noASSConv` |
 
 Disables VTT conversion to ASS.
+#### `--checklangs`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll, HIDIVE | `--service hidive --checklangs` | `boolean` | `No` | `—` | `false` | `—` |
+
+CLI-only. List advertised audio and subtitle languages for a season (-s), series (--srz) or episode and movie IDs (-e). Separate direct content IDs with commas, or combine a series or season with -e to filter episodes. With --offline-lic, use the Android phone sign-in and report offline availability from catalogue metadata. This mode stops before quality selection or offline acquisition.
 #### `--offline-lic`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
 CLI-only. Use the saved HIDIVE Android phone sign-in for both tracks, overriding `--vstream`, `--astream` and their configured defaults. The episode must allow offline viewing. Select LOW with `-q 1`, MEDIUM with `-q 2`, or HIGH with `-q 3` or `-q 0`. The preview checks eligibility, quality tier and languages before acquisition. Explicit dubs keep their requested order. `--allDubs` uses the offline language list. Combining dubs with video requires compatible video across the selected dubs. Use regular streaming for subtitles alone. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads).
 #### `--noaudio`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --noaudio` | `boolean` | `No` | `—` | `—` |
 
 Skip downloading audio
 #### `--combineLines`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --combineLines` | `boolean` | `No` | `—` | `—` |
 
 If selected, will prevent a line from shifting downwards
 #### `--addArchive`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --addArchive` | `boolean` | `No` | `—` | `—` |
 
 Crunchyroll accepts either -s for a season or --srz for a series. HIDIVE accepts -s for a season.
 #### `--threads`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `4` | `threads: ` |
+| Crunchyroll, HIDIVE | `--service hidive --threads ${amount}` | `number` | `No` | `—` | `4` | `hidive.threads` or `global.threads` |
 
 Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and HIDIVE. Short segments can use fewer connections. `--partsize` controls how many segments download at once. Set `aria2c: ""` in the active `bin-path.yml` or `bin-path.user.yml` to use the built-in downloader. [Install aria2c](GET-STARTED.md#download-tools).
 
 ### Muxing
 #### `--defaultAudio`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service hidive --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `defaultAudio: ` |
+| HIDIVE, ADN | `--service hidive --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
 Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
 #### `--defaultSub`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service hidive --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `defaultSub: ` |
+| HIDIVE, ADN | `--service hidive --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
 Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
@@ -828,7 +855,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 ### Debug
 #### `--nosess`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --nosess` | `boolean` | `No` | `—` | `false` | `—` |
 
@@ -837,14 +864,14 @@ CLI-only diagnostic option. Ignore saved sign-ins for this invocation, including
 ### Utilities
 #### `--check-auth`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
 Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Both commands accept `--nosess` and `--skipUpdate`. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-status` | `boolean` | `No` | `—` | `—` |
 
@@ -866,81 +893,81 @@ Use `--service adn` before these options. For the full help on your computer, ru
 ### Authentication
 #### `--username`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service adn --username ${username}` | `string` | `No` | `—` | `undefined` | `username: ` |
+| HIDIVE, ADN | `--service adn --username ${username}` | `string` | `No` | `—` | `undefined` | `adn.username` or `global.username` |
 
 Set the username to use for authentication. For Crunchyroll CLI, use --device or --token.
 #### `--password`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service adn --password ${password}` | `string` | `No` | `—` | `undefined` | `password: ` |
+| HIDIVE, ADN | `--service adn --password ${password}` | `string` | `No` | `—` | `undefined` | `adn.password` or `global.password` |
 
 Set the password to use for authentication. With HIDIVE `--auth`, omit this option to enter the password at a masked prompt. For Crunchyroll CLI, use --device or --token.
 
 ### Search
 #### `--locale`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `locale: ` |
+| Crunchyroll, ADN | `--service adn --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `adn.locale` or `global.locale` |
 
 Set the local that will be used for the API.
 
 ### Downloading
 #### `--dlVideoOnce`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `dlVideoOnce: ` |
+| Crunchyroll, ADN | `--service adn --dlVideoOnce` | `boolean` | `No` | `—` | `false` | `adn.dlVideoOnce` or `global.dlVideoOnce` |
 
 On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. With HLS, later dubs use the selected audio rendition. When audio is carried inside the variant, fetching it also transfers the embedded video. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.
 #### `--chapters`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --chapters` | `boolean` | `No` | `—` | `true` | `chapters: ` |
+| Crunchyroll, ADN | `--service adn --chapters` | `boolean` | `No` | `—` | `true` | `adn.chapters` or `global.chapters` |
 
 Will fetch the chapters and add them into the final video.
 #### `--waittime`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --waittime ${waittime}` | `number` | `No` | `—` | `0` | `waittime: ` |
+| Crunchyroll, ADN | `--service adn --waittime ${waittime}` | `number` | `No` | `—` | `0` | `adn.waittime` or `global.waittime` |
 
 Set the wait between downloads in milliseconds
 
 ### Muxing
 #### `--keepAllVideos`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --keepAllVideos` | `boolean` | `No` | `—` | `false` | `keepAllVideos: ` |
+| Crunchyroll, ADN | `--service adn --keepAllVideos` | `boolean` | `No` | `—` | `false` | `adn.keepAllVideos` or `global.keepAllVideos` |
 
 If set to true, it will keep all videos in the merge process, rather than discarding the extra videos.
 #### `--syncTiming`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --syncTiming` | `boolean` | `No` | `—` | `false` | `syncTiming: ` |
+| Crunchyroll, ADN | `--service adn --syncTiming` | `boolean` | `No` | `—` | `false` | `adn.syncTiming` or `global.syncTiming` |
 
 If enabled attempts to sync timing for multi-dub downloads.
 NOTE: This is currently experimental and syncs audio and subtitles, though subtitles has a lot of guesswork
 If you find bugs with this, please report it in the discord or github
 #### `--defaultAudio`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service adn --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `defaultAudio: ` |
+| HIDIVE, ADN | `--service adn --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
 Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
 #### `--defaultSub`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE, ADN | `--service adn --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `defaultSub: ` |
+| HIDIVE, ADN | `--service adn --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
 Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn

@@ -124,7 +124,13 @@ function licenseRequestFailure(status?: number): string {
 	return status === undefined ? 'the license request could not be completed' : `the license server returned HTTP ${status}`;
 }
 
-export async function getKeysWVD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, onFailure?: LicenseFailure): Promise<KeyContainer[]> {
+export async function getKeysWVD(
+	pssh: string | undefined,
+	licenseServer: string,
+	authData: Record<string, string>,
+	onFailure?: LicenseFailure,
+	request?: reqModule.Req
+): Promise<KeyContainer[]> {
 	if (!pssh || !canDecrypt || !widevine) return [];
 	// pssh found in the mpd manifest
 	const psshBuffer = Buffer.from(pssh, 'base64');
@@ -133,7 +139,7 @@ export async function getKeysWVD(pssh: string | undefined, licenseServer: string
 	const session = widevine.createSession(psshBuffer, LicenseType.STREAMING);
 
 	// Request License
-	const licReq = await getReq().getData(licenseServer, {
+	const licReq = await (request ?? getReq()).getData(licenseServer, {
 		method: 'POST',
 		body: session.generateChallenge(),
 		headers: authData
@@ -162,7 +168,8 @@ export async function getOfflineKeysWVD(
 	authData: Record<string, string>,
 	signal?: AbortSignal,
 	onFailure?: LicenseFailure,
-	backupServer?: string
+	backupServer?: string,
+	requestClient?: reqModule.Req
 ): Promise<KeyContainer[]> {
 	const fail = (reason: string): KeyContainer[] => {
 		onFailure?.(reason);
@@ -180,7 +187,7 @@ export async function getOfflineKeysWVD(
 	let license: Buffer | undefined;
 	let failure = 'Widevine rejected the license challenge';
 	try {
-		const request = getReq();
+		const request = requestClient ?? getReq();
 		debug = !!request.argv?.debug;
 		const headers = Object.fromEntries(Object.entries(authData).filter(([name]) => !['accept', 'content-type'].includes(name.toLowerCase())));
 		const requestLicense = async (server: string) => {
@@ -273,14 +280,20 @@ export async function getOfflineKeysWVD(
 	}
 }
 
-export async function getKeysPRD(pssh: string | undefined, licenseServer: string, authData: Record<string, string>, onFailure?: LicenseFailure): Promise<KeyContainer[]> {
+export async function getKeysPRD(
+	pssh: string | undefined,
+	licenseServer: string,
+	authData: Record<string, string>,
+	onFailure?: LicenseFailure,
+	request?: reqModule.Req
+): Promise<KeyContainer[]> {
 	if (!pssh || !canDecrypt || !playready) return [];
 
 	// Generate Playready challenge
 	const session = playready.generateChallenge(pssh);
 
 	// Fetch license
-	const licReq = await getReq().getData(licenseServer, {
+	const licReq = await (request ?? getReq()).getData(licenseServer, {
 		method: 'POST',
 		body: session,
 		headers: authData

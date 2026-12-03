@@ -165,6 +165,24 @@ events.length = 0;
 const streaming = await getKeysWVD(pssh, 'https://license.example.test/streaming', headers);
 assert.equal(streaming[0], syntheticKey);
 assert.equal(events[0].mode, 1, 'streaming continues to use a streaming license challenge');
+events.length = 0;
+const ownedRequests = [];
+const owner = (provider) => ({
+	argv: {},
+	async getData(target, options) {
+		ownedRequests.push({ provider, target, options });
+		return { ok: true, res: new Response(Buffer.from('synthetic-license'), { headers: { 'content-type': 'application/octet-stream' } }) };
+	}
+});
+const [ownedOffline, ownedStreaming] = await Promise.all([
+	getOfflineKeysWVD(pssh, url, headers, undefined, undefined, backup, owner('crunchy')),
+	getKeysWVD(pssh, 'https://license.example.test/streaming', headers, undefined, owner('hidive'))
+]);
+assert.equal(ownedOffline[0], syntheticKey);
+assert.equal(ownedStreaming[0], syntheticKey);
+assert.deepEqual(ownedRequests.map(({ provider }) => provider).sort(), ['crunchy', 'hidive']);
+assert(ownedRequests.find(({ provider }) => provider === 'crunchy').options.requireHttp2);
+assert(!events.some(({ kind }) => kind === 'request'), 'licenses use their owning provider requests');
 status = 403;
 assert.equal((await getKeysWVD(pssh, 'https://license.example.test/streaming', headers, recordFailure)).length, 0);
 assert.match(failures.at(-1), /HTTP 403/);

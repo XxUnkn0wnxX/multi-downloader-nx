@@ -306,12 +306,36 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ## Set defaults and output paths
 
-Edit `config/cli-defaults.yml` to save options for later commands. If `config/cli-defaults.user.yml` exists, AniDL reads that file instead. The [CLI reference](ARGUMENTS.md) lists the settings and their defaults. This example selects the Android audio endpoint and requests Japanese and English dubs on Crunchyroll.
+Save your settings in `config/cli-defaults.yml`, or use `config/cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. The Crunchyroll CLI selector is `--service crunchy`.
 
 ```yaml
-cr-astream: "android"
-dubLang: ["jpn", "eng"]
+global:
+  q: 0
+  dubLang: [jpn, eng]
+
+crunchyroll:
+  vstream: androidtv
+  astream: android
+
+hidive:
+  vstream: web
+  astream: api
+  search-type: series
 ```
+
+This example requests the highest quality. Crunchyroll uses Android TV video and phone audio. HIDIVE uses Web video, API audio and searches for series. With no stream settings, HIDIVE uses API for both tracks. A `web` selection uses the Firefox or Chrome profile saved at sign-in.
+
+A CLI flag wins for that command. Otherwise, AniDL checks the provider group, then applicable settings in `global:`, then the built-in default. For example, `vstream: api` under `global:` applies to HIDIVE. Crunchyroll skips that value. When a provider overrides an applicable global setting, one startup warning lists the overlapping keys.
+
+### Move existing flat settings
+
+AniDL checks both defaults files separately at startup, including when you ask for general or service help. It migrates a valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
+
+Existing shared settings such as `q` and `dubLang` migrate to `crunchyroll:` by default. Copy them to `hidive:` or `adn:` to use the same values for those services, or move them to `global:` to share them. The migration maps interim `cr-` and `hd-` keys for `vstream`, `astream` and `search-type` to the corresponding provider without the prefix. For example, `hd-vstream: web` becomes `vstream: web` under `hidive:`.
+
+A file with any of the four groups already defined as a YAML mapping is treated as grouped. AniDL leaves it in place and reads only settings inside the groups. Move any remaining top-level settings into their groups yourself, dropping interim prefixes. Use `hidive: {}` for an empty group. An empty selected file or an absent pair of defaults files uses built-in defaults. If AniDL reports that a file needs review, correct its YAML, group structure or filesystem permissions and run the command again. AniDL preserves the file on that error. [Config paths in the argument reference](ARGUMENTS.md#legend)
+
+### Set output paths
 
 To change where AniDL writes downloads, edit `content` in `config/dir-path.yml`. If you already use `config/dir-path.user.yml`, edit that file instead. The default is `./videos/`. Forward slashes work in Windows paths.
 
@@ -324,21 +348,36 @@ From Rev8 onward, keep the bundled `fonts/` folder beside AniDL. It contains the
 
 **(Crunchyroll only)** When saving an MKV, AniDL checks which fonts your selected subtitles use and tries to download any missing fonts it recognizes. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](ARGUMENTS.md#--dlfonts).
 
-Use `skipUpdate: true` in the defaults or `--skipUpdate` on a command to disable its [startup update notice check](README.md#fork-update-notices). Save changes before running AniDL again.
+Set `skipUpdate: true` under `global:` or pass `--skipUpdate` to disable the [startup update notice check](README.md#fork-update-notices). Save changes before running AniDL again.
+
+## Check audio and subtitle languages
+
+Use `--checklangs` on Crunchyroll or HIDIVE to see which audio and subtitle languages a title offers. Choose a season with `-s` or a series with `--srz`. Add `-e 1-3` to inspect just those episodes. For individual episodes or movies, pass their content IDs directly to `-e`, separated by commas.
+
+```sh
+./aniDL --service crunchy --checklangs -s SEASON_ID -e 1-3
+./aniDL --service hidive --checklangs --srz SERIES_ID
+./aniDL --service hidive --checklangs -e EPISODE_ID,MOVIE_ID
+./aniDL --service hidive --checklangs --offline-lic -e EPISODE_ID
+```
+
+Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languages from the playback response and audio languages from one DASH manifest per episode. This mode stops before quality selection and transfer. Add `--offline-lic` to check offline catalogue information with the saved Android phone sign-in. HIDIVE does not advertise offline subtitle languages in that catalogue.
 
 ## HIDIVE streaming
 
 In an `endpoints-update` build, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
 
-Search by title, then use the number after `Z.` in a series result with `--srz`. Replace `SERIES_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
+Search by title and copy the number after `S.` for the season you want. For example, `[S.18884]` gives you `-s 18884`. Replace `SEASON_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
 ```sh
 ./aniDL --service hidive --search "SHOW TITLE"
-./aniDL --service hidive --srz SERIES_ID -e 1 --dubLang eng --dry-run
-./aniDL --service hidive --srz SERIES_ID -e 1 --dubLang eng
+./aniDL --service hidive -s SEASON_ID -e 1 --dubLang eng --dry-run
+./aniDL --service hidive -s SEASON_ID -e 1 --dubLang eng
 ```
 
-For an episode result marked `E.`, pass its numeric ID directly with `-e`. If you already have a season ID, use `-s SEASON_ID -e 1` for the first episode of that season.
+Use `--srz` with the series ID marked `Z.` to list the series. Use `-e` with the numeric ID from an `E.` result to select the episode directly. If HIDIVE can only verify part of a season list, the search marks it as incomplete and keeps the original result.
+
+To narrow a search, pass `--search-type series` for shows and their seasons or `--search-type video` for episodes and movies. HIDIVE also accepts `playlist` and `live_event`. The default is `all`. Set `search-type` under `hidive:` to save a preference, or pass `--search-type all` to search every category once.
 
 ## HIDIVE offline downloads
 
@@ -412,9 +451,9 @@ Direct episode-ID and `--extid` **(Crunchyroll only)** selections use the first 
 
 The compact quality list shows up to four Current and four Legacy entries in each of its three highest resolution groups. Hidden rows leave gaps in the numbers, and the selected entry stays visible. Switching to the all-language list can change those numbers.
 
-Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` in `config/cli-defaults.yml` for future runs. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
+Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` under `crunchyroll:` for future runs. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
 
-AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2`, for example, in `config/cli-defaults.yml` to save a choice. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
+AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 
 </details>
 

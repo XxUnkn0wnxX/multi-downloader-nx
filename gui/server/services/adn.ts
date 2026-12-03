@@ -18,7 +18,7 @@ class ADNHandler extends Base implements MessageHandler {
 	}
 
 	public getDefaults() {
-		const _default = yargs.appArgv(this.adn.cfg.cli, true);
+		const _default = yargs.appArgv(this.adn.cfg.cli, true, 'adn');
 		if (['fr', 'de', 'pl'].includes(_default.locale)) this.adn.locale = _default.locale;
 	}
 
@@ -41,7 +41,7 @@ class ADNHandler extends Base implements MessageHandler {
 	}
 
 	public async handleDefault(name: string) {
-		return getDefault(name, this.adn.cfg.cli);
+		return getDefault(name, this.adn.cfg.cli, 'adn');
 	}
 
 	public async availableDubCodes(): Promise<string[]> {
@@ -114,7 +114,7 @@ class ADNHandler extends Base implements MessageHandler {
 	public async downloadItem(data: DownloadData) {
 		this.setDownloading(true);
 		console.debug(`Got download options: ${JSON.stringify(data)}`);
-		const _default = yargs.appArgv(this.adn.cfg.cli, true);
+		const _default = yargs.appArgv(this.adn.cfg.cli, true, 'adn');
 		const res = await this.adn.selectShow(parseInt(data.id), data.e, false, false);
 		if (res.isOk) {
 			for (const select of res.value) {

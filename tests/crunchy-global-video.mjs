@@ -1307,9 +1307,11 @@ class MergerFixture {
 		muxCleanupCount++;
 	}
 }
+let expectGuiArguments = false;
 const mediaDeps = {
 	'./modules/module.app-args': {
-		appArgv: () => {
+		appArgv: (_cfg, isGUI, provider) => {
+			if (expectGuiArguments) assert.deepEqual([isGUI, provider], [true, 'crunchy']);
 			if (stopAtCliArguments) throw cliBannerSentinel;
 			return cliArgs;
 		}
@@ -1413,11 +1415,13 @@ const mediaDeps = {
 	'./modules/cdm': {
 		canDecrypt: true,
 		cdm: 'widevine',
-		getOfflineKeysWVD: async (pssh, url, headers, signal, _recordFailure, backup) => {
+		getOfflineKeysWVD: async (pssh, url, headers, signal, _recordFailure, backup, request) => {
+			assert.equal(request, service.req, 'offline licensing uses the provider request');
 			licenseCalls.push({ pssh, url, headers, signal, backup, mediaStarted: downloads.length });
 			return [{ kid: 'synthetic', key: 'synthetic' }];
 		},
-		getKeysWVD: async (pssh, url, headers) => {
+		getKeysWVD: async (pssh, url, headers, _recordFailure, request) => {
+			assert.equal(request, service.req, 'streaming licensing uses the provider request');
 			if (control.strictLicense) {
 				const response = await service.req.getData(url, { method: 'POST', headers, body: 'synthetic-license-request' });
 				if (!response.ok) return [];
@@ -1430,6 +1434,7 @@ const mediaDeps = {
 	'./modules/hls-download': {
 		default: class {
 			constructor(options) {
+				assert.equal(options.request, service.req, 'transfer uses the provider request');
 				this.options = options;
 			}
 			async download() {
@@ -1506,6 +1511,12 @@ service.req = {
 	argv: { debug: false },
 	async getData(target, options = {}) {
 		mediaRequests.push({ target, method: options.method });
+		if (options.method === 'head') {
+			selectedHeads.push({ target, signal: options.signal });
+			if (control.badHead) return { ok: false, res: { status: control.badHead, headers: { get: () => '150' } } };
+			if (control.stallHead) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Error('HEAD aborted')), { once: true }));
+			throw Error('Unexpected HEAD');
+		}
 		if (control.strictLicense && target === 'https://license.example.test/streaming') {
 			assert.equal(options.method, 'POST');
 			assert.equal(options.body, 'synthetic-license-request');
@@ -2589,7 +2600,7 @@ for (const badHead of [403, 429]) {
 	assert.equal(muxCalls.length, 0);
 	assert.equal(archiveWrites.length, 0);
 }
-assert.equal(selectedReqInstances, 1, 'HEAD requests reuse one lazily created client');
+assert.equal(selectedReqInstances, 0, 'HEAD requests reuse the provider request client');
 resetGlobal({ stallHead: true });
 assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, q: 6 }), false);
 assert.equal(selectedHeads.length, 1);
@@ -2791,6 +2802,73 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 	is_dubbed: true,
 	duration_ms: 4000
 });
+{
+	const originalReq = service.req;
+	const originalToken = service.token;
+	const originalVerify = service.verifySavedAuth;
+	const loader = mediaDeps['./modules/module.cfg-loader'];
+	const originalLoad = loader.loadCRSessions;
+	const phone = { auth_type: 'android', account_id: 'fixture-account', device_id: 'fixture-phone', device_user_agent: 'fixture-phone-ua', access_token: 'fixture-phone-token' };
+	const web = { auth_type: 'web', account_id: 'fixture-account', device_id: 'fixture-web', access_token: 'fixture-web-token' };
+	const first = { ...episode('EPISODE01', 1), title: 'Episode one', subtitle_locales: ['en-US', 'de-DE'], available_offline: true };
+	const special = { ...episode('SPECIAL01', 2, null), episode: 'special', title: 'Bonus episode', audio_locale: 'ja-JP', subtitle_locales: ['fr-FR'] };
+	const movie = { id: 'MOVIE0001', type: 'movie', title: 'Fixture movie', movie_metadata: { audio_locale: 'fr-FR', subtitle_locales: ['en-US'], available_offline: false } };
+	const calls = [];
+	try {
+		loader.loadCRSessions = () => ({ active: 'web', sessions: { android: phone, web } });
+		service.token = web;
+		service.verifySavedAuth = async (slot, session) => {
+			assert.equal(slot, 'android');
+			assert.equal(session, phone);
+			return { session };
+		};
+		service.req = {
+			getData: async (target, opts) => {
+				const url = new URL(target);
+				assert.equal(url.origin, 'https://api.example.test');
+				assert(url.pathname.startsWith('/content/v2/cms/'), 'only catalogue metadata is requested');
+				assert.equal(opts.headers.Authorization, cliArgs.offlineLic ? 'Bearer fixture-phone-token' : 'Bearer fixture-web-token');
+				if (cliArgs.offlineLic) assert.equal(opts.headers['User-Agent'], 'fixture-phone-ua');
+				calls.push(url.pathname);
+				if (url.pathname.endsWith('/series/SERIES001/seasons')) return { ok: true, res: Response.json({ total: 1, data: [{ id: 'SEASON001', identifier: 'show|S1' }] }) };
+				if (url.pathname.endsWith('/seasons/SEASON001/episodes')) return { ok: true, res: Response.json({ total: 2, data: [first, special] }) };
+				assert(url.pathname.endsWith('/objects/EPISODE01,MOVIE0001'));
+				return { ok: true, res: Response.json({ total: 2, data: [movie, { id: first.id, title: first.title, episode_metadata: first }] }) };
+			}
+		};
+		const options = { checklangs: true, locale: 'en-US', numbers: 1, dubLang: ['hin'], tsd: true };
+		resetGlobal();
+		cliArgs = { ...options, s: 'SEASON001' };
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(calls.splice(0), ['/content/v2/cms/seasons/SEASON001/episodes']);
+		assert(mediaLogs.some(([line]) => String(line).includes('[E:EPISODE01]')));
+		assert(mediaLogs.some(([line]) => String(line).includes('[E:SPECIAL01]')));
+		assert(mediaLogs.some(([line]) => line === '  Subtitles: en-US, de-DE'));
+		resetGlobal();
+		cliArgs = { ...options, series: 'SERIES001', s: 'SEASON001', e: 'S1' };
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(calls.splice(0), ['/content/v2/cms/series/SERIES001/seasons', '/content/v2/cms/seasons/SEASON001/episodes']);
+		assert(mediaLogs.some(([line]) => String(line).includes('[S1] [E:SPECIAL01]')));
+		assert(!mediaLogs.some(([line]) => String(line).includes('EPISODE01')));
+		resetGlobal();
+		cliArgs = { ...options, offlineLic: true, e: 'EPISODE01,MOVIE0001,EPISODE01', vstream: 'web', astream: 'web' };
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(calls.splice(0), ['/content/v2/cms/objects/EPISODE01,MOVIE0001']);
+		assert.equal(service.token, web, 'offline catalogue does not replace the active Web identity');
+		assert.deepEqual(
+			mediaLogs.map(([line]) => String(line)).filter((line) => /^\[[EM]:/.test(line)),
+			['[E:EPISODE01] Episode one', '[M:MOVIE0001] Fixture movie']
+		);
+		assert(mediaLogs.some(([line]) => line === '  Subtitles (catalogue): en-US'));
+		assert.equal(downloads.length + licenseCalls.length + muxCalls.length + archiveWrites.length + mediaRequests.length, 0);
+	} finally {
+		service.req = originalReq;
+		service.token = originalToken;
+		service.verifySavedAuth = originalVerify;
+		loader.loadCRSessions = originalLoad;
+		resetGlobal();
+	}
+}
 const seriesEpisodes = (items, langs) => ({ E1: { items, langs }, E2: { items: [episode('JA', 2)], langs: [languageItems[1]] } });
 service.listSeriesID = async () => ({ data: seriesEpisodes([episode('JA', 1)], [languageItems[1]]) });
 async function selectSeries(dubLang, extra = {}) {
@@ -2966,6 +3044,30 @@ try {
 	}
 	try {
 		const jpOnly = episode('JA', 1, [versions[1]]);
+		const priorGui = process.env.isGUI;
+		const previousParseSeries = service.parseSeriesById;
+		const previousParseResult = service.parseSeriesResult;
+		const previousGetSeason = service.getSeasonDataById;
+		try {
+			process.env.isGUI = 'true';
+			expectGuiArguments = true;
+			cliArgs = { ...mediaOptions, dubLang: ['eng', 'jpn'] };
+			seasonFixture([episode('EN', 1)]);
+			const guiSeason = await service.getSeasonById('ABCDEFGHI', 1, '1', false, false);
+			assert.equal(guiSeason.isOk, true, 'GUI season lookup uses scoped defaults');
+			service.parseSeriesById = async () => ({});
+			service.parseSeriesResult = () => ({ group: { season: { id: 'ABCDEFGHI' } } });
+			service.getSeasonDataById = async () => ({ data: [episode('EN', 1)] });
+			const guiSeries = await Crunchy.prototype.listSeriesID.call(service, 'series');
+			assert.equal(guiSeries.list.length, 1, 'GUI series listing uses scoped defaults');
+		} finally {
+			expectGuiArguments = false;
+			if (priorGui === undefined) delete process.env.isGUI;
+			else process.env.isGUI = priorGui;
+			service.parseSeriesById = previousParseSeries;
+			service.parseSeriesResult = previousParseResult;
+			service.getSeasonDataById = previousGetSeason;
+		}
 		seasonFixture([jpOnly]);
 		resetGlobal();
 		cliArgs = { ...mediaOptions, s: 'ABCDEFGHI', e: '1', locale: 'en-US', dubLang: ['eng', 'jpn', 'hin'], tsd: true };
@@ -4595,6 +4697,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			'./module.log-mask': { registerLogCredentials() {} },
 			'./module.working-dir': { workingDir: '/synthetic' },
 			'./module.crunchy-session-store': mediaDeps['./modules/module.crunchy-session-store'],
+			'./module.args': {},
+			'./module.cli-config-migration': { prepareCliDefaultsAt() {} },
 			fs: {
 				existsSync: () => false,
 				mkdirSync: () => {

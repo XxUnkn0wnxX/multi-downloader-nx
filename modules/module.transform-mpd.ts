@@ -233,6 +233,7 @@ export async function parse(
 		selection?: TrackSelection;
 		userAgent?: string;
 		signal?: AbortSignal;
+		request?: reqModule.Req;
 	} = {}
 ) {
 	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection);
@@ -258,7 +259,7 @@ export async function parse(
 					...(parseOptions.userAgent ? { headers: { 'User-Agent': parseOptions.userAgent } } : {}),
 					...(parseOptions.selection && parseOptions.signal ? { signal: parseOptions.signal } : {})
 				};
-				const itemReq = await getReq().getData(playlist.sidx.uri, options);
+				const itemReq = await (parseOptions.request ?? getReq()).getData(playlist.sidx.uri, options);
 				const selectedLength = parseOptions.selection ? selectedHeadLength(itemReq) : undefined;
 				if (!itemReq.res || !itemReq.ok)
 					console.warn(
@@ -353,7 +354,7 @@ export async function parse(
 				...(parseOptions.userAgent ? { headers: { 'User-Agent': parseOptions.userAgent } } : {}),
 				...(parseOptions.selection && parseOptions.signal ? { signal: parseOptions.signal } : {})
 			};
-			const itemReq = await getReq().getData(playlist.sidx.uri, options);
+			const itemReq = await (parseOptions.request ?? getReq()).getData(playlist.sidx.uri, options);
 			const selectedLength = parseOptions.selection ? selectedHeadLength(itemReq) : undefined;
 			if (!itemReq.res || !itemReq.ok)
 				console.warn(

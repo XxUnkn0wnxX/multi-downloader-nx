@@ -82,7 +82,7 @@ If a complete, validated account snapshot shows the capacity is full, AniDL may 
 
 With capacity available, AniDL continues without clearing sessions. When it cannot establish the initial capacity, it continues without clearing. After an intervention, failed or uncertain cleanup or an unknown or still-full verification stops that attempt. If the one-clear allowance has already been used and capacity is full, AniDL waits for a slot instead of clearing again.
 
-You can set `tsd: true` in `config/cli-defaults.yml` to enable the same episode checks for later commands. That setting applies to previews too. Without `--tsd` or the setting, AniDL does not make proactive capacity checks before episodes.
+You can set `tsd: true` under `crunchyroll:` in the CLI defaults to enable the same episode checks for later commands. That setting applies to previews too. Without `--tsd` or the setting, AniDL does not make proactive capacity checks before episodes.
 
 <details>
 <summary>How the capacity check works</summary>

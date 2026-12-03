@@ -51,7 +51,7 @@ class CrunchyHandler extends Base implements MessageHandler {
 	}
 
 	public getDefaults() {
-		const _default = yargs.appArgv(this.crunchy.cfg.cli, true);
+		const _default = yargs.appArgv(this.crunchy.cfg.cli, true, 'crunchy');
 		this.crunchy.locale = _default.locale;
 	}
 
@@ -63,7 +63,7 @@ class CrunchyHandler extends Base implements MessageHandler {
 	}
 
 	public async handleDefault(name: string) {
-		return getDefault(name, this.crunchy.cfg.cli);
+		return getDefault(name, this.crunchy.cfg.cli, 'crunchy');
 	}
 
 	public async availableDubCodes(): Promise<string[]> {
@@ -143,7 +143,7 @@ class CrunchyHandler extends Base implements MessageHandler {
 				return;
 			}
 			console.debug(`Got download options: ${JSON.stringify(data)}`);
-			const _default = yargs.appArgv(this.crunchy.cfg.cli, true);
+			const _default = yargs.appArgv(this.crunchy.cfg.cli, true, 'crunchy');
 			const res = await this.crunchy.downloadFromSeriesID(data.id, {
 				dubLang: data.dubLang,
 				e: data.e
