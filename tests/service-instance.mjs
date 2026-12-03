@@ -130,7 +130,9 @@ if (directory) {
 			child.stdout.on('data', (chunk) => output.push(chunk));
 			child.stderr.on('data', (chunk) => output.push(chunk));
 			assert.deepEqual(await once(child, 'exit'), [1, null]);
-			assert.match(Buffer.concat(output).toString(), /No usable saved HIDIVE web sign-in/);
+			const message = Buffer.concat(output).toString();
+			assert.match(message, /Audio endpoint "web" has no saved sign-in\.[\s\S]*Run anidl --service hidive --device web and retry your download\./);
+			assert.match(message, /Check your saved sign-ins with --check-auth\./);
 			assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'config', 'archive.json'), 'utf8')), archive);
 		}
 		output.log('Service instance cross-process checks passed');

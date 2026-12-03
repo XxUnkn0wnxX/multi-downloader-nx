@@ -493,6 +493,13 @@ assert.equal(parser.statusInvocation(['--check-auth', '--service', 'adn'], '--ch
 assert.equal(parse([], { 'check-auth': true }).checkAuth, undefined);
 assert.equal(parse(['--check-auth']).checkAuth, true);
 assert.equal(parse(['--check-auth'], {}, undefined, false, false, 'hidive').checkAuth, true);
+for (const service of ['crunchy', 'hidive']) {
+	assert.equal(parse([], { nosess: true }, undefined, false, false, service).nosess, false);
+	assert.equal(parse(['--nosess'], {}, undefined, false, false, service).nosess, true);
+	assert.equal(parser.statusInvocation(['--service', service, '--check-auth', '--nosess'], '--check-auth'), 'valid');
+	assert.equal(parser.statusInvocation(['--service', service, '--check-status', '--debug', '--nosess']), 'valid');
+}
+assert.equal(parse(['--nosess'], {}, undefined, false, false, 'adn').nosess, false);
 const authDiagnostic = parse(['--check-auth'], { dubLang: ['invalid-language'], threads: 20, debug: true, proxy: 'http://proxy.invalid:8080', proxyAll: true });
 assert.equal(authDiagnostic.checkAuth, true);
 assert.equal(authDiagnostic.debug, false);

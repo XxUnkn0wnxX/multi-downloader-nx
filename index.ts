@@ -55,6 +55,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 	}
 	const cliDefaults = yamlCfg.loadCliCfg();
 	const argv = appArgv(cliDefaults);
+	if (argv.nosess) yamlCfg.ignoreSavedProviderSessions();
 	const authDecision = crunchyCliAuthDecision(argv);
 	if (argv.service === 'crunchy' && (status === 'valid' || authStatus === 'valid' || authDecision.kind === 'continue') && yamlCfg.isCRDeviceSignInPending()) {
 		console.error('A Crunchyroll device sign-in is in progress. Finish it or press Ctrl-C in its terminal, then try again.');

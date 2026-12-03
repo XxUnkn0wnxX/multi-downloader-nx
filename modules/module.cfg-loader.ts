@@ -22,6 +22,13 @@ import {
 
 export { workingDir };
 
+let useSavedProviderSessions = true;
+
+// Set once at the CLI entry point before constructing a provider.
+export const ignoreSavedProviderSessions = () => {
+	useSavedProviderSessions = false;
+};
+
 const binCfgFile = path.join(workingDir, 'config', 'bin-path');
 const dirCfgFile = path.join(workingDir, 'config', 'dir-path');
 const guiCfgFile = path.join(workingDir, 'config', 'gui');
@@ -208,6 +215,7 @@ const saveCRSession = (data: Record<string, unknown>) => {
 };
 
 const loadCRSessions = (strict = false): ReturnType<typeof loadCrunchySessions> => {
+	if (!useSavedProviderSessions) return { sessions: {} };
 	try {
 		const store = loadCrunchySessions(`${tokenFile.cr}.yml`);
 		for (const [slot, session] of Object.entries(store.sessions)) registerLogCredentials(`cr:${slot}`, session, ['access_token', 'refresh_token']);
@@ -226,20 +234,25 @@ const loadCRToken = () => {
 
 const saveCRTokenAtomic = (data: Record<string, unknown>, options?: Parameters<typeof saveCrunchySession>[2]): boolean => {
 	registerLogCredentials(`cr:${crunchySessionSlot(data)}`, data, ['access_token', 'refresh_token']);
+	if (!useSavedProviderSessions) return true;
 	const saved = saveCrunchySession(`${tokenFile.cr}.yml`, data, options);
 	if (!saved) console.error("Can't save token file to disk!");
 	return saved;
 };
 
 const saveCRToken = (data: Record<string, unknown>): boolean => saveCRTokenAtomic(data, { preserveOwner: true });
-export const saveRefreshedCRToken = (data: Record<string, unknown>, expectedSession: Record<string, unknown> | null): Promise<boolean> => {
+export const saveRefreshedCRToken = async (data: Record<string, unknown>, expectedSession: Record<string, unknown> | null): Promise<boolean> => {
 	registerLogCredentials(`cr:${crunchySessionSlot(data)}`, data, ['access_token', 'refresh_token']);
+	if (!useSavedProviderSessions) return true;
 	return saveRefreshedCrunchySession(`${tokenFile.cr}.yml`, data, expectedSession);
 };
-export const isCRDeviceSignInPending = (): boolean => isCrunchyDeviceSignInPending(`${tokenFile.cr}.yml`);
-export const withCRDeviceSignIn = <T>(signIn: () => Promise<T>): Promise<T | undefined> => withCrunchyDeviceSignIn(`${tokenFile.cr}.yml`, signIn);
-export const withCRTokenRefreshLock = <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>, onSignInPending?: () => void) =>
-	withCrunchyRefreshLock(`${tokenFile.cr}.yml`, slot, refresh, onSignInPending);
+export const isCRDeviceSignInPending = (): boolean => useSavedProviderSessions && isCrunchyDeviceSignInPending(`${tokenFile.cr}.yml`);
+export const withCRDeviceSignIn = async <T>(signIn: () => Promise<T>): Promise<T | undefined> => {
+	return useSavedProviderSessions ? withCrunchyDeviceSignIn(`${tokenFile.cr}.yml`, signIn) : signIn();
+};
+export const withCRTokenRefreshLock = async <T>(slot: CrunchySessionSlot, refresh: () => Promise<T>, onSignInPending?: () => void) => {
+	return useSavedProviderSessions ? withCrunchyRefreshLock(`${tokenFile.cr}.yml`, slot, refresh, onSignInPending) : refresh();
+};
 
 const loadADNToken = () => {
 	let token = loadYamlCfgFile(tokenFile.adn, true);
@@ -348,6 +361,7 @@ function hidiveSlot(token: HidiveToken): HidiveSessionSlot {
 
 function loadNewHDSessions(strict = false): HidiveStore {
 	const store: HidiveStore = { sessions: {} };
+	if (!useSavedProviderSessions) return store;
 	try {
 		const data = yaml.parse(fs.readFileSync(`${tokenFile.hdNew}.yml`, 'utf8'));
 		if (data == null) return store;
@@ -392,6 +406,10 @@ const loadNewHDToken = (slot?: HidiveSessionSlot): HidiveToken => {
 };
 
 const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string, any>): boolean => {
+	if (!useSavedProviderSessions) {
+		registerHDLogCredentials(data);
+		return true;
+	}
 	const file = `${tokenFile.hdNew}.yml`;
 	const lock = `${file}.lock`;
 	const acquired = acquireOwnerLock(file, lock);

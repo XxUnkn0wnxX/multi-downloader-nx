@@ -156,6 +156,8 @@ Run `--service crunchy --check-auth` by itself to refresh and verify your saved 
 
 When available, `Your Country` shows the current region Crunchyroll reports in the CMS response for the session being checked. Country lookup is optional. An HTTP 429 stops subsequent online checks.
 
+For diagnostics on Crunchyroll or HIDIVE, add `--nosess` to ignore saved sign-ins for that command. For example, `anidl --service crunchy --check-auth --nosess` reports missing slots even when saved logins exist. Public commands can still use anonymous access. An explicit sign-in with `--nosess` validates the login and discards it when AniDL exits. Your saved logins stay in place for later commands.
+
 <details>
 <summary>🪟 Windows — PowerShell</summary>
 

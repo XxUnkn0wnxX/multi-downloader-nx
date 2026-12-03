@@ -176,6 +176,7 @@ export default class Hidive implements ServiceClass {
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkSavedSignIns();
 		if (argv.checkStatus) return this.checkStatus();
+		if (argv.nosess && !argv.dryRun && (argv.auth || argv.crunchyAuthExplicit)) console.info('This HIDIVE sign-in is temporary and ends when the command exits.');
 		if (argv.crunchyAuthExplicit && argv.device === 'androidtv') return this.signInAndroidTv(!!argv.dryRun);
 		if (argv.crunchyAuthExplicit && argv.device === 'web') {
 			try {
@@ -203,11 +204,12 @@ export default class Hidive implements ServiceClass {
 				return true;
 			}
 			const { openHidiveApiSignIn } = await import('./modules/module.hidive-api-signin');
-			console.info(`Sign in through the AniDL window to save your HIDIVE ${mode} session.`);
+			console.info(`Sign in through the AniDL window${argv.nosess ? '.' : ` to save your HIDIVE ${mode} session.`}`);
 			try {
 				const saved = await openHidiveApiSignIn(
 					async (data, signal) => (mode === 'Android' ? this.prepareAndroidSignIn(data, signal) : (await this.doAuth(data, signal)).isOk),
-					mode
+					mode,
+					argv.nosess
 				);
 				if (saved) await this.showAccount(this.accountClient);
 				else console.info(`HIDIVE ${mode} sign-in ended without saving.`);

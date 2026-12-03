@@ -440,6 +440,11 @@ export default class Crunchy implements ServiceClass {
 	private refreshInFlight?: Promise<RefreshOutcome>;
 	private signedCms?: Record<string, string>;
 	private experimentalNoticeShown = false;
+	private temporarySignIn = false;
+
+	private get signInSessionNotice(): string {
+		return this.temporarySignIn ? 'Temporary session. Saved sign-ins were preserved.' : 'Session saved.';
+	}
 
 	constructor(
 		private debug = false,
@@ -853,6 +858,7 @@ export default class Crunchy implements ServiceClass {
 		const argv = yargs.appArgv(this.cfg.cli);
 		if (argv.checkAuth) return this.checkAuth();
 		if (argv.checkStatus) return this.playbackStatus(!!argv.debug);
+		this.temporarySignIn = argv.nosess === true;
 		const authDecision = crunchyCliAuthDecision({ ...argv, service: 'crunchy' });
 		if (authDecision.kind !== 'continue') {
 			(authDecision.kind === 'notice' ? console.info : console.error)(authDecision.message);
@@ -2172,17 +2178,18 @@ export default class Crunchy implements ServiceClass {
 
 			this.token = token;
 			this.signedCms = undefined;
-			if (!(await this.getProfile(false, signal, !!signal)) || signal?.aborted) {
+			const quietAuth = !!signal || this.temporarySignIn;
+			if (!(await this.getProfile(false, signal, quietAuth)) || signal?.aborted) {
 				console.error(`Token authentication failed (${source}): profile lookup failed.`);
 				return false;
 			}
-			if (!(await this.getCMStoken(false, signal, !!signal)) || signal?.aborted) {
+			if (!(await this.getCMStoken(false, signal, quietAuth)) || signal?.aborted) {
 				console.error(`Token authentication failed (${source}): CMS authentication failed.`);
 				return false;
 			}
 			if (!yamlCfg.saveCRTokenAtomic(token)) return false;
 			committed = true;
-			console.info(`Signed in with a Crunchyroll browser cookie (${source}). Session saved.`);
+			console.info(`Signed in with a Crunchyroll browser cookie (${source}). ${this.signInSessionNotice}`);
 			return true;
 		} catch (error) {
 			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? `Token authentication failed (${source}).`);
@@ -2219,7 +2226,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			if (!yamlCfg.saveCRTokenAtomic(token)) return false;
 			committed = true;
-			console.info('Signed in with Android phone. Session saved.');
+			console.info(`Signed in with Android phone. ${this.signInSessionNotice}`);
 			return true;
 		} catch (error) {
 			const callbackError =
@@ -2311,7 +2318,7 @@ export default class Crunchy implements ServiceClass {
 				return failValidation('session could not be saved');
 			}
 			committed = true;
-			console.info('Signed in with Android TV. Session saved.');
+			console.info(`Signed in with Android TV. ${this.signInSessionNotice}`);
 			return true;
 		} catch {
 			return failValidation(`${validationStage} failed${validationError ? ` (${validationError})` : ''}`);

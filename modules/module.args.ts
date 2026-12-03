@@ -833,15 +833,14 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'nosess',
 		group: 'debug',
-		describe: 'Reset session cookie for testing purposes',
-		docDescribe: true,
-		service: [],
-		compatibilityServices: ['crunchy', 'hidive', 'adn'],
+		describe: 'Diagnose without reading or changing saved sign-ins',
+		docDescribe:
+			'CLI-only diagnostic option. Ignore saved sign-ins for this invocation, including for `--check-auth` and `--check-status`. An explicit sign-in can validate a temporary login, which is discarded when the command exits. Commands that support anonymous access can still run. Playback that requires a saved sign-in reports the missing session.',
+		service: ['crunchy', 'hidive'],
+		compatibilityServices: ['adn'],
 		type: 'boolean',
 		usage: '',
-		default: {
-			default: false
-		}
+		default: false
 	},
 	{
 		name: 'debug',
@@ -893,7 +892,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'check-status',
 		describe: 'Check Crunchyroll playback or HIDIVE catalog status (optional --debug)',
 		docDescribe:
-			'Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.',
+			'Run with optional `--debug` or `--nosess`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.',
 		group: 'util',
 		service: ['crunchy', 'hidive'],
 		type: 'boolean',

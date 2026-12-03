@@ -80,8 +80,8 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 </style></head><body><main>`;
 
-const signInForm = (mode: SignInMode, failed: boolean) => `${pageStart(mode)}
-<h1>Hidive (AniDL) ${mode} Login</h1><p>AniDL will save your HIDIVE session on this device.</p>
+const signInForm = (mode: SignInMode, failed: boolean, temporary: boolean) => `${pageStart(mode)}
+<h1>Hidive (AniDL) ${mode} Login</h1><p>${temporary ? 'This HIDIVE session ends when AniDL exits.' : 'AniDL will save your HIDIVE session on this device.'}</p>
 ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason before trying again.</p>' : ''}
 <form method="post" autocomplete="off">
 <label for="username">Email</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
@@ -108,7 +108,11 @@ ${profiles.map(({ id, name, selected }) => `<option value="${escapeHtml(id)}"${s
 <label for="pin">Profile PIN (if required)</label><input id="pin" name="pin" type="password" inputmode="numeric">
 <button type="submit" class="submit">Continue</button></form></main></body></html>`;
 
-export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal: AbortSignal) => Promise<HidivePasswordSignInResult>, mode: SignInMode = 'API'): Promise<boolean> {
+export async function openHidiveApiSignIn(
+	authenticate: (data: AuthData, signal: AbortSignal) => Promise<HidivePasswordSignInResult>,
+	mode: SignInMode = 'API',
+	temporary = false
+): Promise<boolean> {
 	const executable = await resolvePhoneRuntime('hidive');
 	const directory = await mkdtemp(join(tmpdir(), 'anidl-hidive-signin-'));
 	const path = '/' + randomBytes(32).toString('hex');
@@ -133,7 +137,9 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 		if (saved && req.method === 'GET' && req.url === path + '/complete') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('Sign-in complete.');
 		if (req.url !== path) return res.writeHead(404).end();
 		if (req.method === 'GET')
-			return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pendingProfile ? profileForm(mode, pendingProfile, failed) : signInForm(mode, failed));
+			return res
+				.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+				.end(pendingProfile ? profileForm(mode, pendingProfile, failed) : signInForm(mode, failed, temporary));
 		if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded')
 			return res.writeHead(403).end();
 		if (busy || saved || controller.signal.aborted) return res.writeHead(409).end();
