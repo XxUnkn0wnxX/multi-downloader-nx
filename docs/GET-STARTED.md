@@ -463,7 +463,7 @@ If combining the tracks into the final file fails, AniDL keeps its input files a
 
 ## Check Crunchyroll playback status
 
-Use `--check-status` **(Crunchyroll only)** to see the current capacity and the latest recorded wait. Choose your platform below. Add `--debug` if you need more detail.
+Use `--service crunchy --check-status` to see the current Crunchyroll capacity and the latest recorded wait. Choose your platform below. Add `--debug` if you need more detail.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

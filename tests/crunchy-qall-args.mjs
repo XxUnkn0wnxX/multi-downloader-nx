@@ -460,12 +460,14 @@ assert.equal(parser.statusInvocation(['--check-status', '--debug', '--service=cr
 for (const extra of ['--help', '--version', '--tsd', '--dry-run', '--update', '--no-qall', '--qall=false', '--e=', 'unexpected'])
 	assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-status', extra]), 'invalid');
 assert.equal(parser.statusInvocation(['--check-status=false', '--service', 'crunchy']), 'invalid');
-assert.equal(parser.statusInvocation(['--check-status', '--service', 'hidive']), 'invalid');
+assert.equal(parser.statusInvocation(['--check-status', '--service', 'hidive']), 'valid');
+assert.equal(parser.statusInvocation(['--service', 'adn', '--check-status']), 'invalid');
+assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status', '--dry-run']), 'invalid');
 assert.equal(parse([], { 'check-status': true }).checkStatus, undefined);
 assert.equal(parse(['--check-status'], { tsd: true, qall: true }).checkStatus, true);
 assert.equal(parser.statusInvocation(['--service=crunchy', '--check-auth'], '--check-auth'), 'valid');
 assert.equal(parser.statusInvocation(['--service=hidive', '--check-auth'], '--check-auth'), 'valid');
-assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status']), 'invalid');
+assert.equal(parser.statusInvocation(['--service', 'hidive', '--check-status', '--debug']), 'valid');
 for (const extra of ['--check-status', '--device', '--token', '--help', '--debug', '--dry-run', '--update', '--check-auth'])
 	assert.equal(parser.statusInvocation(['--service', 'crunchy', '--check-auth', extra], '--check-auth'), 'invalid');
 assert.equal(parser.statusInvocation(['--check-auth=false', '--service', 'crunchy'], '--check-auth'), 'invalid');
@@ -606,7 +608,7 @@ for (const [argv, cfg, crunchy] of [
 	assert.equal(text.includes('--discovery-timmer'), crunchy);
 	assert.equal(text.includes('--bypasssync'), crunchy);
 	assert(!text.includes('--forcevid'));
-	assert.equal(text.includes('--check-status'), crunchy);
+	assert.equal(text.includes('--check-status'), crunchy || argv.includes('hidive'));
 	assert.equal(text.includes('--check-auth'), crunchy || argv.includes('hidive'));
 	assert.equal(text.includes('--offline-lic'), crunchy);
 	if (crunchy) assert.match(text.replace(/\s+/g, ' '), /--offline-lic Use experimental Android phone downloads\./);

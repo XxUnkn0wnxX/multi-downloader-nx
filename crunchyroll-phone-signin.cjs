@@ -332,6 +332,17 @@ async function main() {
 	});
 	requests.onHeadersReceived((details, reply) => {
 		const url = details.webContentsId === contents.id && ssoUrl(details.url);
+		if (
+			url &&
+			details.statusCode === 429 &&
+			((details.method === 'POST' && url.pathname === '/api/login') ||
+				(details.resourceType === 'mainFrame' && details.method === 'GET' && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:login|authorize)\/?$/i.test(url.pathname)))
+		) {
+			const hint = (name) => (header(details.responseHeaders, name)?.[0] ?? '').replace(/[\r\n]/g, '').slice(0, 128);
+			reply({ cancel: true });
+			finish(5, `${hint('retry-after')}\n${hint('date')}\n`);
+			return;
+		}
 		if (webCookies) {
 			trace?.('web.response', details);
 			reply({ cancel: webCookies.received(details, url) });

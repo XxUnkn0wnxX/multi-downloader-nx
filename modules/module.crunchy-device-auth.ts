@@ -342,7 +342,7 @@ export async function requestDeviceToken(options: DeviceOptions): Promise<Record
 			}
 			if (result.res?.status === 429) {
 				const details = await deviceErrorDetails(result, true);
-				throw new Error(`Device approval rate limited${details ? ` (${details})` : ''}. Retry later.`);
+				throw new Error(`Device approval returned HTTP 429${details ? ` (${details})` : ''}. Retry later.`);
 			}
 			if (result.res && [400, 401].includes(result.res.status) && (await classifyOAuthError(result.res.clone())) === 'invalid_client')
 				throw new Error(`Device approval was rejected. ${CR_BASIC_REJECTED}`);

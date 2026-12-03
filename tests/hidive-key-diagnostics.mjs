@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import { require as requireTs } from 'tsx/cjs/api';
 import path from 'node:path';
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
@@ -23,7 +25,7 @@ const key = 'synthetic-api-key';
 const secrets = [key, 'synthetic-password', 'synthetic-auth', 'synthetic-refresh'];
 const notice = 'An AniDL maintainer needs to update hd_new_apiKey.';
 
-function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh' }) {
+function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh' }, workingDir) {
 	const logs = [];
 	const requests = [];
 	const saves = [];
@@ -32,9 +34,20 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		['info', 'warn', 'error', 'debug'].map((name) => [name, (...args) => logs.push(args.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' '))])
 	);
 	const stubs = {
+		'./modules/module.fork-display': { displayVersion: () => 'fixture' },
 		'node:timers/promises': { setTimeout: async (milliseconds) => waits.push([milliseconds, requests.length]) },
 		'./modules/log': { console: fakeConsole },
-		'./modules/module.cfg-loader': { loadCfg: () => ({ cli: {} }), loadNewHDToken: () => token, saveNewHDToken: (value) => saves.push(value) },
+		path,
+		'./modules/module.app-args': { appArgv: () => ({ checkStatus: true }) },
+		'./modules/module.hidive-status': requireTs('../modules/module.hidive-status.ts', import.meta.url),
+		'./modules/module.http-rate-limit': requireTs('../modules/module.http-rate-limit.ts', import.meta.url),
+		'./modules/module.working-indicator': {
+			WorkingIndicator: class {
+				start() {}
+				stop() {}
+			}
+		},
+		'./modules/module.cfg-loader': { workingDir, loadCfg: () => ({ cli: {} }), loadNewHDToken: () => token, saveNewHDToken: (value) => saves.push(value) },
 		'./modules/module.api-urls': { api: { hd_new_api: apiBase, hd_new_apiKey: apiKey, hd_new_version: 'test' } },
 		'./modules/module.fetch': {
 			Req: class {
@@ -50,7 +63,11 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	};
 	const exports = {};
 	const module = { exports };
-	vm.runInNewContext(code, { exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL, AbortSignal: globalThis.AbortSignal }, { filename: 'hidive.ts' });
+	vm.runInNewContext(
+		code,
+		{ exports, module, require: (id) => stubs[id] ?? {}, process, Buffer, URL, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal },
+		{ filename: 'hidive.ts' }
+	);
 	return { service: new module.exports.default(true), logs, requests, saves, waits };
 }
 const failure = (status, body = '') => ({ ok: false, res: new Response(body, { status }) });
@@ -267,6 +284,27 @@ for (const [result, newSignIn] of [
 	assert.deepEqual(paths(f), [season, refresh]);
 	assert(!f.logs.some((line) => line.includes('--service hidive --auth')));
 }
+for (const stage of ['guest', 'password']) {
+	for (const [status, headers, expected] of [
+		[429, { 'Retry-After': '7' }, 'rate limited (HTTP 429). Retry-After: 7s.'],
+		[429, { 'Retry-After': 'Thu, 03 Dec 2026 00:01:00 GMT', Date: 'Thu, 03 Dec 2026 00:00:00 GMT' }, 'rate limited (HTTP 429). Retry-After: 60s.'],
+		[429, {}, 'returned HTTP 429. Possible rate limit (Retry-After unknown).'],
+		[429, { 'Retry-After': 'later' }, 'returned HTTP 429. Possible rate limit (Retry-After unknown).'],
+		[401, { 'Retry-After': '7' }],
+		[403, {}],
+		[503, { 'Retry-After': '7' }]
+	]) {
+		const refusal = { ok: false, res: new Response('rate limit synthetic-private-detail', { status, headers }) };
+		const guestRefusals = status === 401 ? [refusal, refusal] : [refusal];
+		const f = fixture(key, stage === 'guest' ? [...guestRefusals] : [success({ authorisationToken: 'synthetic-bootstrap' }), refusal]);
+		assert.equal((await f.service.doAuth({ username: 'synthetic-user', password: 'synthetic-password' })).isOk, false);
+		assert.deepEqual(paths(f), stage === 'guest' ? guestRefusals.map(() => guest) : [guest, '/v2/login']);
+		assert.equal(f.saves.length, 0);
+		if (expected) assert(f.logs.includes(`HIDIVE ${stage} sign-in ${expected}`));
+		else assert(!f.logs.some((line) => /rate limit/i.test(line)));
+		assert(!f.logs.join(' ').includes('synthetic-private-detail'));
+	}
+}
 for (const authenticated of [false, true]) {
 	const login = authenticated ? renewed(201) : expired();
 	const f = fixture(key, [success({ authorisationToken: 'synthetic-bootstrap' }, 201), login]);
@@ -309,4 +347,78 @@ for (const authenticated of [false, true]) {
 	assert.deepEqual(paths(f), ['/v4/series/12?rpp=20']);
 	assert.equal(f.saves.length, 0);
 }
-output.log('HIDIVE API routes, key diagnostics and session recovery passed');
+{
+	const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-hidive-status-'));
+	const config = path.join(workingDir, 'config');
+	fs.mkdirSync(config);
+	const jwt = (sub, exp) => 'fixture.' + Buffer.from(JSON.stringify({ sub, exp })).toString('base64url') + '.signature';
+	const now = Math.floor(Date.now() / 1000);
+	const account = { authorisationToken: jwt('fixture-account', now + 600), refreshToken: 'fixture-refresh' };
+	const expiredAccount = { ...account, authorisationToken: jwt('fixture-account', now - 10) };
+	const catalog = '/v4/series/3926?rpp=20';
+	const series = () => success({ id: 3926, seasons: [] });
+	const throttled = (after) => ({ ok: false, res: new Response('', { status: 429, headers: after === undefined ? {} : { 'retry-after': after } }) });
+	try {
+		const active = fixture(key, [series()], account, workingDir);
+		assert.equal(await active.service.cli(), true);
+		assert.deepEqual(paths(active), [catalog]);
+		assert(active.requests[0].signal);
+		assert.equal(active.saves.length, 0);
+		assert(active.logs.some((s) => s.includes('catalog access confirmed')));
+
+		const expired = fixture(key, [success(account, 201), series()], expiredAccount, workingDir);
+		assert.equal(await expired.service.cli(), true);
+		assert.deepEqual(paths(expired), [refresh, catalog]);
+		assert.equal(expired.saves.length, 1);
+		assert.equal(expired.requests[1].headers.Authorization, 'Bearer ' + account.authorisationToken);
+
+		for (const reply of [failure(401), success({ id: 1, seasons: [] }), { ok: false, error: { name: 'TimeoutError' } }]) {
+			const rejected = fixture(key, [reply], account, workingDir);
+			assert.equal(await rejected.service.cli(), false);
+			assert.deepEqual(paths(rejected), [catalog]);
+		}
+		const opaque = fixture(key, [series()], undefined, workingDir);
+		assert.equal(await opaque.service.cli(), true);
+		assert(opaque.logs.includes('Saved access token expiry: unknown.'));
+		const missing = fixture(key, [], {}, workingDir);
+		assert.equal(await missing.service.cli(), false);
+		assert.equal(missing.requests.length, 0);
+
+		const limited = fixture(key, [throttled('60')], expiredAccount, workingDir);
+		assert.equal(await limited.service.cli(), false);
+		assert.deepEqual(paths(limited), [refresh]);
+		assert.equal(limited.saves.length, 0);
+		const deferred = fixture(key, [], expiredAccount, workingDir);
+		assert.equal(await deferred.service.cli(), false);
+		assert.equal(deferred.requests.length, 0);
+		assert(deferred.logs.some((s) => s.includes('Last refresh HTTP 429')));
+
+		const allowed = fixture(key, [series()], account, workingDir);
+		assert.equal(await allowed.service.cli(), true);
+		assert.deepEqual(paths(allowed), [catalog]);
+		const noHint = fixture(key, [throttled()], account, workingDir);
+		assert.equal(await noHint.service.cli(), false);
+		const retry = fixture(key, [throttled('60')], account, workingDir);
+		assert.equal(await retry.service.cli(), false);
+		assert(retry.logs.some((s) => s.includes('Last series HTTP 429') && s.includes('Retry-After unknown')));
+		for (const hint of [undefined, '1']) {
+			const shorter = fixture(key, [throttled(hint)], account, workingDir);
+			assert.equal((await shorter.service.getSeries(3926)).isOk, false);
+		}
+		const record = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-series.json'), 'utf8'));
+		assert(record.retryAt > Date.now() + 55_000);
+		const blocked = fixture(key, [], account, workingDir);
+		assert.equal(await blocked.service.cli(), false);
+		assert.equal(blocked.requests.length, 0);
+		const other = fixture(key, [series()], { ...account, authorisationToken: jwt('other-account', now + 600) }, workingDir);
+		assert.equal(await other.service.cli(), true);
+		assert(other.logs.includes('No recorded HIDIVE account API HTTP 429 responses.'));
+		for (const name of fs.readdirSync(config)) {
+			const contents = fs.readFileSync(path.join(config, name), 'utf8');
+			assert(![account.authorisationToken, account.refreshToken, 'fixture-account'].some((secret) => contents.includes(secret)));
+		}
+	} finally {
+		fs.rmSync(workingDir, { recursive: true, force: true });
+	}
+}
+output.log('HIDIVE status, API routes, key diagnostics and session recovery passed');

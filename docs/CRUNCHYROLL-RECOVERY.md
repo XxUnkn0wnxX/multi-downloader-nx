@@ -8,7 +8,7 @@ If Crunchyroll gives a retry time, let that wait expire before making another re
 
 ## Read-only playback status
 
-Use `--check-status` **(Crunchyroll only)** with an existing sign-in. Open PowerShell in the AniDL folder and run the Windows command below. It also works in Command Prompt.
+Use `--service crunchy --check-status` with an existing sign-in. Open PowerShell in the AniDL folder and run the Windows command below. It also works in Command Prompt.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -37,7 +37,7 @@ The result can show the account's stream allowance, active sessions, calculated 
 
 This check refreshes your saved login as needed and then allows up to 15 seconds for the status snapshot. It does not start playback or close sessions. The recorded playback wait comes from an earlier refusal and is stored locally for that account. It is separate from any `Retry-After` reported by the current status request. An available slot or an elapsed earlier wait does not confirm that the next playback request will succeed.
 
-Only `--service crunchy` and optional `--debug` can accompany `--check-status`.
+For the Crunchyroll playback check, use `--service crunchy --check-status` with optional `--debug`.
 
 <details>
 <summary>Understanding the recorded wait</summary>

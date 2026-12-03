@@ -82,7 +82,7 @@ import {
 	PlaybackSession,
 	PlaybackRecoveryState
 } from './modules/module.crunchy-playback-recovery';
-import { defaultDiscoveryClock, DiscoveryScheduler, retryAfterMs } from './modules/module.crunchy-discovery-scheduler';
+import { defaultDiscoveryClock, DiscoveryScheduler, retryAfterMs, rateLimitNotice } from './modules/module.crunchy-discovery-scheduler';
 import { WorkingIndicator } from './modules/module.working-indicator';
 import { accountBinding, formatLocalRetryTime, formatPlaybackDuration, observePlaybackWait, readPlaybackWait } from './modules/module.crunchy-playback-status';
 import { AndroidObject, CrunchyAndroidObject, CrunchyMVObject } from './@types/crunchyAndroidObject';
@@ -108,7 +108,8 @@ import {
 	refreshPhoneToken,
 	type WebAuthProfile,
 	WEB_COOKIES_MISSING,
-	WEB_WINDOW_FAILED
+	WEB_WINDOW_FAILED,
+	WINDOW_RATE_LIMIT
 } from './modules/module.crunchy-phone-auth';
 import { cliInvocation, crunchyCliAuthDecision, crunchyLoginInstruction, isWebBrowser, WEB_BROWSER_INVALID, type WebBrowser } from './modules/module.crunchy-cli-auth';
 import { CrunchySession, CrunchySessionSlot, crunchySessionSlot } from './modules/module.crunchy-session-store';
@@ -795,7 +796,7 @@ export default class Crunchy implements ServiceClass {
 				);
 			if (stage.status === 429)
 				console.warn(
-					`Status ${stage.name} request was rate limited (HTTP 429); ${stage.wait !== undefined ? `Retry-After ${Number.isFinite(stage.wait) ? formatPlaybackDuration(stage.wait) : 'too large to represent'}` : 'Retry-After unknown'}.`
+					`Status ${stage.name} request returned HTTP 429; ${stage.wait !== undefined ? `Retry-After ${Number.isFinite(stage.wait) ? formatPlaybackDuration(stage.wait) : 'too large to represent'}` : 'Retry-After unknown'}.`
 				);
 		}
 		const record = readPlaybackWait(yamlCfg.workingDir ? path.join(yamlCfg.workingDir, 'config') : (this.cfg.dir.config ?? ''), binding);
@@ -1207,6 +1208,11 @@ export default class Crunchy implements ServiceClass {
 	private async authRequest(url: string, options?: FetchParams) {
 		const result = await this.req.getData(url, { ...options, requireHttp2: true });
 		if (authTransportNotice(result.error)) throw result.error;
+		const response = result.res ?? result.error?.res;
+		if (response?.status === 429) {
+			console.warn(rateLimitNotice('Crunchyroll authentication', response.headers.get('retry-after'), response.headers.get('date')));
+			return { ...result, res: response };
+		}
 		return result;
 	}
 
@@ -1363,7 +1369,7 @@ export default class Crunchy implements ServiceClass {
 				skipErrorBody: true,
 				signal
 			});
-			if (res?.status === 429) return { message: 'Unverified (HTTP 429 rate limit)', rateLimited: true };
+			if (res?.status === 429) return { message: 'Unverified (profile returned HTTP 429)', rateLimited: true };
 			if (!res || signal.aborted) return { message: 'Unverified (profile request unavailable)' };
 			if (res.status === 401) return { message: 'Rejected access token (HTTP 401)', refresh: true };
 			if (!ok) return { message: `Unverified (HTTP ${res.status})` };
@@ -1389,7 +1395,7 @@ export default class Crunchy implements ServiceClass {
 		if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
 		if (!session) return { message: 'Not present', failure: 'invalid' };
 		if (typeof session.refresh_token !== 'string' || !session.refresh_token.trim()) return { message: 'Invalid saved sign-in (missing refresh token)', failure: 'invalid' };
-		if (!online) return { message: 'Unverified (Crunchyroll rate limit)' };
+		if (!online) return { message: 'Unverified (skipped after HTTP 429)' };
 		if (slot === 'web') {
 			try {
 				savedWebAuthProfile(session);
@@ -1459,7 +1465,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			if (refresh.profile) return refresh.profile;
 			if (rejected) return { message: 'Invalid saved sign-in (refresh rejected)', failure: 'invalid' };
-			if (status === 429) return { message: 'Unverified (HTTP 429 rate limit during refresh)', rateLimited: true };
+			if (status === 429) return { message: 'Unverified (refresh returned HTTP 429)', rateLimited: true };
 			// Do not replay a refresh that received a success response but could not be saved.
 			if (dispatched) localMisses = 0;
 			else if (++localMisses === 3) break;
@@ -2082,7 +2088,9 @@ export default class Crunchy implements ServiceClass {
 			if (cookies) return this.loginWithWebCookie(cookies.refreshToken, cookies.deviceId, 'sign-in window', profile);
 			console.error('Crunchyroll web sign-in was cancelled.');
 		} catch (error) {
-			const windowError = error instanceof Error && (error.name === PHONE_RUNTIME_ERROR || [WEB_WINDOW_FAILED, WEB_COOKIES_MISSING].includes(error.message));
+			const windowError =
+				error instanceof Error &&
+				(error.name === PHONE_RUNTIME_ERROR || error.name === WINDOW_RATE_LIMIT || [WEB_WINDOW_FAILED, WEB_COOKIES_MISSING].includes(error.message));
 			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? (windowError ? error.message : WEB_WINDOW_FAILED));
 		}
 		return false;
@@ -2159,7 +2167,11 @@ export default class Crunchy implements ServiceClass {
 			return true;
 		} catch (error) {
 			const callbackError =
-				error instanceof Error && (error.name === PHONE_RUNTIME_ERROR || error.message === PHONE_WEBVIEW_FAILED || error.message === PHONE_BROWSER_DEVICE_MISSING);
+				error instanceof Error &&
+				(error.name === PHONE_RUNTIME_ERROR ||
+					error.name === WINDOW_RATE_LIMIT ||
+					error.message === PHONE_WEBVIEW_FAILED ||
+					error.message === PHONE_BROWSER_DEVICE_MISSING);
 			console.error(authTransportNotice(error) ?? clientSettingsNotice(error) ?? (callbackError ? error.message : 'Android phone sign-in failed.'));
 			return false;
 		} finally {

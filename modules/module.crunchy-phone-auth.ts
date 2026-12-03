@@ -1,3 +1,4 @@
+import { rateLimitNotice } from './module.http-rate-limit';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ export const PHONE_CLIENT_REJECTED =
 
 export const PHONE_WEBVIEW_FAILED = 'AniDL could not complete sign-in in the Crunchyroll window. Close the window and start Android phone sign-in again.';
 export const PHONE_BROWSER_DEVICE_MISSING = 'The sign-in window could not verify the browser device ID for this attempt. The Android exchange was skipped.';
+export const WINDOW_RATE_LIMIT = 'CrunchyrollWindowRateLimit';
 export const WEB_WINDOW_FAILED = 'AniDL could not complete web sign-in in the Crunchyroll window.';
 export const WEB_COOKIES_MISSING = 'The sign-in window could not verify the Crunchyroll browser session. The web exchange was skipped.';
 
@@ -141,6 +143,10 @@ async function readSignInWindow(
 					process.removeListener('SIGTERM', cancel);
 					if (controller.signal.aborted || error?.code === 2 || error?.signal === 'SIGINT') return resolve(undefined);
 					if (error?.code === 4) return reject(new Error(sessionError));
+					if (error?.code === 5) {
+						const [retryAfter, serverDate] = stdout.split('\n');
+						return reject(Object.assign(new Error(rateLimitNotice('Crunchyroll sign-in', retryAfter || null, serverDate || null)), { name: WINDOW_RATE_LIMIT }));
+					}
 					if (error) return reject(new Error(windowError));
 					const lines = stdout.trim().split(/\r?\n/);
 					const [credential, deviceId] = lines;

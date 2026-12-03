@@ -361,12 +361,13 @@ const rejectDevicePositionals = (program: Command) => {
 	}
 };
 
+export const checkStatusUsage = 'Use --service crunchy --check-status or --service hidive --check-status with optional --debug.';
 export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth without other options.';
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
 export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' = '--check-status'): 'none' | 'valid' | 'invalid' {
 	if (!argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`))) return 'none';
-	const serviceAllowed = (service: string) => service === 'crunchy' || (flag === '--check-auth' && service === 'hidive');
+	const serviceAllowed = (service: string) => service === 'crunchy' || service === 'hidive';
 	let status = 0,
 		service = 0;
 	for (let i = 0; i < argv.length; i++) {
@@ -392,8 +393,9 @@ const appArgv = (
 	const raw = process.argv.slice(2);
 	const authStatus = isGUI ? 'none' : statusInvocation(raw, '--check-auth');
 	if (authStatus === 'invalid') throw new Error(checkAuthUsage);
-	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error('--check-status requires only --service crunchy and optional --debug');
-	const defaults = authStatus === 'valid' ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
+	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error(checkStatusUsage);
+	const diagnostic = authStatus === 'valid' || (currentCliService(isGUI) === 'hidive' && statusInvocation(raw) === 'valid');
+	const defaults = diagnostic ? { proxy: cfg.proxy, proxyAll: cfg.proxyAll } : cfg;
 	const argv = getCommander(defaults, isGUI, !isGUI, currentCliService(isGUI));
 	const processed = processArgv(argv, !isGUI);
 	argv.parse(processed.argv);
@@ -406,7 +408,7 @@ const appArgv = (
 		process.exit(0);
 	}
 
-	if (authStatus !== 'valid') {
+	if (!diagnostic) {
 		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
 		normalizeCC(parsed, isGUI);
 	}

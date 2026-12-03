@@ -49,7 +49,7 @@ function compile(file, deps = {}, overrides = {}) {
 		{
 			module,
 			exports: module.exports,
-			require: (id) => deps[id] ?? require(id),
+			require: (id) => deps[id] ?? (id === './module.http-rate-limit' ? rateLimits : require(id)),
 			URL,
 			URLSearchParams,
 			AbortController,
@@ -65,6 +65,7 @@ function compile(file, deps = {}, overrides = {}) {
 	);
 	return module.exports;
 }
+const rateLimits = compile('modules/module.http-rate-limit.ts', {});
 const messages = [];
 const log = { debug: (...args) => messages.push(args) };
 const catalog = compile('modules/module.crunchy-video-catalog.ts');
@@ -2333,9 +2334,9 @@ function resetGlobal(overrides = {}) {
 		assert(!mediaLogs.some(([message]) => /will not be muxed|will not be downloaded or muxed|Skipping subtitles during the video-only pass/.test(message)));
 		assert(!mediaRequests.some((request) => request.target.startsWith('https://subtitle.example.test/')));
 		for (const mode of [{}, { CC: false }, { noASSConv: true }, { nocleanup: true }, { skipmux: true }, { failSubtitle: true }]) {
-			resetGlobal({ subtitleFixture: fixture, failSubtitle: !!mode.failSubtitle });
-			fileWrites.set('/synthetic/unrelated.txt', 'keep');
 			const { failSubtitle, ...options } = mode;
+			resetGlobal({ subtitleFixture: fixture, failSubtitle: !!failSubtitle });
+			fileWrites.set('/synthetic/unrelated.txt', 'keep');
 			assert.equal(await service.downloadEpisode(mediaData, { ...subtitleOptions, ...options }), true);
 			const subtitleFiles = [...fileWrites.keys()].filter((name) => /\.(?:ass|vtt)$/.test(name));
 			assert.equal(subtitleFiles.length, mode.CC === false || mode.failSubtitle ? 2 : 3);
@@ -4507,7 +4508,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert(activeStatus.includes('Last observed playback wait: 01:01 remaining.'));
 		assert(mediaLogs.some((entry) => String(entry[0]).includes('[DEBUG] Status sessions: HTTP 429, Retry-After 07:56')));
 		assert(!activeStatus.includes('T') && !activeStatus.includes('Z'));
-		service.req.getData = async (target, options) => {
+		service.req.getData = async (target) => {
 			if (target === 'https://api.example.test/me') return { ok: false };
 			assert.equal(target, 'https://api.example.test/sessions');
 			return { ok: true, res: new Response(JSON.stringify({ items: [] })) };

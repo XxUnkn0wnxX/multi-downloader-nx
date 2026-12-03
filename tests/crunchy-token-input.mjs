@@ -11,6 +11,7 @@ import { fileURLToPath, URLSearchParams, URL } from 'node:url';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { EventEmitter, once } from 'node:events';
+import { setImmediate } from 'node:timers';
 import ts from 'typescript';
 
 const { AbortController, AbortSignal, Response, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, atob } = globalThis;
@@ -38,7 +39,7 @@ try {
 			{
 				exports,
 				module,
-				require: requireFn,
+				require: (id) => (id === './module.http-rate-limit' ? rateLimits : requireFn(id)),
 				process,
 				console: output,
 				URL,
@@ -58,6 +59,7 @@ try {
 		);
 		return module.exports;
 	}
+	const rateLimits = compile(path.join(root, 'modules/module.http-rate-limit.ts'), require);
 	const realHelper = compile(path.join(root, 'modules/module.crunchy-token.ts'), (id) => require(id));
 	const { parseCrunchyTokenInput } = realHelper;
 	const cliAuthRuntime = {
@@ -92,6 +94,7 @@ try {
 		PHONE_CLIENT_REQUIRED: phoneAuth.PHONE_CLIENT_REQUIRED,
 		PHONE_CLIENT_REJECTED: phoneAuth.PHONE_CLIENT_REJECTED,
 		PHONE_WEBVIEW_FAILED: phoneAuth.PHONE_WEBVIEW_FAILED,
+		WINDOW_RATE_LIMIT: phoneAuth.WINDOW_RATE_LIMIT,
 		PHONE_BROWSER_DEVICE_MISSING: phoneAuth.PHONE_BROWSER_DEVICE_MISSING,
 		WEB_COOKIES_MISSING: phoneAuth.WEB_COOKIES_MISSING,
 		WEB_PROFILE_INVALID: phoneAuth.WEB_PROFILE_INVALID,
@@ -219,6 +222,7 @@ try {
 			}
 		},
 		'./modules/module.crunchy-discovery-scheduler': {
+			rateLimitNotice: rateLimits.rateLimitNotice,
 			DiscoveryScheduler: class {
 				async dispatch() {}
 				remaining() {
@@ -286,6 +290,29 @@ try {
 		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid', account_id: 'fixture-account' }),
 		cms: jsonResponse({ cms_web: { bucket: '/US/index', policy: 'p', signature: 's', key_pair_id: 'k' } })
 	};
+
+	await test('Crunchyroll authentication transport reports only HTTP 429 and never echoes a provider body', async () => {
+		for (const endpoint of ['auth', 'profile', 'cms', '/auth/v1/device/code', '/auth/v1/device/token']) {
+			const response = new Response('synthetic-private-detail', { status: 429, headers: { 'Retry-After': '12' } });
+			const { service, calls } = makeService({ [endpoint]: { ok: false, error: { res: response } } });
+			logs.length = 0;
+			assert.equal((await service.authRequest(endpoint)).res, response);
+			assert.equal(calls.length, 1);
+			assert.deepEqual(logs, [['warn', 'Crunchyroll authentication rate limited (HTTP 429). Retry-After: 12s.']]);
+		}
+		logs.length = 0;
+		for (const hint of [undefined, 'later']) {
+			const response = new Response('', { status: 429, headers: hint ? { 'Retry-After': hint } : {} });
+			const { service } = makeService({ auth: { ok: false, res: response } });
+			await service.authRequest('auth');
+			assert.deepEqual(logs.pop(), ['warn', 'Crunchyroll authentication returned HTTP 429. Possible rate limit (Retry-After unknown).']);
+		}
+		for (const status of [401, 403, 503]) {
+			const { service } = makeService({ auth: { ok: false, res: new Response('rate limit', { status, headers: { 'Retry-After': '8' } }) } });
+			await service.authRequest('auth');
+		}
+		assert.equal(logs.length, 0);
+	});
 
 	await test('newly added lists all 50 discover items with the existing page step', async () => {
 		const data = Array.from({ length: 50 }, (_, index) => ({ id: `fixture-${index}` }));
@@ -755,6 +782,87 @@ try {
 		assert.equal(await readUA([]), undefined);
 		assert.equal(await readUA(['unknown-browser']), undefined);
 		assert.equal(await readUA(['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15']), undefined);
+	});
+	await test('Electron phone and web sign-in report throttling only from the active window and SSO login routes', async () => {
+		const source = fs.readFileSync(path.join(root, 'crunchyroll-phone-signin.cjs'), 'utf8');
+		for (const web of [false, true]) {
+			let received,
+				written = '';
+			const noop = () => {};
+			const loaded = new Promise((resolve, reject) => {
+				const app = {
+					setPath: noop,
+					enableSandbox: noop,
+					whenReady: async () => {},
+					on: noop,
+					exit: (code) => (code === 5 ? resolve() : reject(Error('unexpected exit ' + code)))
+				};
+				const webRequest = {
+					onBeforeRequest: noop,
+					onSendHeaders: noop,
+					onHeadersReceived: (handler) => {
+						received = handler;
+					}
+				};
+				const session = {
+					fromPartition: () => ({ cookies: { set: noop }, setUserAgent: noop, setPermissionCheckHandler: noop, setPermissionRequestHandler: noop, on: noop, webRequest })
+				};
+				const BrowserWindow = class {
+					webContents = {
+						id: 7,
+						on: noop,
+						once: noop,
+						setWindowOpenHandler: noop,
+						loadURL: async () => {
+							try {
+								const login = {
+									url: 'https://sso.crunchyroll.com/api/login',
+									webContentsId: 7,
+									method: 'POST',
+									resourceType: 'xhr',
+									statusCode: 429,
+									responseHeaders: { 'Retry-After': ['15'] }
+								};
+								for (const change of [
+									{ statusCode: 401 },
+									{ webContentsId: 8 },
+									{ url: 'https://example.test/api/login' },
+									{ url: 'https://sso.crunchyroll.com/icon.png' }
+								]) {
+									received({ ...login, ...change }, (reply) => assert(!reply.cancel));
+								}
+								const current = web ? login : { ...login, url: 'https://sso.crunchyroll.com/en/authorize', method: 'GET', resourceType: 'mainFrame' };
+								received(current, (reply) => assert.equal(reply.cancel, true));
+							} catch (error) {
+								reject(error);
+							}
+						}
+					};
+				};
+				const browser = phoneAuth.webAuthProfile('firefox', 'darwin');
+				const url = web ? 'https://sso.crunchyroll.com/login' : 'https://sso.crunchyroll.com/en/authorize';
+				vm.runInNewContext(source, {
+					Buffer,
+					URL,
+					setImmediate,
+					require: (id) => (id === 'electron' ? { app, session, BrowserWindow } : require(id)),
+					process: {
+						argv: ['electron', 'helper', work, ...(web ? ['--web-sign-in'] : [])],
+						env: {},
+						platform: 'darwin',
+						stdin: require('node:stream').Readable.from([url + '\n' + browser.userAgent + '\n']),
+						stdout: {
+							write: (value, done) => {
+								written += value;
+								done();
+							}
+						}
+					}
+				});
+			});
+			await loaded;
+			assert.equal(written, '15\n\n');
+		}
 	});
 	await test('actual loginWithToken fails without profile success', async () => {
 		logs.length = 0;
@@ -2401,6 +2509,7 @@ try {
 								stdin: {
 									on() {},
 									end(line) {
+										if (result === 'rate-limited') return complete({ code: 5 }, '15\n\n');
 										const [url, userAgent] = line.trim().split('\n');
 										launched = new URL(url);
 										assert.equal(userAgent, phoneAuth.webAuthProfile('firefox', 'darwin', 'x64').userAgent);
@@ -2450,6 +2559,10 @@ try {
 		assert.equal(fixture.launched.href, 'https://sso.crunchyroll.com/login');
 		fixture.result = 'cancelled';
 		assert.equal(await fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), undefined);
+		fixture.result = 'rate-limited';
+		await assert.rejects(fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), {
+			message: 'Crunchyroll sign-in rate limited (HTTP 429). Retry-After: 15s.'
+		});
 		for (const mode of ['missing-device', 'invalid-cookie']) {
 			fixture.result = mode;
 			await assert.rejects(fixture.flow.readCrunchyWebCookies(phoneAuth.webAuthProfile('firefox', 'darwin')), { message: fixture.flow.WEB_COOKIES_MISSING });
@@ -2547,6 +2660,7 @@ try {
 		for (const [result, notice] of [
 			['failed', phoneAuth.PHONE_WEBVIEW_FAILED],
 			['wrong-state', phoneAuth.PHONE_WEBVIEW_FAILED],
+			['rate-limited', 'Crunchyroll sign-in rate limited (HTTP 429). Retry-After: 15s.'],
 			['missing-device', phoneAuth.PHONE_BROWSER_DEVICE_MISSING],
 			['invalid-device', phoneAuth.PHONE_BROWSER_DEVICE_MISSING]
 		]) {
@@ -3061,7 +3175,7 @@ try {
 					assert.match(summary[2], /Unverified.*retry later/);
 					assert.doesNotMatch(summary[2], /Sign in again/);
 				}
-				if (scenario === 'limited') assert(summary.every((line) => /Unverified.*rate limit/.test(line)));
+				if (scenario === 'limited') assert(summary.every((line) => /Unverified.*HTTP 429/.test(line)));
 				if (scenario === 'missing') {
 					assert.match(summary[0], /Not present.*--device androidtv/);
 					assert.match(summary[1], /missing refresh token.*Sign in again/);

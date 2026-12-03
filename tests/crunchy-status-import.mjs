@@ -163,6 +163,7 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 
 await run(['--service', 'crunchy', '--check-status'], { instanceBusy: true });
 await run(['--service', 'crunchy', '--check-status']);
+await run(['--service', 'hidive', '--check-status'], { defaults: 'dubLang: [fixture-invalid]\nupdate: true\n' });
 // No arguments and a help flag alone always show general help, regardless of saved defaults.
 await run([], { exitCode: 0, page: /Usage:/ });
 await run([], { exitCode: 0, page: /Usage:/, defaults: 'service: crunchy\n' });

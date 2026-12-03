@@ -40,7 +40,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		process.exitCode = 1;
 		return;
 	}
-	const [{ console }, { appArgv, overrideArguments, statusInvocation, checkAuthUsage }, yamlCfg] = await Promise.all([
+	const [{ console }, { appArgv, overrideArguments, statusInvocation, checkAuthUsage, checkStatusUsage }, yamlCfg] = await Promise.all([
 		import('./modules/log'),
 		import('./modules/module.app-args'),
 		import('./modules/module.cfg-loader')
@@ -49,7 +49,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 	const status = statusInvocation(raw);
 	const authStatus = statusInvocation(raw, '--check-auth');
 	if (status === 'invalid' || authStatus === 'invalid') {
-		console.error(authStatus === 'invalid' ? checkAuthUsage : '--check-status requires only --service crunchy and optional --debug');
+		console.error(authStatus === 'invalid' ? checkAuthUsage : checkStatusUsage);
 		process.exitCode = 1;
 		return;
 	}

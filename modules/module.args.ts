@@ -857,11 +857,11 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'check-status',
-		describe: 'Check Crunchyroll playback status alone (optional --debug)',
+		describe: 'Check Crunchyroll playback or HIDIVE catalog status (optional --debug)',
 		docDescribe:
-			'CLI-only action: use --service crunchy and optional --debug; configuration cannot activate it. After normal login refresh, one read-only snapshot has a 15-second deadline. It reports capacity and any current status-request HTTP 429/Retry-After separately from the last observed playback wait; it does not start playback.',
+			'Run alone with optional `--debug`. Crunchyroll reports playback capacity, current HTTP 429 responses and its last observed playback wait. HIDIVE reports saved access-token expiry, previous HTTP 429 responses for the saved account and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.',
 		group: 'util',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
 		type: 'boolean',
 		usage: ''
 	},

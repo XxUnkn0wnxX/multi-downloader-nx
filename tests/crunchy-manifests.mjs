@@ -33,7 +33,7 @@ function compile(file, deps, overrides = {}) {
 		{
 			module,
 			exports: module.exports,
-			require: (id) => deps[id] ?? require(id),
+			require: (id) => deps[id] ?? (id === './module.http-rate-limit' ? rateLimits : require(id)),
 			URL,
 			AbortController,
 			AbortSignal,
@@ -48,6 +48,7 @@ function compile(file, deps, overrides = {}) {
 	);
 	return module.exports;
 }
+const rateLimits = compile('modules/module.http-rate-limit.ts', {});
 const webProfiles = compile('modules/module.crunchy-phone-auth.ts', {
 	'./module.api-urls': { api: {}, domain: {} },
 	'./module.crunchy-device-auth': {},

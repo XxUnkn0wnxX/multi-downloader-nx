@@ -23,7 +23,7 @@ function compile(file, deps = {}) {
 		{
 			module,
 			exports: module.exports,
-			require: (id) => deps[id] ?? require(id),
+			require: (id) => deps[id] ?? (id === './module.http-rate-limit' ? rateLimits : require(id)),
 			URL,
 			AbortController,
 			Buffer,
@@ -35,6 +35,7 @@ function compile(file, deps = {}) {
 	);
 	return module.exports;
 }
+const rateLimits = compile('modules/module.http-rate-limit.ts', {});
 const langs = compile('modules/module.langsData.ts');
 const catalog = compile('modules/module.crunchy-video-catalog.ts');
 const transform = compile('modules/module.transform-mpd.ts', {

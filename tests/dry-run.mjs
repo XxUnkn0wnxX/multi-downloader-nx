@@ -90,6 +90,9 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		},
 		'./modules/module.vtt2ass': { default: () => '', __esModule: true },
 		'./modules/module.helper': { default: {}, __esModule: true },
+		'./modules/module.working-indicator': {},
+		'./modules/module.hidive-status': {},
+		'./modules/module.http-rate-limit': {},
 		'./modules/module.api-urls': { api: { hd_new_api: 'https://api.hidive.test', hd_new_apiKey: 'k', hd_new_version: 'v' } },
 		'./modules/module.fetch': { Req: class {} },
 		'./modules/module.filename': { default: () => sideEffect('path')(), __esModule: true },
@@ -358,7 +361,7 @@ try {
 				return true;
 			};
 			assert.equal(await service.cli(), undefined);
-			assert.deepEqual(selections, [[Number(seriesId), episodeId, undefined, undefined]]);
+			assert.deepEqual(selections, [[Number(seriesId), episodeId, undefined, undefined]], alias);
 			assert.equal(downloads.length, 1);
 			assert.equal(downloads[0].episode, selectedEpisode);
 			assert.equal(downloads[0].options.e, episodeId);

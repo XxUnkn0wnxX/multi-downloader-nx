@@ -9,6 +9,9 @@ import { displayVersion } from './modules/module.fork-display';
 
 // plugins
 import { console } from './modules/log';
+import { WorkingIndicator } from './modules/module.working-indicator';
+import { rateScopes, rateScope, readRateLimit, observeRateLimit } from './modules/module.hidive-status';
+import { rateLimitNotice } from './modules/module.http-rate-limit';
 import streamdl, { M3U8Json } from './modules/hls-download';
 import { logDownloadSkipped, logStreamParts, logSubtitleDownload } from './modules/module.download-log';
 
@@ -59,16 +62,22 @@ function hasCredential(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
 
-function accessTokenExpired(token: string): boolean {
+function tokenClaims(token: string): { sub?: unknown; exp?: unknown } | undefined {
 	const parts = token.split('.');
-	if (parts.length !== 3) return false;
+	if (parts.length !== 3) return;
 	try {
-		const expiry = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))?.exp;
-		return typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= Date.now() / 1000;
+		return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
 	} catch {
-		return false;
+		return undefined;
 	}
 }
+
+function accessTokenExpired(token: string): boolean {
+	const expiry = tokenClaims(token)?.exp;
+	return typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= Date.now() / 1000;
+}
+
+const seriesPath = (id: number) => `/v4/series/${id}?rpp=20`;
 
 function isUnauthorized(result: HidiveApiResult): boolean {
 	return (result.res ?? result.error?.res)?.status === 401;
@@ -106,6 +115,7 @@ export default class Hidive implements ServiceClass {
 		const argv = yargs.appArgv(this.cfg.cli);
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkAuth();
+		if (argv.checkStatus) return this.checkStatus();
 
 		//below is for quickly testing API calls
 		/*const apiTest = await this.apiReq('/v4/season/18871', '', 'auth', 'GET');
@@ -209,7 +219,14 @@ export default class Hidive implements ServiceClass {
 		return 'sign-in-required';
 	}
 
-	private async apiReqOnce(endpoint: string, body: string | object, authType: HidiveAuthType, method: 'GET' | 'POST', authHeader?: string): Promise<HidiveApiResult> {
+	private async apiReqOnce(
+		endpoint: string,
+		body: string | object,
+		authType: HidiveAuthType,
+		method: 'GET' | 'POST',
+		authHeader?: string,
+		signal?: AbortSignal
+	): Promise<HidiveApiResult> {
 		if (typeof api.hd_new_apiKey !== 'string' || !api.hd_new_apiKey.trim()) {
 			console.error('An AniDL maintainer needs to update hd_new_apiKey.');
 			return { ok: false, appKeyInvalid: true };
@@ -256,11 +273,19 @@ export default class Hidive implements ServiceClass {
 			// The request headers, body and provider error text can contain credentials.
 			quietDebug: true,
 			traceHttp: true,
-			...(renewsSession ? { requireHttp2: true, signal: AbortSignal.timeout(15_000) } : {})
+			signal: signal ?? (renewsSession ? AbortSignal.timeout(15_000) : undefined),
+			...(renewsSession ? { requireHttp2: true } : {})
 		};
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
 		if (!apiReq.ok || !apiReq.res) {
 			const response = apiReq.res ?? apiReq.error?.res;
+			if (response?.status === 429) {
+				const scope = !authHeader && this.hasAccountSession() ? rateScope(endpoint) : undefined;
+				if (scope && yamlCfg.workingDir) observeRateLimit(path.join(yamlCfg.workingDir, 'config'), this.statusIdentity(), scope, response);
+				const stage = scope ?? (endpoint === '/v2/login' ? 'password sign-in' : endpoint === '/v2/login/guest/checkin' ? 'guest sign-in' : 'API');
+				console.warn(rateLimitNotice(`HIDIVE ${stage}`, response.headers.get('retry-after'), response.headers.get('date')));
+				return { ok: false, res: apiReq.res, error: apiReq.error };
+			}
 			const appKeyInvalid = await isExplicitApiKeyRejection(response);
 			if (appKeyInvalid) console.error('An AniDL maintainer needs to update hd_new_apiKey.');
 			if (apiReq.error?.name === 'AuthHttp2RequiredError') console.error('HIDIVE session renewal requires HTTPS with HTTP/2.');
@@ -319,16 +344,88 @@ export default class Hidive implements ServiceClass {
 		return true;
 	}
 
-	private requestRefresh() {
-		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST');
+	private requestRefresh(signal?: AbortSignal) {
+		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST', undefined, signal);
 	}
 
-	public async checkAuth(): Promise<boolean> {
+	private statusIdentity(): string {
+		const subject = tokenClaims(this.token.authorisationToken)?.sub;
+		return typeof subject === 'string' && subject ? subject : this.token.authorisationToken;
+	}
+
+	private async checkStatus(): Promise<boolean> {
 		if (!this.hasAccountSession()) {
 			console.error(signInRequired);
 			return false;
 		}
-		const result = await this.requestRefresh();
+		const expired = accessTokenExpired(this.token.authorisationToken);
+		const expiry = tokenClaims(this.token.authorisationToken)?.exp;
+		const expiresAt = typeof expiry === 'number' ? new Date(expiry * 1000) : undefined;
+		console.info(
+			expiresAt && Number.isFinite(expiresAt.getTime())
+				? `Saved access token ${expired ? 'expired' : 'expires'}: ${expiresAt.toLocaleString()} (local).`
+				: 'Saved access token expiry: unknown.'
+		);
+
+		const directory = path.join(yamlCfg.workingDir, 'config');
+		const identity = this.statusIdentity();
+		let observed = false;
+		let blocked = false;
+		for (const scope of rateScopes) {
+			const record = readRateLimit(directory, identity, scope);
+			if (!record) continue;
+			observed = true;
+			const remaining = record.retryAt === null ? undefined : Math.ceil((record.retryAt - Date.now()) / 1000);
+			const wait = remaining === undefined ? 'Retry-After unknown' : remaining > 0 ? `retry in ${remaining}s` : 'retry time elapsed';
+			console.info(`Last ${scope} HTTP 429: ${new Date(record.observed).toLocaleString()} (local), ${wait}.`);
+			if (remaining !== undefined && remaining > 0 && (scope === 'series' || (expired && scope === 'refresh'))) blocked = true;
+		}
+		if (!observed) console.info('No recorded HIDIVE account API HTTP 429 responses.');
+		if (blocked) {
+			console.warn('Catalog check deferred until the recorded retry time.');
+			return false;
+		}
+
+		const indicator = new WorkingIndicator(
+			!this.debug && !!process.stdout.isTTY && !!process.env.TERM && process.env.TERM !== 'dumb',
+			undefined,
+			'Checking HIDIVE catalog status'
+		);
+		const controller = new AbortController();
+		const cancel = () => controller.abort();
+		const deadline = () => AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+		process.once('SIGINT', cancel);
+		process.once('SIGTERM', cancel);
+		indicator.start();
+		try {
+			if (expired && !(await this.checkAuth(deadline()))) return false;
+			// Use a known series to check catalog access without creating a playback session.
+			const id = 3926;
+			const result = await this.apiReqOnce(seriesPath(id), '', 'auth', 'GET', undefined, deadline());
+			if (!result.ok || !result.res) {
+				console.error('HIDIVE catalog access could not be verified.');
+				return false;
+			}
+			const series = await result.res.json().catch(() => undefined);
+			if (series?.id !== id || !Array.isArray(series.seasons)) {
+				console.error('HIDIVE catalog returned unexpected series data.');
+				return false;
+			}
+			console.info(`HIDIVE catalog access confirmed (HTTP ${result.res.status}).`);
+			return true;
+		} finally {
+			process.off('SIGINT', cancel);
+			process.off('SIGTERM', cancel);
+			indicator.stop();
+		}
+	}
+
+	public async checkAuth(signal?: AbortSignal): Promise<boolean> {
+		if (!this.hasAccountSession()) {
+			console.error(signInRequired);
+			return false;
+		}
+		const result = await this.requestRefresh(signal);
 		if (!result.ok || !result.res) {
 			if (isUnauthorized(result) && !result.appKeyInvalid) console.error(signInRequired);
 			else if (!result.appKeyInvalid) console.error('HIDIVE account session could not be verified. Try again later.');
@@ -460,7 +557,7 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async getSeries(id: number) {
-		const getSeriesData = await this.apiReq(`/v4/series/${id}?rpp=20`, '', 'auth', 'GET');
+		const getSeriesData = await this.apiReq(seriesPath(id), '', 'auth', 'GET');
 		if (!getSeriesData.ok || !getSeriesData.res) {
 			console.error('Failed to get Series Data');
 			return { isOk: false };
