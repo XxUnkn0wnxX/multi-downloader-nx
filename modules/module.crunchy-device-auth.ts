@@ -6,6 +6,7 @@ export const DEVICE_TYPE = 'ANDROIDTV';
 export const DEVICE_USER_AGENT = 'Crunchyroll/3.81.0_22375 Android/12; ANDROIDTV; SHIELD Android TV; NVIDIA; NVIDIA';
 
 type Result = { ok: boolean; res?: Response; headers?: Record<string, string>; error?: { name?: string; message?: string } };
+type DeviceCountdown = (remainingSeconds: number | undefined, status?: 'waiting' | 'approved' | 'timed-out' | 'error') => void;
 type DeviceOptions = {
 	request: (url: string, options: FetchParams) => Promise<Result>;
 	authUrl: string;
@@ -18,10 +19,29 @@ type DeviceOptions = {
 	log: (message: string) => void;
 	dryRun?: boolean;
 	openActivation?: (url: string) => void;
-	onCountdown?: (remainingSeconds: number | undefined, status?: 'waiting' | 'approved' | 'timed-out' | 'error') => void;
+	onCountdown?: DeviceCountdown;
 	now?: () => number;
 	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
+
+export function showDeviceCode(url: string, code: string, log: DeviceOptions['log'], manual: boolean, showCode = log) {
+	if (manual) log('If your browser doesn’t open, open this link manually.');
+	log(`${url}\n`);
+	showCode(`Enter Code: ${code}`);
+}
+
+export function deviceCountdownOutput(inPlace: boolean, log: DeviceOptions['log'], write: (message: string) => void): DeviceCountdown {
+	return (remainingSeconds, status) => {
+		if (remainingSeconds === undefined) {
+			if (inPlace) write('\n');
+			return;
+		}
+		const state = status === 'approved' ? 'Approved' : status === 'timed-out' ? 'Timed Out' : status === 'error' ? 'Error' : 'Waiting for approval';
+		const message = `Expires in ${remainingSeconds} seconds. (${state})`;
+		if (inPlace) write(`\r\x1b[2K${message}`);
+		else log(message);
+	};
+}
 
 export const DEVICE_FALLBACK_WARNING = 'Using the alternate device authentication endpoint.';
 
@@ -285,9 +305,7 @@ export async function requestDeviceToken(options: DeviceOptions): Promise<Record
 		)
 			throw new Error('Invalid device code response.');
 		const activationUrl = 'https://crunchyroll.com/activate';
-		if (options.openActivation || options.dryRun) log('If your browser doesn’t open, open this link manually.');
-		log(`${activationUrl}\n`);
-		log(`Enter Code: ${data.user_code.toUpperCase()}`);
+		showDeviceCode(activationUrl, data.user_code.toUpperCase(), log, !!(options.openActivation || options.dryRun));
 		const initialCountdown = `Expires in ${data.expires_in} seconds. (Waiting for approval)`;
 		if (options.dryRun) {
 			log(initialCountdown);

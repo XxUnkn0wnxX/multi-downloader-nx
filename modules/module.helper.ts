@@ -6,6 +6,14 @@ import childProcess from 'child_process';
 import { console } from './log';
 
 export default class Helper {
+	static openBrowser(url: string, signal: AbortSignal) {
+		void import('open')
+			.then(({ default: open }) => {
+				if (!signal.aborted) return open(url);
+			})
+			.catch(() => {});
+	}
+
 	static async question(q: string, signal?: AbortSignal) {
 		const rl = readline.createInterface({ input, output });
 		try {
@@ -14,7 +22,8 @@ export default class Helper {
 			rl.close();
 		}
 	}
-	static async password(q: string, source = input, destination: NodeJS.WritableStream = output): Promise<string | undefined> {
+	static async password(q: string, source = input, destination: NodeJS.WritableStream = output, signal?: AbortSignal): Promise<string | undefined> {
+		if (signal?.aborted) return;
 		// Readline handles editing in raw mode. Its redraws may contain the entire password.
 		const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
 		const rl = readline.createInterface({ input: source, output: silent, terminal: !!source.isTTY, historySize: 0 });
@@ -30,6 +39,7 @@ export default class Helper {
 		};
 		rl.once('SIGINT', cancel);
 		rl.once('close', cancel);
+		signal?.addEventListener('abort', cancel, { once: true });
 		if (source.isTTY) source.on('keypress', mask);
 		try {
 			const answer = rl.question('', { signal: controller.signal });
@@ -39,6 +49,7 @@ export default class Helper {
 			if (!controller.signal.aborted) throw error;
 			return undefined;
 		} finally {
+			signal?.removeEventListener('abort', cancel);
 			source.off('keypress', mask);
 			rl.off('close', cancel);
 			rl.close();

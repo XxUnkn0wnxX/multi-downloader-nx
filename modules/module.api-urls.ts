@@ -68,6 +68,11 @@ export type APIType = {
 	hd_android_apiKey: string;
 	hd_android_version: string;
 	hd_android_userAgent: string;
+	hd_androidtv_api: string;
+	hd_androidtv_apiKey: string;
+	hd_androidtv_version: string;
+	hd_androidtv_userAgent: string;
+	hd_androidtv_subscribeKey: string;
 	hd_new_version: string;
 };
 
@@ -130,6 +135,12 @@ const api: APIType = {
 	hd_android_apiKey: '4dc1e8df-5869-41ea-95c2-6f04c67459ed',
 	hd_android_version: '12.6.0',
 	hd_android_userAgent: 'okhttp/4.12.0',
+	// HIDIVE Android TV 4.0.0, build 3001720.
+	hd_androidtv_api: 'https://tv.api.onvesper.com/api',
+	hd_androidtv_apiKey: 'eca673f3-11cb-4716-8c75-1d1bd024aee2',
+	hd_androidtv_version: '4.0.0 (c86c0ef)',
+	hd_androidtv_userAgent: 'okhttp/4.12.0',
+	hd_androidtv_subscribeKey: 'sub-c-c2377c2e-1753-11ea-9234-a6989f9d21fe',
 	hd_new_version: '6.60.0.2ec815d'
 };
 

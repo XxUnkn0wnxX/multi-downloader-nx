@@ -33,6 +33,8 @@ cfg.saveCRTokenAtomic(candidate);
 const assert = require('node:assert/strict');
 const { PassThrough } = require('node:stream');
 const Helper = require(${JSON.stringify(path.join(root, 'modules/module.helper.ts'))}).default;
+const { startHttpTrace } = require(${JSON.stringify(path.join(root, 'modules/module.fetch.ts'))});
+startHttpTrace('GET', 'https://endeavor.pubnubapi.com/v2/subscribe/fixture-subscribe-key/fixture-approval-channel/0?uuid=fixture-subscriber', 'direct')('HTTP 200');
 async function verifyPrompt(chunks, expected, stars, tty = true) {
   const source = new PassThrough();
   source.isTTY = tty;
@@ -46,6 +48,17 @@ async function verifyPrompt(chunks, expected, stars, tty = true) {
   assert.equal(await answer, expected);
   assert.equal(screen, 'Password: ' + stars + '\\n');
   if (tty) assert.equal(source.isRaw, false);
+}
+async function verifyPromptAbort() {
+  const source = new PassThrough();
+  source.isTTY = true;
+  source.setRawMode = (enabled) => { source.isRaw = enabled; };
+  const destination = new PassThrough();
+  const controller = new AbortController();
+  const answer = Helper.password('Profile PIN: ', source, destination, controller.signal);
+  controller.abort();
+  assert.equal(await answer, undefined);
+  assert.equal(source.isRaw, false);
 }
 const previousHD = cfg.loadNewHDToken();
 const rotatedHD = { auth_type: 'api', authorisationToken: 'fixture-hd-new-access', refreshToken: 'fixture-hd-new-refresh' };
@@ -65,7 +78,8 @@ Promise.all([
   verifyPrompt(['a', 'bc', '\\x7f', 'xyz', '\\r'], 'abxyz', '***\\b \\b***'),
   verifyPrompt(['paste-✓', '\\r'], 'paste-✓', '*******'),
   verifyPrompt(['x', '\\x03'], undefined, '*'),
-  verifyPrompt(['piped-secret\\n'], 'piped-secret', '', false)
+  verifyPrompt(['piped-secret\\n'], 'piped-secret', '', false),
+  verifyPromptAbort()
 ]).then(() => cfg.saveRefreshedCRToken({ ...candidate, access_token: 'fixture-native-refreshed', refresh_token: 'fixture-native-refresh' }, candidate)).then((saved) => {
   if (!saved) throw new Error('native refresh save failed');
   log.info('native fixture-native-refreshed fixture-native-refresh');
@@ -94,7 +108,10 @@ Promise.all([
 			'fixture-native-refresh',
 			'fixture-legacy-access',
 			'fixture-hd-old-refresh',
-			'fixture%2Fa%2Bb'
+			'fixture%2Fa%2Bb',
+			'fixture-subscribe-key',
+			'fixture-approval-channel',
+			'fixture-subscriber'
 		])
 			assert(!output.includes(token), token);
 		assert.match(output, /rotated: '\*\*\*\*ated'/);
@@ -103,6 +120,7 @@ Promise.all([
 		assert(!output.includes('fixture-hd-web-'));
 		assert.match(output, /native \*\*\*\*shed \*\*\*\*resh/);
 		assert.match(output, /short data 12345 \*\*\*\* \*\*\*\*/);
+		assert.match(output, /endeavor\.pubnubapi\.com\/v2\/subscribe\/\[redacted\]\/\[redacted\]\/0/);
 		assert.match(output, /\[WARN\]/);
 		assert.match(output, /\[DEBUG\]/);
 	}

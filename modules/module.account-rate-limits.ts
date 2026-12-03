@@ -24,7 +24,7 @@ export function savedRateWait(record?: RateObservation): string | undefined {
 
 export function hidiveRateScope(endpoint: string): HidiveScope | undefined {
 	if (endpoint === '/v2/token/refresh') return 'refresh';
-	if (endpoint === '/v1/init/' || endpoint.startsWith('/v1/init?')) return 'recovery';
+	if (endpoint === '/v1/init/' || endpoint.startsWith('/v1/init?') || endpoint.startsWith('/v1/init/?')) return 'recovery';
 	if (endpoint.startsWith('/v4/series/')) return 'series';
 	if (endpoint.startsWith('/v4/season/')) return 'season';
 	if (endpoint.startsWith('/v4/vod/')) return 'episode';

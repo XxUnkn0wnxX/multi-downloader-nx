@@ -109,7 +109,11 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 				hd_android_api: 'https://api.hidive.test',
 				hd_android_apiKey: 'fixture-phone-key',
 				hd_android_version: 'fixture-phone-version',
-				hd_android_userAgent: 'fixture-phone'
+				hd_android_userAgent: 'fixture-phone',
+				hd_androidtv_api: 'https://api.hidive.test',
+				hd_androidtv_apiKey: 'fixture-tv-key',
+				hd_androidtv_version: 'fixture-tv-version',
+				hd_androidtv_userAgent: 'fixture-tv'
 			}
 		},
 		'./modules/module.fetch': { Req: class {} },
@@ -739,6 +743,13 @@ try {
 			['android', 'api', false],
 			['web', 'android', true],
 			['web', 'android', false],
+			['androidtv', 'androidtv', true],
+			['androidtv', 'androidtv', false],
+			['androidtv', 'android', true],
+			['androidtv', 'android', false],
+			['web', 'androidtv', true],
+			['web', 'androidtv', false],
+			['androidtv', 'web', true, 'different account'],
 			['android', 'web', true, 'different account'],
 			['android', 'api', true, 'missing slot'],
 			['api', 'web', true, 'different account'],
@@ -750,7 +761,7 @@ try {
 			const events = [];
 			const jwt = (sub, slot) => 'fixture.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.' + slot;
 			const saved = Object.fromEntries(
-				['api', 'web', 'android'].map((slot) => [
+				['api', 'web', 'android', 'androidtv'].map((slot) => [
 					slot,
 					{
 						auth_type: slot,
@@ -758,11 +769,15 @@ try {
 						refreshToken: 'fixture-refresh-' + slot,
 						account_info: { email: 'viewer@example.invalid', country: 'AU' },
 						...(slot === 'web' && { web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on Linux' } }),
-						...(slot === 'android' && { viewing_profile_id: 'fixture-profile', android_device_id: 'fixture-device', android_sign_in_id: 'fixture-generation' })
+						...(slot.startsWith('android') && {
+							viewing_profile_id: 'fixture-profile',
+							android_device_id: 'fixture-device-' + slot,
+							android_sign_in_id: 'fixture-generation'
+						})
 					}
 				])
 			);
-			const ua = (slot) => ({ web: 'fixture-firefox', api: 'undici', android: 'fixture-phone' })[slot];
+			const ua = (slot) => ({ web: 'fixture-firefox', api: 'undici', android: 'fixture-phone', androidtv: 'fixture-tv' })[slot];
 			const cdn = (slot) => 'https://' + slot + '.example.invalid';
 			const episode = selectedHidiveEpisode();
 			episode.episodeInformation.season = 10;
@@ -774,13 +789,14 @@ try {
 				'./modules/module.fetch': {
 					Req: class {
 						async getData(url, { headers }) {
-							const slot = ['api', 'web', 'android'].find((slot) => headers['User-Agent'] === ua(slot));
+							const slot = ['api', 'web', 'android', 'androidtv'].find((slot) => headers['User-Agent'] === ua(slot));
 							assert(slot);
 							assert.equal(headers['User-Agent'], ua(slot));
 							if (url.startsWith('https://api.hidive.test/')) {
 								assert.equal(headers.Authorization, 'Bearer ' + saved[slot].authorisationToken);
-								assert.equal(headers['x-device-id'], slot === 'android' ? 'fixture-device' : undefined);
+								assert.equal(headers['x-device-id'], slot.startsWith('android') ? 'fixture-device-' + slot : undefined);
 								if (slot === 'android') assert.equal(headers['X-Api-Key'], 'fixture-phone-key');
+								if (slot === 'androidtv') assert.equal(headers['X-Api-Key'], 'fixture-tv-key');
 								if (url.endsWith('/v3/i18n/country-codes')) {
 									assert.equal(slot, vstream);
 									events.push('country ' + slot);

@@ -41,7 +41,10 @@ let traceSequence = 0;
 function traceDestination(address: string): string {
 	const url = URL.parse(address);
 	if (!url || !['http:', 'https:'].includes(url.protocol)) return '(invalid HTTP URL)';
-	const pathname = url.pathname.replace(/(\/v1\/token\/[^/]+\/)[^/]+/i, '$1[redacted]').replace(/(\/subscriptions\/)[^/]+(?=\/)/i, '$1[redacted]');
+	const pathname = url.pathname
+		.replace(/(\/v1\/token\/[^/]+\/)[^/]+/i, '$1[redacted]')
+		.replace(/(\/subscriptions\/)[^/]+(?=\/)/i, '$1[redacted]')
+		.replace(/(\/v2\/subscribe\/)[^/]+\/[^/]+/i, '$1[redacted]/[redacted]');
 	const resolution = url.searchParams.get('resolution');
 	return `${url.origin}${pathname}${resolution && /^\d{1,4}$/.test(resolution) ? `?resolution=${resolution}` : ''}${url.search ? ' [query values omitted]' : ''}`;
 }

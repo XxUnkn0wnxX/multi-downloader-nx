@@ -241,11 +241,22 @@ anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astrea
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android
 ```
 
+### HIDIVE Android TV activation
+
+Run `anidl --service hidive --device androidtv` to display a TV PIN and open the HIDIVE approval page. If the browser does not open, use the link printed in the terminal. Enter the displayed PIN while the countdown is active. When HIDIVE asks, choose a viewing profile in the terminal. A successful activation replaces the saved TV login and makes it active for status. [HIDIVE TV approval page](https://www.hidive.com/tv-login)
+
+`--device androidtv --dry-run` requests and displays a PIN. It skips the browser launch and approval. To preview and then download with the TV session for both tracks, use the same selectors in both commands.
+
+```sh
+anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv --dry-run
+anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv
+```
+
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. AniDL checks API and Web, followed by Android when saved. Each saved sign-in renews with its own credentials and must pass an account profile request. A missing API or Web login reports `Not present`. If Android is saved, the command succeeds when every saved login passes. With the API and Web setup, both are required for the check to succeed. A live HTTP 429 stops further online checks. Status and downloads can use a single valid sign-in.
+In an `endpoints-update` build, run the check by itself. AniDL checks API and Web, followed by Android phone and TV when saved. Each saved sign-in renews with its own credentials and must pass an account profile request. A missing API or Web login reports `Not present`. With a saved Android phone or TV login, the command succeeds when every saved login passes. With the API and Web setup, both are required for the check to succeed. A live HTTP 429 stops further online checks. Status and downloads can use a single valid sign-in.
 
-HIDIVE keeps one API, one Web and one Android slot. The most recent successful sign-in replaces its own slot and selects it for status. Checking the saved slots preserves that choice. For media, use `--vstream` and `--astream` to choose `api`, `web` or `android` independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. With a Web-only or Android-only login, select that type for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
+HIDIVE keeps one API, one Web, one Android phone and one Android TV slot. The most recent successful sign-in replaces its own slot and selects it for status. Checking the saved slots preserves that choice. For media, use `--vstream` and `--astream` to choose `api`, `web`, `android` or `androidtv` independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. With only a Web, phone or TV login, select that type for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
 
 The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the country HIDIVE reports for the current connection. A country lookup failure leaves this line out and does not invalidate a verified sign-in. Use `--debug` on status or playback to see the saved sign-in type, Web browser or saved viewing profile where available. Status can reuse cached email. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 

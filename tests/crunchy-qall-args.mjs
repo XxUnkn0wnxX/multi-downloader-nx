@@ -356,11 +356,11 @@ assert.equal(apiArgs.password, undefined);
 const phoneArgs = parse(['--device', 'android', '--dry-run'], {}, undefined, false, false, 'hidive');
 assert.equal(phoneArgs.device, 'android');
 assert.equal(phoneArgs.crunchyAuthExplicit, true);
-for (const deviceArgs of [['api'], ['android'], ['web'], ['web', 'chrome']]) {
+for (const deviceArgs of [['api'], ['android'], ['androidtv'], ['web'], ['web', 'chrome']]) {
 	for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']]) {
 		assert.match(
 			throwsCliError(() => parse(['--device', ...deviceArgs, ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
-			/HIDIVE --device api, --device android or --device web \[firefox\|chrome\]/
+			/HIDIVE --device api, --device android, --device androidtv or --device web \[firefox\|chrome\]/
 		);
 	}
 }
@@ -557,6 +557,7 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	assert.deepEqual([inverted.vstream, inverted.astream], ['api', 'web']);
 	const phone = hd(['--srz', '3926', '-e', '13', '--dubLang', 'eng', '--vstream', 'android', '--astream', 'android', '--dry-run']);
 	assert.deepEqual([phone.srz, phone.e, [...phone.dubLang], phone.vstream, phone.astream, phone.dryRun], ['3926', '13', ['eng'], 'android', 'android', true]);
+	assert.deepEqual([hd(['--vstream', 'androidtv']).vstream, hd(['--astream', 'androidtv']).astream], ['androidtv', 'androidtv']);
 	const tracks = (opts) => [opts.vstream, opts.astream];
 	const legacy = { vstream: 'web', astream: 'androidtv' };
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-stream-defaults-'));
@@ -584,6 +585,10 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		assert.deepEqual(tracks(hd([], loadCliCfg())), ['android', 'android']);
 		assert.deepEqual(tracks(hd(['--vstream', 'web'], loadCliCfg())), ['web', 'android']);
 		assert.deepEqual(tracks(hd(['--astream', 'api'], loadCliCfg())), ['android', 'api']);
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'androidtv', 'hd-astream': 'androidtv' }));
+		assert.deepEqual(tracks(hd([], loadCliCfg())), ['androidtv', 'androidtv']);
+		assert.deepEqual(tracks(hd(['--vstream', 'android'], loadCliCfg())), ['android', 'androidtv']);
+		assert.deepEqual(tracks(hd(['--astream', 'web'], loadCliCfg())), ['androidtv', 'web']);
 		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
@@ -606,8 +611,8 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		assert.throws(() => cmd.parse(['node', 'aniDL', '--' + key, 'web']), /unknown option/);
 	}
 	assert.match(
-		throwsCliError(() => hd(['--vstream', 'androidtv']), /exit 1/),
-		/Allowed: web, api, android/
+		throwsCliError(() => hd(['--vstream', 'ios']), /exit 1/),
+		/Allowed: web, api, android, androidtv/
 	);
 	assert.match(
 		throwsCliError(() => parse(['--astream', 'api']), /exit 1/),
@@ -714,7 +719,7 @@ assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /HIDIVE --auth prompts in t
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device web for website sign-in/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device android for phone sign-in/);
 assert(!hidiveServiceHelp.includes('--device chrome'));
-assert(!hidiveServiceHelp.includes('--device androidtv'));
+assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device androidtv for TV activation/);
 assert(!crunchyServiceHelp.includes('--device api'));
 const adnServiceHelp = help(['--service', 'adn', '--help']);
 const helpFlags = (text) => new Set(Array.from(text.matchAll(/(?:^|[^\w-])(--[\w-]+|-[A-Za-z])(?=$|[^\w-])/g), (match) => match[1]));

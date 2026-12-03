@@ -122,6 +122,7 @@ import {
 	DEVICE_TYPE,
 	DEVICE_USER_AGENT,
 	deviceAuthAttempt,
+	deviceCountdownOutput,
 	deviceFallbackEligible,
 	deviceErrorDetails,
 	classifyOAuthError,
@@ -2278,16 +2279,11 @@ export default class Crunchy implements ServiceClass {
 						})
 						.catch(() => {});
 				},
-				onCountdown: (remainingSeconds, status) => {
-					if (remainingSeconds === undefined) {
-						if (!this.debug && process.stdout.isTTY) process.stdout.write('\n');
-						return;
-					}
-					const state = status === 'approved' ? 'Approved' : status === 'timed-out' ? 'Timed Out' : status === 'error' ? 'Error' : 'Waiting for approval';
-					const message = `Expires in ${remainingSeconds} seconds. (${state})`;
-					if (!this.debug && process.stdout.isTTY) process.stdout.write(`\r\x1b[2K${message}`);
-					else console.info(message);
-				}
+				onCountdown: deviceCountdownOutput(
+					!this.debug && !!process.stdout.isTTY,
+					(message) => console.info(message),
+					(message) => process.stdout.write(message)
+				)
 			});
 			if (token === 'dry-run') return true;
 			if (!token) return false;

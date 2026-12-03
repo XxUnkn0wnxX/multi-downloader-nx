@@ -667,7 +667,7 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by a saved Android sign-in. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass if Android is saved. Without Android, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by saved Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass when an Android phone or TV session is saved. Without either native session, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -708,9 +708,9 @@ Use `--service hidive` before these options. For the full help on your computer,
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --device [api|android|web] [browser]` | `string` | `No` | `—` | `—` |
+| HIDIVE | `--service hidive --device [api|android|androidtv|web] [browser]` | `string` | `No` | `—` | `—` |
 
-Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. API, Android and Web each have a saved slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).
+Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. Use `--device androidtv` to request a TV PIN and open the HIDIVE approval page. API, Android phone, Android TV and Web each have a saved slot. The password and Web windows close after AniDL verifies and saves the sign-in. `--dry-run` previews the window routes offline. The Android TV preview requests a PIN and skips browser launch and approval. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -745,16 +745,16 @@ If selected, it will prefer to keep the original Font Size defined by the servic
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`, `android`] | `api` | `hd-vstream: ` |
+| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`, `android`, `androidtv`] | `api` | `hd-vstream: ` |
 
-Use the selected saved HIDIVE sign-in for video. All three types use the same V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
+Use the selected saved HIDIVE sign-in for video. Each type uses the V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--astream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`, `android`] | `api` | `hd-astream: ` |
+| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`, `android`, `androidtv`] | `api` | `hd-astream: ` |
 
-Use the selected saved HIDIVE sign-in for audio. All three types use the same V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
+Use the selected saved HIDIVE sign-in for audio. Each type uses the V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--noASSConv`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -816,7 +816,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by a saved Android sign-in. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass if Android is saved. Without Android, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by saved Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass when an Android phone or TV session is saved. Without either native session, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

@@ -67,12 +67,19 @@ const apiUserAgent = 'undici';
 const accountProfilePath = '/v2/user/profile';
 const callerCountryPath = '/v3/i18n/country-codes';
 const androidInitPath = '/v1/init?menuTargetPlatform=MOBILE';
+const androidTvInitPath = '/v1/init/?menuTargetPlatform=TV';
+const tvPinIssuePath = '/v3/token/alt/pin';
+const tvPinRedeemPath = '/v2/token/alt/pin';
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
 type HidiveAuthCheck = { message: string; valid?: boolean; rateLimited?: boolean };
 
 function hasCredential(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isNativeHidive(type: unknown): type is 'android' | 'androidtv' {
+	return type === 'android' || type === 'androidtv';
 }
 
 function isHidiveHeaderCredential(value: unknown): value is string {
@@ -147,7 +154,8 @@ export default class Hidive implements ServiceClass {
 	) {
 		this.cfg = yamlCfg.loadCfg(readOnly);
 		this.token = savedToken ?? yamlCfg.loadNewHDToken();
-		const userAgent = this.token.auth_type === 'android' ? api.hd_android_userAgent : this.token.auth_type === 'web' ? this.token.web_auth_profile?.userAgent : apiUserAgent;
+		const type = this.token.auth_type;
+		const userAgent = isNativeHidive(type) ? api[`hd_${type}_userAgent`] : type === 'web' ? this.token.web_auth_profile?.userAgent : apiUserAgent;
 		this.accountClient = Object.freeze({ userAgent });
 		this.req = new reqModule.Req(readOnly);
 	}
@@ -158,6 +166,7 @@ export default class Hidive implements ServiceClass {
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkSavedSignIns();
 		if (argv.checkStatus) return this.checkStatus();
+		if (argv.crunchyAuthExplicit && argv.device === 'androidtv') return this.signInAndroidTv(!!argv.dryRun);
 		if (argv.crunchyAuthExplicit && argv.device === 'web') {
 			try {
 				const { webAuthProfile } = await import('./modules/module.web-profile');
@@ -322,8 +331,9 @@ export default class Hidive implements ServiceClass {
 		signal?: AbortSignal,
 		recordRateLimit = true
 	): Promise<HidiveApiResult> {
-		const android = this.token.auth_type === 'android';
-		const keyName = android ? 'hd_android_apiKey' : 'hd_new_apiKey';
+		const type = this.token.auth_type;
+		const native = isNativeHidive(type) ? type : undefined;
+		const keyName = native ? (`hd_${native}_apiKey` as const) : 'hd_new_apiKey';
 		const appKey = api[keyName];
 		if (!hasCredential(appKey)) {
 			console.error(`An AniDL maintainer needs to update ${keyName}.`);
@@ -332,18 +342,18 @@ export default class Hidive implements ServiceClass {
 		const options = {
 			headers: {
 				'X-Api-Key': appKey,
-				'X-App-Var': android ? api.hd_android_version : api.hd_new_version,
+				'X-App-Var': native ? api[`hd_${native}_version`] : api.hd_new_version,
 				realm: 'dce.hidive',
-				...(android ? { app: 'dice' } : { Referer: 'https://www.hidive.com/', Origin: 'https://www.hidive.com' })
+				...(native ? { app: 'dice' } : { Referer: 'https://www.hidive.com/', Origin: 'https://www.hidive.com' })
 			} as Record<string, unknown>,
 			method: method as 'GET' | 'POST',
-			url: (android ? api.hd_android_api : api.hd_new_api) + endpoint,
+			url: (native ? api[`hd_${native}_api`] : api.hd_new_api) + endpoint,
 			body: body,
-			useProxy: false
+			useProxy: native === 'androidtv'
 		};
 		// get request type
 		const isGet = method == 'GET';
-		if (android || (!authHeader && (authType === 'auth' || authType === 'both' || authType === 'refresh'))) Object.assign(options.headers, clientHeaders(this.accountClient));
+		if (native || (!authHeader && (authType === 'auth' || authType === 'both' || authType === 'refresh'))) Object.assign(options.headers, clientHeaders(this.accountClient));
 		else options.headers['User-Agent'] = apiUserAgent;
 		if (!isGet) {
 			options.body = body == '' ? body : JSON.stringify(body);
@@ -359,14 +369,14 @@ export default class Hidive implements ServiceClass {
 			options.useProxy = true;
 		} else if (authType == 'both') {
 			options.headers['Authorization'] = `Mixed ${this.token.authorisationToken} ${this.token.refreshToken}`;
-			options.useProxy = android;
+			options.useProxy = !!native;
 		}
-		if (android && !authHeader && (authType === 'auth' || authType === 'both') && isHidiveHeaderCredential(this.token.android_device_id))
+		if (native && !authHeader && (authType === 'auth' || authType === 'both') && isHidiveHeaderCredential(this.token.android_device_id))
 			options.headers['x-device-id'] = this.token.android_device_id;
 		if (this.debug) {
 			console.debug('[DEBUG] HIDIVE API request:', options.method);
 		}
-		const renewsSession = endpoint === '/v2/token/refresh' || endpoint === '/v1/init/' || endpoint === androidInitPath;
+		const renewsSession = endpoint === '/v2/token/refresh' || endpoint === '/v1/init/' || endpoint === androidInitPath || endpoint === androidTvInitPath;
 		const apiReqOpts: FetchParams = {
 			method: options.method,
 			headers: options.headers as Record<string, string>,
@@ -376,7 +386,8 @@ export default class Hidive implements ServiceClass {
 			quietDebug: true,
 			traceHttp: true,
 			signal: signal ?? (renewsSession ? AbortSignal.timeout(15_000) : undefined),
-			...(renewsSession ? { requireHttp2: true } : {})
+			...(renewsSession || endpoint === tvPinIssuePath || endpoint === tvPinRedeemPath ? { requireHttp2: true } : {}),
+			...(native === 'androidtv' && { redirect: 'manual' as const })
 		};
 		const requestToken = this.token;
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
@@ -400,7 +411,8 @@ export default class Hidive implements ServiceClass {
 			}
 			const appKeyInvalid = await isExplicitApiKeyRejection(response);
 			if (appKeyInvalid) console.error(`An AniDL maintainer needs to update ${keyName}.`);
-			if (apiReq.error?.name === 'AuthHttp2RequiredError') console.error('HIDIVE session renewal requires HTTPS with HTTP/2.');
+			if (apiReq.error?.name === 'AuthHttp2RequiredError')
+				console.error(`HIDIVE ${native === 'androidtv' ? 'Android TV sign-in and renewal require' : 'session renewal requires'} HTTPS with HTTP/2.`);
 			if (typeof response?.status === 'number' && Number.isInteger(response.status)) console.error(`HTTP status: ${response.status}`);
 			if (appKeyInvalid || response?.status !== 401) console.error('API Request Failed!');
 			return { ok: false, res: apiReq.res, error: apiReq.error, appKeyInvalid };
@@ -476,7 +488,7 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async doAuth(data: AuthData, signal?: AbortSignal): Promise<AuthResponse> {
-		const apiClient = this.token.auth_type === 'android' ? new Hidive(this.debug, true, {}) : this;
+		const apiClient = isNativeHidive(this.token.auth_type) ? new Hidive(this.debug, true, {}) : this;
 		const tokens = await apiClient.passwordTokens(data, signal);
 		if (signal?.aborted) return { isOk: false, reason: new Error('Sign-in cancelled') };
 		if (!tokens) return { isOk: false, reason: new Error('Authentication failed') };
@@ -489,31 +501,101 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private async prepareAndroidSignIn(data: AuthData, signal: AbortSignal): Promise<HidivePasswordSignInResult> {
+		const candidate = new Hidive(this.debug, true, { auth_type: 'android' });
+		return this.prepareNativeSignIn(candidate, await candidate.passwordTokens(data, signal), signal);
+	}
+
+	private async signInAndroidTv(dryRun: boolean) {
+		const { requestHidiveTvPin } = await import('./modules/module.hidive-tv-auth');
+		const candidate = new Hidive(this.debug, true, { auth_type: 'androidtv' });
+		const controller = new AbortController();
+		const { signal } = controller;
+		const cancel = () => controller.abort();
+		process.once('SIGINT', cancel);
+		process.once('SIGTERM', cancel);
+		try {
+			const result = await requestHidiveTvPin({
+				issue: (signal) =>
+					candidate.apiReqOnce(
+						tvPinIssuePath,
+						{ meta: { referrer: 'android_tv', onDeviceRegistration: 'false', onDeviceSubscription: 'false' } },
+						'none',
+						'POST',
+						undefined,
+						signal
+					),
+				receive: (url, options) => candidate.req.getData(url, options),
+				redeem: (pin, anchor, signal) => candidate.apiReqOnce(tvPinRedeemPath, { anchor, pin }, 'none', 'POST', undefined, signal),
+				subscribeKey: api.hd_androidtv_subscribeKey,
+				log: (message) => console.info(message),
+				write: (message) => process.stdout.write(message),
+				open: (url) => Helper.openBrowser(url, signal),
+				inPlace: !this.debug && !!process.stdout.isTTY,
+				signal,
+				dryRun
+			});
+			if (result === 'dry-run') return true;
+			if (!result || signal.aborted) return false;
+			const validation = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+			const prepared = await this.prepareNativeSignIn(candidate, result, validation);
+			const saved = typeof prepared === 'boolean' ? prepared : await this.chooseTvViewingProfile(prepared, signal);
+			if (saved) await this.showAccount(this.accountClient, signal);
+			return saved;
+		} catch {
+			console.error(signal.aborted ? 'HIDIVE Android TV sign-in cancelled.' : 'HIDIVE Android TV sign-in could not be completed.');
+			return false;
+		} finally {
+			process.off('SIGINT', cancel);
+			process.off('SIGTERM', cancel);
+		}
+	}
+
+	private async chooseTvViewingProfile(prepared: Exclude<HidivePasswordSignInResult, boolean>, signal: AbortSignal) {
+		console.info('Choose a HIDIVE viewing profile.');
+		for (const [index, profile] of prepared.profiles.entries()) {
+			console.info(`[${index + 1}] ${profile.name.replace(/[\p{C}]/gu, '').slice(0, 100)}${profile.selected ? ' (current)' : ''}`);
+		}
+		while (!signal.aborted) {
+			const answer = (await Helper.question('Profile number (press Enter to cancel): ', signal)).trim();
+			if (!answer) return false;
+			const profile = /^\d+$/.test(answer) ? prepared.profiles[Number(answer) - 1] : undefined;
+			if (profile) {
+				const pin = profile.selected ? '' : await Helper.password('Profile PIN (press Enter to skip): ', process.stdin, process.stdout, signal);
+				if (pin === undefined || signal.aborted) return false;
+				const validation = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+				if (await prepared.choose(profile.id, pin, validation)) return true;
+			}
+			console.warn('Unable to verify this profile. Check the profile and PIN before trying again.');
+		}
+		return false;
+	}
+
+	private async prepareNativeSignIn(candidate: Hidive, response: unknown, signal: AbortSignal): Promise<HidivePasswordSignInResult> {
+		const device = candidate.token.auth_type === 'androidtv' ? 'Android TV' : 'Android';
+		const stage = device === 'Android TV' ? 'TV initialization' : 'phone initialization';
 		const fail = (stage: string) => {
-			if (!signal.aborted) console.error(`HIDIVE Android sign-in could not verify ${stage}.`);
+			if (!signal.aborted) console.error(`HIDIVE ${device} sign-in could not verify ${stage}.`);
 			return false;
 		};
-		const candidate = new Hidive(this.debug, true, { auth_type: 'android' });
-		const response = await candidate.passwordTokens(data, signal);
-		const login = candidate.androidCredentials(response, null);
+		const login = candidate.nativeCredentials(response, null);
 		const identity = accountTokenIdentity(login?.authorisationToken);
-		if (!login || !identity || signal.aborted) return fail('the phone login');
+		if (!login || !identity || signal.aborted) return fail('the account login');
 		candidate.token = login;
 
 		const init = await candidate.requestRenewal('recovery', signal, false);
-		if (!init.ok || !init.res || signal.aborted) return fail('phone initialization');
+		if (!init.ok || !init.res || signal.aborted) return fail(stage);
 		const initBody = await init.res.json().catch(() => undefined);
 		const initTokens = initBody?.authentication ?? initBody;
 		const preferences = initBody?.preferences;
 		const hasInitData = Array.isArray(initBody?.userProfiles?.items) || (preferences && typeof preferences === 'object' && !Array.isArray(preferences));
-		if (initBody?.error != null || initTokens?.error != null) return fail('phone initialization');
+		if (initBody?.error != null || initTokens?.error != null) return fail(stage);
 		// The phone keeps its login token when init returns account data without rotating it.
-		const initialized = candidate.androidCredentials(
+		const initialized = candidate.nativeCredentials(
 			initTokens?.authorisationToken === undefined && hasInitData ? { ...initTokens, authorisationToken: login.authorisationToken } : initBody,
 			identity.subject
 		);
-		if (!initialized || signal.aborted) return fail('the account credentials returned by phone initialization');
-		if (identity.profileId !== null && initialized.viewing_profile_id !== identity.profileId) return fail('the viewing profile returned by phone initialization');
+		if (!initialized || signal.aborted) return fail(`the account credentials returned by ${stage}`);
+		if (identity.profileId !== null && initialized.viewing_profile_id !== identity.profileId) return fail(`the viewing profile returned by ${stage}`);
 		candidate.token = initialized;
 
 		let list = initBody?.userProfiles;
@@ -535,7 +617,7 @@ export default class Hidive implements ServiceClass {
 			const name = item.name ?? item.profileName;
 			profiles.push({ id, name: hasCredential(name) ? name : id, selected: id === initialized.viewing_profile_id });
 		}
-		if (!profiles.length || (profiles.length === 1 && profiles[0].selected)) return this.saveAndroidSignIn(candidate, signal);
+		if (!profiles.length || (profiles.length === 1 && profiles[0].selected)) return this.saveNativeSignIn(candidate, signal);
 		return {
 			profiles,
 			choose: async (id, pin, selectionSignal) => {
@@ -551,16 +633,16 @@ export default class Hidive implements ServiceClass {
 						false
 					);
 					const body = result.ok && (await result.res?.json().catch(() => undefined));
-					const chosen = candidate.androidCredentials(body, identity.subject, 'authToken');
+					const chosen = candidate.nativeCredentials(body, identity.subject, 'authToken');
 					if (!chosen || chosen.viewing_profile_id !== id || selectionSignal.aborted) return false;
 					candidate.token = chosen;
 				}
-				return this.saveAndroidSignIn(candidate, selectionSignal);
+				return this.saveNativeSignIn(candidate, selectionSignal);
 			}
 		};
 	}
 
-	private androidCredentials(response: any, subject: string | null, accessKey = 'authorisationToken') {
+	private nativeCredentials(response: any, subject: string | null, accessKey = 'authorisationToken') {
 		const tokens = response?.authentication ?? response;
 		const access = tokens?.[accessKey];
 		const identity = accountTokenIdentity(access);
@@ -569,13 +651,20 @@ export default class Hidive implements ServiceClass {
 		const device = tokens.deviceId ?? this.token.android_device_id;
 		if (!isHidiveHeaderCredential(refresh)) return;
 		if (device !== undefined && (!isHidiveHeaderCredential(device) || (this.token.android_device_id !== undefined && this.token.android_device_id !== device))) return;
-		return { auth_type: 'android', authorisationToken: access, refreshToken: refresh, android_device_id: device, viewing_profile_id: identity.profileId, guest: false };
+		return {
+			auth_type: this.token.auth_type,
+			authorisationToken: access,
+			refreshToken: refresh,
+			android_device_id: device,
+			viewing_profile_id: identity.profileId,
+			guest: false
+		};
 	}
 
-	private async saveAndroidSignIn(candidate: Hidive, signal: AbortSignal) {
+	private async saveNativeSignIn(candidate: Hidive, signal: AbortSignal) {
 		const profile = await candidate.readAccountProfile(signal, false);
 		if (!profile.valid || signal.aborted) {
-			if (!signal.aborted) console.error('HIDIVE Android sign-in could not verify the account profile.');
+			if (!signal.aborted) console.error(`HIDIVE ${candidate.token.auth_type === 'androidtv' ? 'Android TV' : 'Android'} sign-in could not verify the account profile.`);
 			return false;
 		}
 		const { randomUUID } = await import('node:crypto');
@@ -593,12 +682,15 @@ export default class Hidive implements ServiceClass {
 
 	private get signInRequired(): string {
 		if (this.token.auth_type === 'web') return 'HIDIVE web sign-in required.';
-		if (this.token.auth_type === 'android') return 'HIDIVE Android sign-in required. Run anidl --service hidive --device android.';
+		if (isNativeHidive(this.token.auth_type)) {
+			const name = this.token.auth_type === 'androidtv' ? 'Android TV' : 'Android';
+			return `HIDIVE ${name} sign-in required. Run anidl --service hidive --device ${this.token.auth_type}.`;
+		}
 		return 'HIDIVE account sign-in required. Run anidl --service hidive --auth.';
 	}
 
 	private hasAccountSession(token = this.token): boolean {
-		if (token.auth_type === 'android')
+		if (isNativeHidive(token.auth_type))
 			return (
 				token.guest !== true &&
 				isHidiveHeaderCredential(token.authorisationToken) &&
@@ -625,15 +717,15 @@ export default class Hidive implements ServiceClass {
 		else delete next.account_info;
 		if (previous?.web_auth_profile && next.auth_type === 'web') next.web_auth_profile = previous.web_auth_profile;
 		else delete next.web_auth_profile;
-		for (const [key, type] of [
-			['viewing_profile_id', next.auth_type === 'android' ? 'android' : 'web'],
-			['web_sign_in_id', 'web'],
-			['android_sign_in_id', 'android']
-		]) {
-			if (previous && key in previous && next.auth_type === type) next[key] = previous[key];
+		for (const [key, retain] of [
+			['viewing_profile_id', next.auth_type === 'web' || isNativeHidive(next.auth_type)],
+			['web_sign_in_id', next.auth_type === 'web'],
+			['android_sign_in_id', isNativeHidive(next.auth_type)]
+		] as const) {
+			if (previous && key in previous && retain) next[key] = previous[key];
 			else delete next[key];
 		}
-		if (next.auth_type !== 'android') delete next.android_device_id;
+		if (!isNativeHidive(next.auth_type)) delete next.android_device_id;
 		if (!yamlCfg.saveNewHDToken(next, previous)) return false;
 		this.token = next;
 		if (!retainPrevious) this.accountClient = Object.freeze({ userAgent: apiUserAgent });
@@ -645,17 +737,20 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private requestRenewal(scope: RenewalScope, signal?: AbortSignal, recordRateLimit = true) {
-		if (scope === 'recovery') return this.apiReqOnce(this.token.auth_type === 'android' ? androidInitPath : '/v1/init/', '', 'both', 'GET', undefined, signal, recordRateLimit);
+		if (scope === 'recovery') {
+			const endpoint = this.token.auth_type === 'androidtv' ? androidTvInitPath : this.token.auth_type === 'android' ? androidInitPath : '/v1/init/';
+			return this.apiReqOnce(endpoint, '', 'both', 'GET', undefined, signal, recordRateLimit);
+		}
 		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST', undefined, signal);
 	}
 
 	private async saveRenewal(scope: RenewalScope, response: Response, owner: typeof this.token) {
 		const data = await response.json().catch(() => undefined);
 		if (this.token !== owner) return false;
-		if (owner.auth_type === 'android') {
+		if (isNativeHidive(owner.auth_type)) {
 			const subject = tokenClaims(owner.authorisationToken)?.sub;
 			if (!hasCredential(subject)) return false;
-			const next = this.androidCredentials(data, subject);
+			const next = this.nativeCredentials(data, subject);
 			return !!next && next.viewing_profile_id === owner.viewing_profile_id && this.saveSession(next);
 		}
 		const tokens = scope === 'recovery' ? data?.authentication : data;
@@ -842,7 +937,12 @@ export default class Hidive implements ServiceClass {
 			for (const [, label] of legacySlots) console.info(`${label}: Unverified (cannot read saved sign-ins)`);
 			return false;
 		}
-		const slots = saved.sessions.android ? ([...legacySlots, ['android', 'Android']] as const) : legacySlots;
+		const nativeSlots = [
+			['android', 'Android'],
+			['androidtv', 'Android TV']
+		] as const;
+		const savedNative = nativeSlots.filter(([slot]) => saved.sessions[slot]);
+		const slots = [...legacySlots, ...savedNative];
 		let valid = true;
 		let online = true;
 		for (const [index, [slot, label]] of slots.entries()) {
@@ -850,7 +950,7 @@ export default class Hidive implements ServiceClass {
 			const token = saved.sessions[slot];
 			const status: HidiveAuthCheck = token
 				? await new Hidive(this.debug, true, token).verifySavedAuth(label, online)
-				: { message: slot === 'api' ? 'Not present. Sign in with `anidl --service hidive --device api`.' : 'Not present', valid: !!saved.sessions.android };
+				: { message: slot === 'api' ? 'Not present. Sign in with `anidl --service hidive --device api`.' : 'Not present', valid: savedNative.length > 0 };
 			console.info(`${label}: ${status.message}`);
 			valid &&= !!status.valid;
 			online &&= !status.rateLimited;
@@ -868,7 +968,7 @@ export default class Hidive implements ServiceClass {
 			const status = (result.res ?? result.error?.res)?.status;
 			if (result.appKeyInvalid) return { message: 'Unverified (app key rejected)' };
 			if (status === 401) {
-				const device = this.token.auth_type === 'android' ? 'android' : 'api';
+				const device = isNativeHidive(this.token.auth_type) ? this.token.auth_type : 'api';
 				const hint = this.token.auth_type === 'web' ? '' : `. Sign in again with \`anidl --service hidive --device ${device}\`.`;
 				return { message: 'Invalid saved sign-in (refresh rejected)' + hint };
 			}
@@ -1298,11 +1398,11 @@ export default class Hidive implements ServiceClass {
 		const audioSlot = options.noaudio ? primary : audio;
 		const sessions = new Map<string, Hidive>([[active, this]]);
 		for (const slot of [primary, audioSlot]) {
-			if (slot !== 'api' && slot !== 'web' && slot !== 'android') {
-				console.error('HIDIVE stream selection requires api, android or web.');
+			if (slot !== 'api' && slot !== 'web' && !isNativeHidive(slot)) {
+				console.error('HIDIVE stream selection requires api, android, androidtv or web.');
 				return;
 			}
-			if (!sessions.has(slot) || slot === 'android') {
+			if (!sessions.has(slot) || isNativeHidive(slot)) {
 				const session = sessions.get(slot) ?? new Hidive(this.debug, true, yamlCfg.loadNewHDToken(slot));
 				if (!session.hasAccountSession() || (session.token.auth_type ?? 'api') !== slot) {
 					console.error('No usable saved HIDIVE ' + slot + ' sign-in.');
@@ -1383,7 +1483,8 @@ export default class Hidive implements ServiceClass {
 		const playback = await this.getEpisodePlayback(episode, owner);
 		const dash = playback?.dash?.[0];
 		if (!dash?.url) {
-			console.error(playback && this.token.auth_type === 'android' ? 'HIDIVE Android V4 playback did not return a DASH manifest.' : 'Playback Request Failed');
+			const name = this.token.auth_type === 'androidtv' ? 'Android TV' : 'Android';
+			console.error(playback && isNativeHidive(this.token.auth_type) ? `HIDIVE ${name} V4 playback did not return a DASH manifest.` : 'Playback Request Failed');
 			return;
 		}
 		if (owner !== this.accountClient) return;

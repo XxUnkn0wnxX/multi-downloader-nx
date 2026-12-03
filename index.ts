@@ -81,7 +81,7 @@ import { claimServiceInstance } from './modules/module.service-instance';
 		if (authDecision.kind === 'error') process.exitCode = 1;
 		return;
 	}
-	if (argv.service === 'hidive' && argv.crunchyAuthExplicit && (argv.device === 'api' || argv.device === 'web' || argv.device === 'android')) {
+	if (argv.service === 'hidive' && argv.crunchyAuthExplicit && (argv.device === 'api' || argv.device === 'web' || argv.device === 'android' || argv.device === 'androidtv')) {
 		const service = new (await import('./hidive')).default(false, true);
 		if (!(await service.cli())) process.exitCode = 1;
 		return;
