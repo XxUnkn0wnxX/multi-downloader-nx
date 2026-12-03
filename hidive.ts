@@ -2005,7 +2005,7 @@ export default class Hidive implements ServiceClass {
 		const video = (source: HidiveOfflineSource) =>
 			Object.values(source.streams)[0].video.reduce<MPDParsed[string]['video'][number] | undefined>(
 				(best, track) =>
-				!best || track.quality.width > best.quality.width || (track.quality.width === best.quality.width && track.bandwidth >= best.bandwidth) ? track : best,
+					!best || track.quality.width > best.quality.width || (track.quality.width === best.quality.width && track.bandwidth >= best.bandwidth) ? track : best,
 				undefined
 			);
 		if (!options.novids && sources.length > 1) {

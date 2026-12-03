@@ -269,7 +269,9 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 	if (!isGUI && parsed.service === 'hidive' && explicit('device')) {
 		const allowed = ['service', 'device', 'debug', 'dryRun', 'nosess', 'skipUpdate', 'help', 'version'];
 		if (program.options.some((option) => explicit(option.attributeName()) && !allowed.includes(option.attributeName())))
-			program.error('Use HIDIVE --device api, --device android, --device androidtv or --device web [firefox|chrome] with optional --debug, --dry-run, --nosess or --skipUpdate.');
+			program.error(
+				'Use HIDIVE --device api, --device android, --device androidtv or --device web [firefox|chrome] with optional --debug, --dry-run, --nosess or --skipUpdate.'
+			);
 		for (const name of ['token', 'username', 'password', 'silentAuth', 'auth']) delete parsed[name];
 	}
 	if (!isGUI && parsed.service === 'crunchy' && (parsed.crunchyAuthExplicit || explicit('auth') || explicit('silentAuth'))) {
