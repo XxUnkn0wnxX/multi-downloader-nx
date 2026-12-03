@@ -6,7 +6,7 @@ import pkg from '../package.json';
 import modulesCleanup from 'removeNPMAbsolutePaths';
 import { copyFontGuides } from './module.archive-fonts';
 import { dataArchiveName } from './module.data-archive';
-import { seedUserData, starterEmptyFolders } from './module.user-config';
+import { stageReleaseUserData } from './module.user-config';
 import { copyReleaseDocs } from './module.archive-docs';
 import { stagePhoneRuntimeArchive } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
@@ -106,8 +106,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 
 	const dataStaging = fs.mkdtempSync(path.join(buildsDir, '.anidl-data-'));
 	try {
-		seedUserData(dataStaging, './config-defaults');
-		for (const folder of starterEmptyFolders) fs.copyFileSync(path.join('config-defaults', folder, '.keep'), path.join(dataStaging, folder, '.keep'));
+		stageReleaseUserData(dataStaging, './config-defaults');
 		execFileSync('7z', ['a', '-tzip', '-mx=0', path.resolve(buildDir, dataArchiveName), '.'], { cwd: dataStaging });
 	} finally {
 		fs.rmSync(dataStaging, { recursive: true, force: true });

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import path from 'path';
 import os from 'node:os';
+import fs from 'node:fs';
 import { args as cliOptions } from './module.args';
 import { seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
 import { dataArchiveName } from './module.data-archive';
@@ -27,20 +28,34 @@ const requiredOptions = new Set(
 		.flatMap((name) => (name ? (name.length === 1 ? [`-${name}`] : [`--${name}`, `-${name}`]) : []))
 );
 
+// Commander also accepts grouped short flags, e.g. -he for -h -e.
+const shortBooleans = new Set([
+	'v',
+	...cliOptions
+		.filter((option) => option.type === 'boolean')
+		.flatMap(({ name, alias }) => [name, alias])
+		.filter((flag) => flag?.length === 1)
+]);
+function needsOperand(flag: string): boolean {
+	if (requiredOptions.has(flag)) return true;
+	if (!/^-[a-zA-Z]{2,}$/.test(flag)) return false;
+	return [...flag.slice(1, -1)].every((letter) => shortBooleans.has(letter)) && requiredOptions.has('-' + flag.slice(-1));
+}
+
 export function parseDataDirArgs(argv: string[]): { args: string[]; directory?: string; error?: string } {
 	const args: string[] = [];
 	let directory: string | undefined;
 	let requiredOperand: string | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
-		if (arg === '--') {
+		if (arg === '--' && !requiredOperand) {
 			args.push(...argv.slice(i));
 			break;
 		}
 		const flag = arg.split('=', 1)[0];
-		if (flag !== '--home') {
+		if (flag !== '--home' && flag !== '-home') {
 			args.push(arg);
-			requiredOperand = !requiredOperand && requiredOptions.has(arg) ? arg : undefined;
+			requiredOperand = !requiredOperand && needsOperand(arg) ? arg : undefined;
 			continue;
 		}
 		if (requiredOperand) return { args, error: `Provide a value for ${requiredOperand} before ${flag}.` };
@@ -61,7 +76,11 @@ const explicitDataDir = process.env.isGUI === 'true' ? undefined : parseDataDirA
 const envHome = process.env.ANIDL_HOME;
 const configuredHome = !explicitDataDir && envHome?.trim() ? expandHomePath(envHome, 'ANIDL_HOME') : undefined;
 export const workingDir = path.resolve(explicitDataDir || configuredHome?.directory || process.env.contentDirectory || userDataDir());
-export const defaultConfigDir = path.join(applicationDir, 'config-defaults');
+const installedDefaults = path.join(applicationDir, 'config-defaults');
+// Plain tsc emits lib/*.js but leaves loose starter assets in the checkout.
+const checkout = path.dirname(applicationDir);
+export const sourceCheckout = !packaged && path.basename(applicationDir) === 'lib' && fs.existsSync(path.join(checkout, 'modules', 'module.working-dir.ts')) ? checkout : undefined;
+export const defaultConfigDir = sourceCheckout && !fs.existsSync(installedDefaults) ? path.join(sourceCheckout, 'config-defaults') : installedDefaults;
 export const cfgDir = path.join(workingDir, 'config');
 
 let ready = false;

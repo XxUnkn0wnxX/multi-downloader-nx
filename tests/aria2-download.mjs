@@ -149,7 +149,15 @@ const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8
 
 try {
 	const install = path.join(work, 'installation');
-	let tools;
+	const pathBin = path.join(work, 'path-tools');
+	const shadow = path.join(work, 'first-path-entry');
+	const searchPath = [shadow, pathBin].join(path.delimiter);
+	const toolEnv = { PATH: searchPath, Path: searchPath, PATHEXT: process.env.PATHEXT ?? '' };
+	const makeTool = (filename) => {
+		fs.mkdirSync(path.dirname(filename), { recursive: true });
+		fs.writeFileSync(filename, 'synthetic tool', { mode: 0o755 });
+		return filename;
+	};
 	const { loadBinCfg } = compile(
 		'module.cfg-loader.ts',
 		{
@@ -157,9 +165,9 @@ try {
 			'./module.working-dir': { applicationDir: install, workingDir: work, cfgDir: path.join(work, 'config'), ensureDataRoot() {} },
 			'./log': { console: output },
 			'./module.crunchy-session-store': {},
-			lookpath: { lookpath: async (candidate) => (!tools || tools.has(candidate) ? candidate : undefined) }
+			lookpath: { lookpath: (candidate) => require('lookpath').lookpath(candidate, { env: toolEnv }) }
 		},
-		{ process: { env: { contentDirectory: work }, platform: process.platform } }
+		{ process: { env: { PATH: searchPath }, platform: process.platform } }
 	);
 	const binConfig = path.join(work, 'config', 'bin-path.yml');
 	fs.mkdirSync(path.dirname(binConfig));
@@ -171,21 +179,29 @@ try {
 		aria2c: `aria2c${ext}`,
 		shaka: `shaka-packager${ext}`
 	};
+	fs.mkdirSync(path.join(shadow, defaults.shaka), { recursive: true });
+	const pathTools = Object.fromEntries(Object.entries(defaults).map(([key, name]) => [key, makeTool(path.join(pathBin, name))]));
 	for (const source of ['{}\n', '', '# Discover all tools automatically.\n']) {
 		fs.writeFileSync(binConfig, source);
-		assert.deepEqual({ ...(await loadBinCfg()) }, defaults);
+		assert.deepEqual({ ...(await loadBinCfg()) }, pathTools);
 	}
 	fs.writeFileSync(binConfig, 'aria2c: ""\nshaka: "tools/custom-shaka"\n');
-	assert.deepEqual({ ...(await loadBinCfg()) }, { ...defaults, aria2c: undefined, shaka: path.join(work, 'tools', 'custom-shaka') });
+	const customShaka = makeTool(path.join(work, 'tools', 'custom-shaka'));
+	assert.deepEqual({ ...(await loadBinCfg()) }, { ...pathTools, aria2c: undefined, shaka: customShaka });
 	const rootTool = path.join(work, 'bin', defaults.ffmpeg);
 	const installedTool = path.join(install, defaults.mkvmerge);
 	const rootShaka = path.join(work, 'bin', defaults.shaka);
-	tools = new Set([rootTool, installedTool, defaults.shaka, rootShaka]);
+	fs.unlinkSync(pathTools.ffmpeg);
+	fs.unlinkSync(pathTools.mkvmerge);
+	makeTool(rootTool);
+	makeTool(installedTool);
+	makeTool(rootShaka);
+	fs.mkdirSync(path.join(work, 'bin', defaults.mkvmerge)); // A tools directory is not an executable.
 	fs.writeFileSync(binConfig, '{}\n');
 	const resolved = await loadBinCfg();
 	assert.equal(resolved.ffmpeg, rootTool);
 	assert.equal(resolved.mkvmerge, installedTool);
-	assert.equal(resolved.shaka, defaults.shaka, 'PATH wins even with a matching tool in bin/');
+	assert.equal(resolved.shaka, pathTools.shaka, 'PATH wins even with a matching tool in bin/');
 	fs.writeFileSync(binConfig, `shaka: 'bin/${defaults.shaka}'\n`);
 	assert.equal((await loadBinCfg()).shaka, rootShaka, 'an explicit configured path wins over PATH');
 

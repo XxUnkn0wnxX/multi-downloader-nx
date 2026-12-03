@@ -8,7 +8,7 @@ Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animat
 
 ## Build from source
 
-Install Node.js 22 or newer and pnpm 10 or newer. The following commands clone the fork’s working branch and open CLI help. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
+Install Node.js 22.19.0 or newer and pnpm 10 or newer. The following commands clone the fork’s working branch and open CLI help. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
 
 ```sh
 git clone --branch develop https://github.com/XxUnkn0wnxX/multi-downloader-nx.git
@@ -30,7 +30,7 @@ For first-time sign-in on Windows, we use the built-in ZIP support in Windows Po
 
 ### AniDL data layout
 
-`--home` points to the root containing `config/`, `widevine/`, `playready/`, `fonts/` and the other persistent folders. The root can have any name. The CLI option takes precedence over `ANIDL_HOME`, then the legacy `contentDirectory` environment variable, then the OS default. The default is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. The GUI accepts the environment settings.
+At startup, the CLI resolves the first available setting in this order: `--home`, `ANIDL_HOME`, legacy `contentDirectory`, then the OS default. The GUI starts with `ANIDL_HOME`. The default is `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Keep custom data outside the checkout and generated `lib/`. [Choose a home or migrate existing files](GET-STARTED.md#configuration-folder)
 
 <details>
 <summary>Show the release, developer build and persistent folder trees</summary>
@@ -77,13 +77,9 @@ AniDL data root/                # OS default or a root set with --home
 
 </details>
 
-Release builds pack the starter ZIP for the target platform. The packaged app uses it when the selected root is missing or completely empty. Any entry, including a hidden file or an empty `widevine/` folder, protects the whole root from extraction. If configuration files are missing from an existing root, the app uses built-in defaults for them. The local developer build seeds the OS-default data root from `lib/config-defaults/` and recreates `lib/.anidl` as a directory link. Test builds and package staging skip this developer setup.
+The packaged app seeds only a missing or completely empty root from the adjacent ZIP. Direct TypeScript runs fill missing settings from the checkout’s `config-defaults/config/` and fonts from `fonts/`. Compiled runs use `lib/config-defaults/`. If you ran plain `pnpm exec tsc`, the generated CLI uses the checkout’s starters until you stage `lib/` with `pnpm run prebuild-cli`. Both developer layouts preserve existing files. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
-The repository’s `config-defaults/` mirrors the data root, including `config/` for the YAML templates. Direct TypeScript runs use the templates from the checkout. Compiled developer runs use `lib/config-defaults/`. The `.keep` files preserve empty starter directories in Git, `lib/config-defaults/`, and `anidl-data.zip`. Build staging copies the public assets from the repository’s `fonts/` into the starter fonts directory. The initialized data root gets the directories without the markers. The same commented `config/bin-path.yml` ships in all layouts. Automatic tool discovery checks `PATH`, the data root’s `bin/`, then the installation folder.
-
-- **Linux and macOS** — `export ANIDL_HOME="$HOME/anidl-data"`
-- **Windows PowerShell** — `$env:ANIDL_HOME = "$env:USERPROFILE\anidl-data"`
-- **Windows Command Prompt** — `set "ANIDL_HOME=%USERPROFILE%\anidl-data"`
+A local developer build also prepares the OS-default root and links `lib/.anidl` to it. An override changes where the program reads and writes for that run. It leaves the build-time link pointing at the OS default. Test builds, CI and package staging skip link creation.
 
 Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--home` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
 

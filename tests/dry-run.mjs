@@ -14,6 +14,7 @@ import { require as requireTs } from 'tsx/cjs/api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-dry-run-'));
+process.env.ANIDL_HOME = tmp; // Real merger and manifest imports initialize the logger.
 const logs = [];
 const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
 const jsonResponse = (value) => ({ ok: true, res: { ok: true, json: async () => value, text: async () => JSON.stringify(value) } });
@@ -1991,5 +1992,6 @@ try {
 
 	output.log(`# ${passed} dry-run provider checks passed`);
 } finally {
+	await new Promise((resolve, reject) => requireTs('log4js', import.meta.url).shutdown((error) => (error ? reject(error) : resolve())));
 	fs.rmSync(tmp, { recursive: true, force: true });
 }

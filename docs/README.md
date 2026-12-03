@@ -18,13 +18,13 @@ Download the **Nightly Fork** CLI archive for your operating system and processo
 
 Start with **Getting Started** to open a terminal, sign in and download a Crunchyroll episode. The guide covers the tools and commands for Windows, Linux and macOS. [Open the first-download walkthrough](GET-STARTED.md)
 
-**Upgrading an existing installation?** Settings, sign-ins, fonts and device files now live in a persistent AniDL data folder. Move or link your existing files once, then keep the data folder when you replace the executable. [Upgrade an existing installation](GET-STARTED.md#upgrade-an-existing-installation)
+**Upgrading to a build with `anidl-data.zip`?** Move or link your existing settings, sign-ins, fonts and device files into a persistent data folder. Keep that folder across future updates. [Upgrade an existing installation](GET-STARTED.md#upgrade-an-existing-installation)
 
 ## Services
 
 ### Crunchyroll
 
-Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. On `endpoints-update`, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
+Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. In the Rev10 preview, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
 
 <details>
 <summary><strong>Bitrate Q&amp;A</strong></summary>
@@ -59,7 +59,7 @@ Replace `SEASON_ID` with your season ID to download episode 6 with English audio
 
 ### HIDIVE
 
-Use `--service hidive --auth` to sign in at the terminal. On `endpoints-update`, you can also sign in through an API window, a Web window (Firefox or Chrome), Android phone or Android TV. Streaming uses the API sign-in for both tracks by default. Android phone sign-in also supports offline downloads for eligible episodes. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [Find and download a HIDIVE episode](GET-STARTED.md#hidive-streaming) · [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
+Use `--service hidive --auth` to sign in at the terminal. In the Rev10 preview, you can also sign in through an API window, a Web window (Firefox or Chrome), Android phone or Android TV. Streaming uses the API sign-in for both tracks by default. Android phone sign-in also supports offline downloads for eligible episodes. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [Find and download a HIDIVE episode](GET-STARTED.md#hidive-streaming) · [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
 
 ### AnimationDigitalNetwork (ADN)
 

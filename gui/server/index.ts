@@ -1,6 +1,6 @@
 import express from 'express';
 import { ensureConfig, loadCfg } from '../../modules/module.cfg-loader';
-import { applicationDir } from '../../modules/module.working-dir';
+import { applicationDir, sourceCheckout } from '../../modules/module.working-dir';
 import open from 'open';
 import ServiceHandler from './serviceHandler';
 import path from 'path';
@@ -30,6 +30,7 @@ app.use((_, res, next) => {
 });
 
 const buildDirs = [path.join(applicationDir, 'gui', 'server', 'build'), path.join(applicationDir, 'gui', 'react', 'build')];
+if (sourceCheckout) buildDirs.push(path.join(sourceCheckout, 'gui', 'react', 'build'));
 const buildDir = buildDirs.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) ?? buildDirs[0];
 
 app.use(express.static(buildDir, { maxAge: 1000 * 60 * 20 }));

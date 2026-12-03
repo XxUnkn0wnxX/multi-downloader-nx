@@ -4,10 +4,10 @@ import packageJson from './package.json';
 import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
 import { cliServices, groupedDefaultConflicts } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
-import { claimServiceInstance } from './modules/module.service-instance';
-import { ensureDataRoot, parseDataDirArgs } from './modules/module.working-dir';
 
 (async () => {
+	process.env.isGUI = 'false';
+	const { ensureDataRoot, parseDataDirArgs } = await import('./modules/module.working-dir');
 	const dirOption = parseDataDirArgs(process.argv.slice(2));
 	if (dirOption.error) {
 		global.console.error(dirOption.error);
@@ -61,6 +61,7 @@ import { ensureDataRoot, parseDataDirArgs } from './modules/module.working-dir';
 		return;
 	}
 	try {
+		const { claimServiceInstance } = await import('./modules/module.service-instance');
 		claimServiceInstance(selectedService);
 	} catch (error) {
 		global.console.error(error instanceof Error ? error.message : String(error));

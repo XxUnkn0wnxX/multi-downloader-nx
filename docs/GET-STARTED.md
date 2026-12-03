@@ -16,8 +16,8 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
 
    To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux. Rev10 packages also support `shasum -a 256 -c FILE.7z.sha256` or `sha256sum -c FILE.7z.sha256` beside the archive.
 
-2. Extract the archive into a folder you can find again. Keep the executable, `docs/`, `anidl-data.zip`, and, where included, the Electron ZIP and sign-in helpers together. The first run creates the default data root if it is missing. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
-3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` in an `endpoints-update` build or `cmd-here.bat` in the standard Nightly release to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
+2. Extract the archive into a folder you can find again. Keep the executable and accompanying files together. Releases that include `anidl-data.zip` use the persistent data layout described below. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
+3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` (called `cmd-here.bat` in older releases) to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
 4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
 
 <details>
@@ -296,11 +296,11 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
-The AniDL data root is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. The packaged app reads `anidl-data.zip` only when the selected root is missing or completely empty. An empty device folder is enough to protect an existing root from extraction. AniDL uses built-in defaults for settings files missing from an existing root. Settings, sign-ins and the download archive live under `config/`. The same root holds `widevine/`, `playready/`, `fonts/`, `videos/`, `logs/`, `instances/` and `bin/`. Keep this root when updating AniDL. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
+Settings, sign-ins and the download archive live in `~/.AniDL/config/` on macOS and Linux or `%APPDATA%\AniDL\config\` on Windows. The parent directory is your **AniDL data root**. It also holds device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
-AniDL creates missing directories before writing its data, including each service’s log directory. This also applies when `--home` selects a different root.
+On first use, a packaged release fills a missing or completely empty root from the adjacent `anidl-data.zip`. If the root already contains anything, even a hidden file or an empty folder, AniDL preserves it, creates missing directories and uses built-in values for missing settings. If first-run setup was interrupted, retry the same command to finish it.
 
-Use `--home` to select the root for one CLI command or set `ANIDL_HOME` in your shell to select it for all commands launched from that shell. `--home` takes precedence when both are set. The folder can have any name. Point it at the parent of `config/` and the other data folders. Put `--home` before or after the service and other options, or use it with general help. Relative paths start from your current directory. Quote paths with spaces. Environment references such as `$HOME`, `${HOME}` and `%APPDATA%` also work.
+Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one CLI command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
 
 ```sh
 ./aniDL --service hidive --home "$HOME/streaming-profiles/hidive" --help
@@ -315,8 +315,8 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 ### Upgrade an existing installation
 
 1. Keep the old installation and back up the existing settings and sign-ins. Unpack the new release into its own folder. Keep the new executable, helpers, docs, and starter ZIP together. [Release and data folder trees](DEVELOPMENT.md#anidl-data-layout)
-2. Choose the persistent data root. Open the new executable with `--help` to initialize the OS default, or run `--home "PATH_TO_DATA_ROOT" --help` to initialize an empty custom root. An existing nonempty root keeps its files and uses built-in values for any missing settings.
-3. Copy the files you want to keep from the old executable’s `config/` or `lib/config/`, or from the top level of a previous per-user AniDL directory. You can also link the new root’s `config/` to a folder containing those files. Use these destinations relative to the new data root.
+2. Choose the persistent data root. Run the new CLI with `--help` to initialize the default, or add `--home "PATH_TO_DATA_ROOT"` for a custom root. Start with an empty root if you want all bundled settings and fonts.
+3. Copy what you want to keep into the folders below. Older installations kept settings in `config/` beside the executable, in `lib/config/`, or directly in a per-user AniDL folder. You can also use a directory link for `config/` pointing to your existing settings.
 
    | Existing material | Destination |
    | --- | --- |
@@ -370,7 +370,7 @@ content: D:/Plex/Anime/
 fonts: ./fonts/
 ```
 
-AniDL seeds `fonts/` under the data root with the [bundled subtitle fonts and their licenses](../fonts/README.md).
+If you kept a nonempty data root and want the bundled fonts, copy the contents of `fonts/` from `anidl-data.zip` into your configured fonts folder, keeping your existing files. [Bundled fonts and licenses](../fonts/README.md)
 
 **(Crunchyroll only)** When saving an MKV, AniDL checks which fonts your selected subtitles use and tries to download any missing fonts it recognizes. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](ARGUMENTS.md#--dlfonts).
 
@@ -391,7 +391,7 @@ Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languag
 
 ## HIDIVE streaming
 
-In an `endpoints-update` build, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
+In the Rev10 preview, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
 
 Search by title and copy the number after `S.` for the season you want. For example, `[S.18884]` gives you `-s 18884`. Replace `SEASON_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
@@ -407,7 +407,7 @@ To narrow a search, pass `--search-type series` for shows and their seasons or `
 
 ## HIDIVE offline downloads
 
-In an `endpoints-update` build, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
+In the Rev10 preview, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
 
 ```sh
 ./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run

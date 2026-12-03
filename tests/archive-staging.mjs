@@ -11,15 +11,23 @@ import { require as requireTs } from 'tsx/cjs/api';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyReleaseDocs } = requireTs('../modules/module.archive-docs.ts', import.meta.url);
 const { copyBundledFonts } = requireTs('../modules/module.archive-fonts.ts', import.meta.url);
+const { stageReleaseUserData } = requireTs('../modules/module.user-config.ts', import.meta.url);
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-archive-staging-'));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-developer-profile-'));
 
 try {
 	fs.copyFileSync(path.join(root, '.gitignore'), path.join(fixture, '.gitignore'));
 	fs.copyFileSync(path.join(root, 'tsc.ts'), path.join(fixture, 'tsc.ts'));
-	fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', 'ignore')), path.join(fixture, 'node_modules', 'ignore'), { recursive: true });
+	for (const dep of ['ignore', 'yaml']) fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', dep)), path.join(fixture, 'node_modules', dep), { recursive: true });
 	fs.mkdirSync(path.join(fixture, 'modules'), { recursive: true });
-	for (const module of ['module.archive-docs.ts', 'module.archive-fonts.ts', 'module.fontsData.ts', 'module.user-config.ts', 'module.data-archive.ts']) {
+	for (const module of [
+		'module.archive-docs.ts',
+		'module.archive-fonts.ts',
+		'module.fontsData.ts',
+		'module.user-config.ts',
+		'module.data-archive.ts',
+		'module.crunchy-session-store.ts'
+	]) {
 		fs.copyFileSync(path.join(root, 'modules', module), path.join(fixture, 'modules', module));
 	}
 	fs.mkdirSync(path.join(fixture, 'config-defaults'), { recursive: true });
@@ -79,6 +87,12 @@ try {
 		}
 	}
 
+	const customProfile = path.join(fixture, 'profiles', 'custom name');
+	for (const dir of ['config', 'instances', 'widevine', 'playready']) fs.mkdirSync(path.join(customProfile, dir), { recursive: true });
+	fs.writeFileSync(path.join(customProfile, 'config', 'private.json'), 'synthetic local state');
+	fs.symlinkSync(customProfile, path.join(fixture, 'linked-profile'), process.platform === 'win32' ? 'junction' : 'dir');
+	fs.writeFileSync(path.join(fixture, 'AGENTS.md'), 'local instructions');
+
 	const bin = path.join(fixture, 'test-bin');
 	fs.mkdirSync(bin);
 	if (process.platform === 'win32') {
@@ -103,6 +117,9 @@ try {
 	const developerLink = path.join(fixture, 'lib', '.anidl');
 	stage('test', 'false');
 	assert.equal(fs.existsSync(profile), false, 'test staging does not initialize a user profile');
+	assert.equal(fs.existsSync(path.join(fixture, 'lib', 'profiles', 'custom name', 'config')), false);
+	assert.equal(fs.lstatSync(path.join(fixture, 'lib', 'linked-profile'), { throwIfNoEntry: false }), undefined);
+	assert.equal(fs.existsSync(path.join(fixture, 'lib', 'AGENTS.md')), false);
 
 	const publicFiles = new Set(['docs/nested/guide.md', 'docs/nested/reference.bin', 'docs/nested/asset.svg', 'widevine/README.md', 'widevine/guide.md']);
 	for (const [relative, contents] of files) {
@@ -134,12 +151,16 @@ try {
 	const bundle = path.join(fixture, 'bundle');
 	copyReleaseDocs(fixture, bundle);
 	fs.writeFileSync(path.join(stagedFonts, 'arial.ttf'), 'synthetic font added after staging');
-	const packagedFonts = path.join(bundle, 'fonts');
-	copyBundledFonts(stagedFonts, packagedFonts);
+	const payload = path.join(fixture, '_builds', 'starter');
+	const templates = path.join(fixture, 'lib', 'config-defaults');
+	stageReleaseUserData(payload, templates);
+	const packagedFonts = path.join(payload, 'fonts');
 	assert.deepEqual(fs.readdirSync(packagedFonts).sort(), expectedFonts);
 	for (const filename of expectedFonts) assert.deepEqual(fs.readFileSync(path.join(packagedFonts, filename)), fs.readFileSync(path.join(sourceFonts, filename)));
 	fs.truncateSync(path.join(stagedFonts, 'Rubik-Regular.ttf'), 0);
-	assert.throws(() => copyBundledFonts(stagedFonts, path.join(fixture, 'invalid-fonts')), /invalid bundled font asset: Rubik-Regular\.ttf/);
+	assert.throws(() => stageReleaseUserData(payload, templates), /invalid bundled font asset: Rubik-Regular\.ttf/);
+	fs.unlinkSync(path.join(stagedFonts, 'Rubik-Regular.ttf'));
+	assert.throws(() => stageReleaseUserData(payload, templates), /invalid bundled font asset: Rubik-Regular\.ttf/);
 	for (const relative of publicFiles) assert.deepEqual(fs.readFileSync(path.join(bundle, relative)), files.get(relative), relative);
 	assert.deepEqual(fs.readdirSync(path.join(bundle, 'widevine')).sort(), ['README.md', 'guide.md']);
 	assert.equal(fs.readFileSync(path.join(bundle, 'docs', 'LICENSE.md'), 'utf8'), 'Fixture license');

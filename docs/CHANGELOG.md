@@ -6,11 +6,11 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ### Nightly Rev10 — provider sign-in, streaming and offline downloads
 
-The endpoint migration, offline downloads and HIDIVE session updates below apply to `endpoints-update` builds.
+These changes are available for testing on `endpoints-update`.
 
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. `--device web [firefox|chrome]` signs in through the included desktop window, defaults to Firefox, and saves a portable session for the `web` stream route. Existing `chrome` and `firefox` stream settings in saved defaults resolve to `web`. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
-- On `endpoints-update`, `--token` cookie imports use the Chrome profile; `--device web` uses its selected profile. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
-- `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. On `endpoints-update`, a blank line separates the Crunchyroll session checks. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
+- `--token` cookie imports use the Chrome profile; `--device web` uses its selected profile. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
+- `--check-auth` refreshes saved sign-ins for Crunchyroll and HIDIVE. HIDIVE renews expired sessions before account requests and asks for a fresh sign-in when recovery is exhausted. [Crunchyroll sign-in checks](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins) · [HIDIVE sign-in check](AUTHENTICATION.md#check-your-saved-hidive-sign-in)
 - Crunchyroll account and catalog requests move to `www.crunchyroll.com`. `--new` now uses V2 browse and keeps its 50-item request size and existing page step. [API origins and browse](fork-changes.md#crunchyroll-api-origins-and-browse)
 - HIDIVE search prints `[S.<id>]` season IDs for use with `-s`, alongside series and episode IDs. `--search-type` filters the results, and partial season lists retain the original search hits. [HIDIVE search and selection](GET-STARTED.md#hidive-streaming)
 - On Crunchyroll and HIDIVE, `--checklangs` lists audio and subtitle languages for a series, season or selected episodes and movies. [Language checks](GET-STARTED.md#check-audio-and-subtitle-languages)

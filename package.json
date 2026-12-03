@@ -21,7 +21,7 @@
 		"gui"
 	],
 	"engines": {
-		"node": ">=22",
+		"node": ">=22.19.0",
 		"pnpm": ">=10"
 	},
 	"author": "AnimeDL <AnimeDL@users.noreply.github.com>",

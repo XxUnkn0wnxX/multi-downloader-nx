@@ -65,9 +65,12 @@ if (work) {
 	assert.equal(userDataDir('linux', '/home/example'), '/home/example/.AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
+	assert.match(parseDataDirArgs(['-he', '--home', 'profile']).error, /Provide a value for -he/);
 	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], directory: undefined });
 
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-user-config-'));
+	const userInfo = os.userInfo;
+	os.userInfo = () => ({ ...userInfo(), homedir: directory });
 	const install = path.join(directory, 'install');
 	const defaults = path.join(root, 'config-defaults', 'config');
 	const legacy = path.join(install, 'config');
@@ -84,7 +87,7 @@ if (work) {
 			env: {
 				...process.env,
 				DOTENV_CONFIG_PATH: path.join(directory, '.env'),
-				isGUI: 'false',
+				isGUI: 'true', // The CLI entry point must override an inherited GUI setting.
 				HOME: directory,
 				USERPROFILE: directory,
 				APPDATA: directory,
@@ -149,13 +152,14 @@ if (work) {
 		fs.writeFileSync(path.join(custom, 'fonts', fontFile), 'custom test font');
 		fs.unlinkSync(path.join(customConfig, 'bin-path.yml'));
 		fs.renameSync(path.join(custom, 'logs'), path.join(directory, 'previous-logs'));
-		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '--home=%HOME%/different profile']);
+		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '-home', '%HOME%/different profile'], 0, other, shellProfile);
 		assert.match(fs.readFileSync(path.join(custom, 'logs', 'hidive', 'latest.log'), 'utf8'), /Added 1234/);
 		assert.equal(fs.readFileSync(path.join(customConfig, 'cli-defaults.yml'), 'utf8'), local);
 		assert.equal(fs.readFileSync(path.join(custom, 'fonts', fontFile), 'utf8'), 'custom test font');
 		assert.equal(fs.existsSync(path.join(customConfig, 'bin-path.yml')), false, 'a partial profile is never repaired from the release archive');
 		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(customConfig, 'archive.json'), 'utf8')).hidive.s[0], { id: '1234', already: [] });
 		assert.equal(fs.existsSync(profile), false, 'a custom root never creates or pre-populates the default root');
+		assert.equal(fs.existsSync(path.join(shellProfile, 'config', 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(legacy, 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(directory, 'misleading-config-value')), false);
 
@@ -196,7 +200,46 @@ if (work) {
 		run(['--home', uninitialized, '--help']);
 		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
 
-		const { seedReleaseUserData } = require('../modules/module.user-config.ts');
+		const { seedReleaseUserData, seedUserData } = require('../modules/module.user-config.ts');
+		const interrupted = path.join(directory, 'interrupted');
+		const alias = path.join(directory, 'interrupted alias');
+		fs.mkdirSync(interrupted);
+		fs.symlinkSync(interrupted, alias, process.platform === 'win32' ? 'junction' : 'dir');
+		const renameSync = fs.renameSync;
+		const tmpdir = os.tmpdir;
+		try {
+			fs.renameSync = (from, to) => {
+				if (to === path.join(interrupted, 'fonts')) {
+					os.tmpdir = () => path.join(directory, 'other launcher temp');
+					assert.throws(() => seedUserData(alias, path.dirname(defaults)), /setup is in progress/);
+					assert.throws(() => seedReleaseUserData(alias, archive), /setup is in progress/);
+					throw new Error('synthetic interrupted publication');
+				}
+				return renameSync(from, to);
+			};
+			assert.throws(() => seedReleaseUserData(interrupted, archive), /synthetic interrupted publication/);
+		} finally {
+			fs.renameSync = renameSync;
+			os.tmpdir = tmpdir;
+		}
+		fs.writeFileSync(archive, 'damaged after interruption');
+		fs.writeFileSync(path.join(interrupted, 'config', 'cli-defaults.yml'), local);
+		fs.mkdirSync(path.join(interrupted, 'fonts'));
+		fs.writeFileSync(path.join(interrupted, 'fonts', 'custom.ttf'), 'keep');
+		assert.throws(() => seedReleaseUserData(alias, archive), /already exists/);
+		assert.equal(fs.readFileSync(path.join(interrupted, 'fonts', 'custom.ttf'), 'utf8'), 'keep');
+		fs.renameSync(path.join(interrupted, 'fonts'), path.join(directory, 'saved fonts'));
+		run(['--home', alias, '--help']);
+		assert.equal(fs.readFileSync(path.join(interrupted, 'config', 'cli-defaults.yml'), 'utf8'), local);
+		assert.deepEqual(fs.readdirSync(path.join(interrupted, 'fonts')).sort(), fontNames);
+		assert.deepEqual(fs.readdirSync(interrupted).sort(), fs.readdirSync(custom).sort());
+		const privateRoot = path.join(directory, 'private-root');
+		const lookalike = '.anidl-initializing-00000000-0000-4000-8000-000000000000';
+		fs.mkdirSync(path.join(privateRoot, lookalike), { recursive: true });
+		seedReleaseUserData(privateRoot, archive);
+		assert(fs.statSync(path.join(privateRoot, lookalike)).isDirectory());
+		assert.deepEqual(fs.readdirSync(path.join(privateRoot, 'config')), []);
+		fs.writeFileSync(archive, starterZip);
 		const noHardLinks = path.join(directory, 'filesystem without hard links');
 		const linkSync = fs.linkSync;
 		try {
@@ -209,6 +252,7 @@ if (work) {
 		}
 		assert.deepEqual(fs.readFileSync(path.join(noHardLinks, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
 	} finally {
+		os.userInfo = userInfo;
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
 	output.log('Per-user config paths, initialization, CLI overrides and legacy isolation passed.');

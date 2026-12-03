@@ -1,6 +1,6 @@
 # Fork changes
 
-This page records the differences maintained by this fork and the changes already incorporated upstream. The endpoint experiment applies to `endpoints-update` builds. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+This page records the differences maintained by this fork and the changes already incorporated upstream. The endpoint changes are part of the Rev10 preview. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Active changes
 
@@ -14,7 +14,7 @@ The fork revision is set manually. CI reads it from the target manifest. The pub
 
 ### Keep configuration independent of the installation
 
-The CLI and GUI share `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. Keep configuration and provider state in `config/`, and use separate folders for device files, fonts, videos, logs and optional binary tools. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. Developer builds seed from `lib/config-defaults/` and link `lib/.anidl` to the persistent root. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
+The CLI and GUI share `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. Keep configuration and provider state in `config/`, and use separate folders for device files, fonts, videos, logs and optional binary tools. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. Developer builds seed from `lib/config-defaults/` and link `lib/.anidl` to the OS-default root. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
 
 ### Disable manual update requests on the fork
 
@@ -50,7 +50,7 @@ An upstream replacement must retain these exclusions and intended exceptions; ve
 - Use the `ignore` parser, declared as a development dependency in [package.json](../package.json) and resolved in [pnpm-lock.yaml](../pnpm-lock.yaml). It handles comments, including `##` headers, wildcards, and `!` exceptions.
 - Match normalized repository-relative paths and mark directories with a trailing slash so directory-only rules work.
 - Exclude the complete root `tools/` tree from the application copy, including tracked maintenance source and its local work. Preserve similarly named application paths outside that directory.
-- Ship the guides and screenshots under `docs/`. The packaged `widevine/` folder includes the [CDM setup guide](../widevine/README.md) and any other public Markdown guides directly inside that folder. Hidden files, subfolders and symbolic links in `widevine/` are skipped. CLI release archives exclude `.wvd`, `.cert` and `.pem` files, including mixed-case extensions. The packaged `playready/` folder is empty.
+- Ship the guides and screenshots under `docs/`. The packaged `widevine/` folder includes the [CDM setup guide](../widevine/README.md) and any other public Markdown guides directly inside that folder. Hidden files, subfolders and symbolic links in `widevine/` are skipped. CLI release archives exclude `.wvd`, `.cert` and `.pem` files, including mixed-case extensions. The starter ZIP provides an empty `playready/` directory in the data root.
 - Stage the [bundled subtitle fonts and license notices](../fonts/README.md) in `lib/config-defaults/fonts/` and ship the same assets inside `anidl-data.zip`. Keep the public font guide beside the executable. Use the explicit bundled list to exclude additional local files. The muxer uses the active data root’s `fonts/` or the configured override.
 - Preserve the explicit GUI bundle copy. Keep required runtime defaults and the root package/workspace configuration available to the generated application.
 

@@ -165,6 +165,17 @@ const loadCfg = (readOnly = false): ConfigObject => {
 	return defaultCfg;
 };
 
+async function findExecutable(candidate: string): Promise<string | undefined> {
+	const found = await lookpath(candidate);
+	if (!found || fs.statSync(found, { throwIfNoEntry: false })?.isFile()) return found;
+	// A searchable directory can pass lookpath's X_OK check and hide a later PATH tool.
+	if (path.isAbsolute(candidate)) return;
+	for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
+		const file = await lookpath(path.resolve(directory, candidate));
+		if (file && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+	}
+}
+
 const loadBinCfg = async () => {
 	ensureDataRoot();
 	const binCfg = loadYamlCfgFile<ConfigObject['bin']>(binCfgFile) ?? {};
@@ -181,13 +192,15 @@ const loadBinCfg = async () => {
 		binCfg[key] = undefined;
 		if (configured === '') continue;
 		const name = defaultBin[key];
-		const candidates = [name, path.join(workingDir, 'bin', name), path.join(applicationDir, name)];
+		const candidates = [name];
+		if (extension) candidates.push(path.basename(name, extension)); // Allow PATH tools with another PATHEXT suffix.
+		candidates.push(path.join(workingDir, 'bin', name), path.join(applicationDir, name));
 		if (typeof configured === 'string') {
 			const filename = configured.replace(/^\$\{wdir\}[/\\]?/, '');
 			candidates.unshift(...(path.isAbsolute(filename) ? [filename] : [path.join(workingDir, filename), path.join(applicationDir, filename)]));
 		}
 		for (const candidate of new Set(candidates)) {
-			binCfg[key] = (await lookpath(candidate)) || undefined;
+			binCfg[key] = await findExecutable(candidate);
 			if (binCfg[key]) break;
 		}
 	}

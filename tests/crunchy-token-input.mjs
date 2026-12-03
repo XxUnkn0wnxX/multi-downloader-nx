@@ -4398,6 +4398,7 @@ try {
 				cfgReadOnly;
 			deviceSignInPending = !!scenario.deviceSignInPending;
 			const fakeProcess = {
+				env: {},
 				argv: ['node', 'index', ...(scenario.rawArgs ?? ['--service', scenario.argv.service])],
 				exitCode: undefined,
 				exit: () => {

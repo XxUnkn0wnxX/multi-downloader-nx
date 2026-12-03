@@ -61,7 +61,10 @@ export { ignore };
 		return new Promise((resolve, reject) => {
 			proc.stdout?.on('data', console.log);
 			proc.stderr?.on('data', console.error);
-			proc.on('close', resolve);
+			proc.on('close', (code, signal) => {
+				if (code === 0) resolve(undefined);
+				else reject(new Error(`Build command failed: ${proc.spawnargs.join(' ')} (${signal ?? code})`));
+			});
 			proc.on('error', reject);
 		});
 	};
@@ -99,7 +102,7 @@ export { ignore };
 
 	process.stdout.write('✓\nCopying files... ');
 	if (!isTest && isGUI) {
-		copyDir(path.join(__dirname, 'gui', 'react', 'build'), path.join(__dirname, 'lib', 'gui', 'server', 'build'));
+		await copyDir(path.join(__dirname, 'gui', 'react', 'build'), path.join(__dirname, 'lib', 'gui', 'server', 'build'));
 	}
 
 	const files = readDir(__dirname);
@@ -141,7 +144,10 @@ export { ignore };
 	}
 })();
 
-function readDir(dir: string): {
+function readDir(
+	dir: string,
+	directoryStats?: fs.Stats
+): {
 	path: string;
 	stats: fs.Stats;
 }[] {
@@ -150,11 +156,22 @@ function readDir(dir: string): {
 		stats: fs.Stats;
 	}[] = [];
 	const content = fs.readdirSync(dir);
+	// A --home directory can have any name and may live inside the checkout.
+	if (
+		directoryStats &&
+		dir !== path.join(__dirname, 'config-defaults') &&
+		content.includes('config') &&
+		content.includes('instances') &&
+		content.includes('widevine') &&
+		content.includes('playready')
+	)
+		return [];
+	if (directoryStats) items.push({ path: dir, stats: directoryStats });
 	const rootToolsPath = path.join(__dirname, 'tools');
 	const oldConfigPath = path.join(__dirname, 'config');
 	const docsPath = path.join(__dirname, 'docs');
 	itemLoop: for (const item of content) {
-		if (privateDeviceFile.test(item)) continue;
+		if (item === 'AGENTS.md' || privateDeviceFile.test(item)) continue;
 		const itemPath = path.join(dir, item);
 		if ((dir === __dirname && item.toLowerCase() === '.anidl') || itemPath === oldConfigPath || itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep))
 			continue itemLoop;
@@ -162,16 +179,12 @@ function readDir(dir: string): {
 			if (ignoreItem.test(itemPath)) continue itemLoop;
 		}
 		if ((itemPath === docsPath || itemPath.startsWith(docsPath + path.sep)) && !isPublicDocEntry(itemPath)) continue;
-		const stats = fs.statSync(itemPath);
+		const stats = fs.lstatSync(itemPath);
+		if (stats.isSymbolicLink()) continue itemLoop;
 		const relativePath = path.relative(__dirname, itemPath).split(path.sep).join('/');
 		if (repositoryIgnore.ignores(relativePath + (stats.isDirectory() ? '/' : ''))) continue itemLoop;
-		items.push({
-			path: itemPath,
-			stats
-		});
-		if (stats.isDirectory()) {
-			items.push(...readDir(itemPath));
-		}
+		if (stats.isDirectory()) items.push(...readDir(itemPath, stats));
+		else items.push({ path: itemPath, stats });
 	}
 	return items;
 }

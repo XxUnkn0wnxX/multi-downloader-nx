@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { bundledFontFiles } from './module.archive-fonts';
+import { createHash, randomUUID } from 'node:crypto';
+import { bundledFontFiles, copyBundledFonts } from './module.archive-fonts';
 import { dataArchiveName, readDataArchive } from './module.data-archive';
+import { acquireOwnerLock, releaseOwnerLock } from './module.crunchy-session-store';
 
 const defaultsFiles = ['cli-defaults.yml', 'bin-path.yml', 'dir-path.yml', 'gui.yml'];
 export const starterEmptyFolders = ['widevine', 'playready', 'videos', 'logs', 'bin', 'instances'];
@@ -43,25 +44,139 @@ function createDataFolders(root: string): void {
 	for (const folder of dataFolders) fs.mkdirSync(path.join(root, folder), { recursive: true, mode: 0o700 });
 }
 
-/** Populate an unused release profile from the shipped starter archive. */
-export function seedReleaseUserData(root: string, archive: string): void {
-	const isEmpty = () => !fs.lstatSync(root, { throwIfNoEntry: false }) || fs.readdirSync(root).length === 0;
-	if (isEmpty()) {
-		const names = [...defaultsFiles.map((name) => `config/${name}`), ...bundledFontFiles.filter((name) => name !== 'README.md').map((name) => `fonts/${name}`)];
-		const files = readDataArchive(archive, new Set(names));
-		for (const name of names) if (!files.has(name)) throw new Error(`Missing ${name} in ${dataArchiveName}.`);
-		// A concurrent startup or a user's file may have appeared while reading the archive.
-		if (isEmpty()) {
-			createDataFolders(root);
-			for (const [name, data] of files) seedFile(path.join(root, name), () => data);
-			return;
-		}
+const setupPrefix = '.anidl-initializing-';
+// Only a matching setup receipt identifies an interrupted first run. Other hidden entries belong to the user.
+const setupName = /^\.anidl-initializing-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const starterNames = [...defaultsFiles.map((name) => `config/${name}`), ...bundledFontFiles.filter((name) => name !== 'README.md').map((name) => `fonts/${name}`)];
+const entriesAt = (root: string) => (fs.lstatSync(root, { throwIfNoEntry: false }) ? fs.readdirSync(root) : []);
+
+function setupStateDir(): string {
+	const uid = process.getuid?.();
+	// Two launches can have different TMPDIR/TEMP settings and still share one profile.
+	const temp =
+		process.platform === 'win32' ? path.join(os.userInfo().homedir, 'AppData', 'Local', 'Temp') : fs.existsSync('/tmp') ? '/tmp' : path.join(os.userInfo().homedir, '.cache');
+	const dir = path.join(temp, `anidl-profile-setup${uid === undefined ? '' : '-' + uid}`);
+	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const stat = fs.lstatSync(dir);
+	if (!stat.isDirectory() || (uid !== undefined && (stat.uid !== uid || (stat.mode & 0o077) !== 0))) throw new Error('The temporary AniDL setup directory is not private.');
+	return dir;
+}
+
+function matchesReceipt(stage: string, file: string, expected: string): boolean {
+	const marker = path.join(stage, file);
+	if (!fs.lstatSync(stage, { throwIfNoEntry: false })?.isDirectory() || !fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return false;
+	return fs.readFileSync(marker, 'utf8') === expected;
+}
+
+function publishStarter(root: string, stage: string): void {
+	// A same-volume rename publishes each complete directory, including on exFAT.
+	for (const folder of ['config', 'fonts']) {
+		const from = path.join(stage, folder);
+		const to = path.join(root, folder);
+		const source = fs.lstatSync(from, { throwIfNoEntry: false });
+		if (source) {
+			if (!source.isDirectory()) throw new Error(`Invalid starter directory ${from}.`);
+			if (fs.lstatSync(to, { throwIfNoEntry: false }))
+				throw new Error(`Starter setup paused because ${to} already exists. Move it aside and retry, then restore your files.`);
+			fs.renameSync(from, to);
+		} else if (!fs.lstatSync(to, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Missing starter directory ${to}.`);
 	}
 	createDataFolders(root);
+	fs.unlinkSync(path.join(stage, 'ready'));
+	fs.unlinkSync(path.join(stage, 'owner'));
+	fs.rmdirSync(stage);
+}
+
+function readStarter(archive: string): Map<string, Buffer> {
+	const files = readDataArchive(archive, new Set(starterNames));
+	for (const name of starterNames) if (!files.has(name)) throw new Error(`Missing ${name} in ${dataArchiveName}.`);
+	return files;
+}
+
+function initializeProfile(root: string, prepareExisting: () => void, archive?: string): void {
+	const initial = entriesAt(root);
+	if (initial.length && !initial.some((name) => setupName.test(name))) return prepareExisting();
+	// Validate a missing root's ZIP before creating anything. Use the actual directory
+	// identity for the lock so a symlink or differently cased path shares the writer.
+	let files: Map<string, Buffer> | undefined;
+	if (!fs.existsSync(root)) {
+		if (archive) files = readStarter(archive);
+		fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+	}
+	const stat = fs.statSync(root, { bigint: true });
+	const identity = stat.ino ? `${stat.dev}-${stat.ino}` : fs.realpathSync(root).toLowerCase();
+	const state = setupStateDir();
+	const lock = path.join(state, createHash('sha256').update(identity).digest('hex') + '.lock');
+	const acquired = acquireOwnerLock(lock, lock);
+	if (!acquired || acquired === 'busy') throw new Error('AniDL data setup is in progress or unavailable. Retry after the first launch finishes.');
+	try {
+		let entries = entriesAt(root);
+		for (const name of entries.filter((entry) => setupName.test(entry))) {
+			const stage = path.join(root, name);
+			const receipt = path.join(state, name);
+			const owner = name + '\n' + identity;
+			if (matchesReceipt(stage, 'ready', owner)) {
+				publishStarter(root, stage);
+				fs.rmSync(receipt, { force: true });
+				return;
+			}
+			// Only discard our unfinished staging work, never a user-created partial profile.
+			if (matchesReceipt(stage, 'owner', owner) || matchesReceipt(state, name, identity)) {
+				fs.rmSync(stage, { recursive: true, force: true });
+				fs.rmSync(receipt, { force: true });
+				entries = entriesAt(root);
+			}
+		}
+		if (entries.length || !archive) return prepareExisting();
+		files ??= readStarter(archive);
+		if (entriesAt(root).length) return prepareExisting();
+
+		const name = setupPrefix + randomUUID();
+		const stage = path.join(root, name);
+		const receipt = path.join(state, name);
+		fs.writeFileSync(receipt, identity, { flag: 'wx', mode: 0o600 });
+		fs.mkdirSync(stage, { mode: 0o700 });
+		const owner = name + '\n' + identity;
+		try {
+			fs.writeFileSync(path.join(stage, 'owner'), owner, { flag: 'wx', mode: 0o600 });
+			for (const folder of ['config', 'fonts']) fs.mkdirSync(path.join(stage, folder), { mode: 0o700 });
+			for (const [entry, data] of files) fs.writeFileSync(path.join(stage, entry), data, { flag: 'wx', mode: 0o600 });
+			if (entriesAt(root).some((entry) => entry !== name)) {
+				fs.rmSync(stage, { recursive: true });
+				fs.unlinkSync(receipt);
+				return createDataFolders(root);
+			}
+			fs.writeFileSync(path.join(stage, 'ready'), owner, { flag: 'wx', mode: 0o600 });
+		} catch (error) {
+			fs.rmSync(stage, { recursive: true, force: true });
+			fs.rmSync(receipt, { force: true });
+			throw error;
+		}
+		publishStarter(root, stage);
+		fs.unlinkSync(receipt);
+	} finally {
+		releaseOwnerLock(lock, acquired.owner);
+	}
+}
+
+export function seedReleaseUserData(root: string, archive: string): void {
+	initializeProfile(root, () => createDataFolders(root), archive);
+}
+
+/** Stage the build's complete public starter tree before the release ZIP is created. */
+export function stageReleaseUserData(root: string, templates: string): void {
+	createDataFolders(root);
+	for (const name of defaultsFiles) fs.copyFileSync(path.join(templates, 'config', name), path.join(root, 'config', name));
+	copyBundledFonts(path.join(templates, 'fonts'), path.join(root, 'fonts'));
+	for (const folder of starterEmptyFolders) fs.copyFileSync(path.join(templates, folder, '.keep'), path.join(root, folder, '.keep'));
 }
 
 /** Initialize from loose development templates while preserving existing files and symlinks. */
 export function seedUserData(root: string, templates: string): void {
+	initializeProfile(root, () => seedDevelopmentFiles(root, templates));
+}
+
+function seedDevelopmentFiles(root: string, templates: string): void {
 	createDataFolders(root);
 	const fontFiles = bundledFontFiles.filter((name) => name !== 'README.md');
 	for (const name of defaultsFiles) seedFile(path.join(root, 'config', name), () => fs.readFileSync(path.join(templates, 'config', name)));

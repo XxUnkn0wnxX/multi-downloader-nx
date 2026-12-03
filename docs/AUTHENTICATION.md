@@ -81,7 +81,7 @@ On Windows, this setup requires Windows PowerShell 5.0 or newer, which comes wit
 
 From Rev9 onward, use `--service crunchy --device web` to sign in through the Crunchyroll window and save a web session. A successful sign-in shows your account and ends with “Session saved.”
 
-On `endpoints-update`, `--device web` and `--device web firefox` sign in with Firefox. Use `--device web chrome` to sign in with Chrome. Cookie imports through `--token` also use Chrome. Each successful sign-in or import replaces the same saved web session. You can copy it to another host and select it for either track with `--vstream web` or `--astream web`. If your saved session uses Safari, sign in again with Firefox or Chrome for web playback. AniDL cannot download FairPlay HLS.
+In the Rev10 preview, `--device web` and `--device web firefox` sign in with Firefox. Use `--device web chrome` to sign in with Chrome. Cookie imports through `--token` also use Chrome. Each successful sign-in or import replaces the same saved web session. You can copy it to another host and select it for either track with `--vstream web` or `--astream web`. If your saved session uses Safari, sign in again with Firefox or Chrome for web playback. AniDL cannot download FairPlay HLS.
 
 On Rev7, Rev8, Alpine or headless Linux, use the cookie import steps below for a web session.
 
@@ -182,7 +182,7 @@ Exit status 0 means all three sessions passed. Status 1 means at least one is mi
 
 ## HIDIVE and ADN
 
-Use `--auth` to sign in to HIDIVE or ADN from the terminal. On HIDIVE, this saves the API sign-in used for both streaming tracks by default. An `endpoints-update` build also lets you enter the same credentials in an AniDL window with `--service hidive --device api`, or save a separate Web, Android phone or Android TV sign-in. [Web](#hidive-web-sign-in) · [Android phone](#hidive-android-phone-sign-in) · [Android TV](#hidive-android-tv-activation)
+Use `--auth` to sign in to HIDIVE or ADN from the terminal. On HIDIVE, this saves the API sign-in used for both streaming tracks by default. The Rev10 preview also lets you enter the same credentials in an AniDL window with `--service hidive --device api`, or save a separate Web, Android phone or Android TV sign-in. [Web](#hidive-web-sign-in) · [Android phone](#hidive-android-phone-sign-in) · [Android TV](#hidive-android-tv-activation)
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

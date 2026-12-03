@@ -101,6 +101,7 @@ crunchyendpoints
 docker-compose.yml
 
 ## Runtime state and generated data
+/.[Aa]ni[Dd][Ll]
 test.*
 updates.json
 updates.json.*.tmp
