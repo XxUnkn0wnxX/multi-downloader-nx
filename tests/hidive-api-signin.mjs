@@ -56,9 +56,10 @@ function windowFixture(authenticate) {
 				}
 			},
 			BrowserWindow: class extends EventEmitter {
-				constructor({ title, webPreferences: prefs }) {
+				constructor({ title, backgroundColor, webPreferences: prefs }) {
 					super();
 					assert.equal(title, 'Hidive (AniDL) API Login');
+					assert.equal(backgroundColor, '#000000');
 					assert(prefs.sandbox && prefs.contextIsolation);
 					assert(prefs.javascript !== false && !prefs.devTools && !prefs.nodeIntegration);
 					contents = new EventEmitter();

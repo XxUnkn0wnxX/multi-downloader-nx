@@ -23,6 +23,7 @@ if (!address || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9]{64}$/.test(address) |
 			isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
 			win = new BrowserWindow({
 				title: 'Hidive (AniDL) API Login',
+				backgroundColor: '#000000',
 				width: 480,
 				height: 520,
 				autoHideMenuBar: true,

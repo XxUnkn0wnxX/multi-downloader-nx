@@ -29,7 +29,7 @@ const signInForm = (failed: boolean) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hidive (AniDL) API Login</title>
 <style>
-:root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #eff4fa; background: #14171c; }
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #f5f5f5; background: #000; --field-bg: #3b3b3d; --field-border: #909094; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { max-width: 29rem; margin: auto; padding: 2.25rem clamp(1rem, 7vw, 2.25rem); }
@@ -38,12 +38,12 @@ p { color: #bdc6d0; margin: 0 0 1.75rem; }
 [role=alert] { color: #ffb8b2; margin-bottom: 1rem; }
 label { display: block; font-weight: 600; margin: 1.15rem 0 .4rem; }
 input, button { font: inherit; }
-input { width: 100%; height: 3.25rem; padding: 0 .95rem; border: 1px solid #838383; border-radius: .2rem; color: #fff; background: #373739; }
+input { width: 100%; height: 3.25rem; padding: 0 .95rem; border: 1px solid var(--field-border); border-radius: .2rem; color: #fff; background: var(--field-bg); }
 :focus-visible { outline: 2px solid #ddd; outline-offset: -2px; }
-.password-field { display: flex; align-items: stretch; background: #373739; border: 1px solid #838383; border-radius: .2rem; }
+.password-field { display: flex; align-items: stretch; background: var(--field-bg); border: 1px solid var(--field-border); border-radius: .2rem; }
 #password { flex: 1; min-width: 0; height: calc(3.25rem - 2px); border: 0; border-radius: .15rem 0 0 .15rem; background: transparent; }
 button { cursor: pointer; }
-#visibility { flex: 0 0 2.5rem; padding: 0; border: 0; border-inline-start: 1px solid #838383; border-radius: 0 .15rem .15rem 0; background: transparent; color: #ececec; }
+#visibility { flex: 0 0 2.5rem; padding: 0; border: 0; border-inline-start: 1px solid var(--field-border); border-radius: 0 .15rem .15rem 0; background: transparent; color: #ececec; }
 #visibility:not([hidden]) { display: grid; place-items: center; }
 #visibility:hover { color: #898787; }
 .eye { width: 1.55rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

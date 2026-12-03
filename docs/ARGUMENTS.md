@@ -38,7 +38,7 @@ Print the application version. Put the service selector first, for example `aniD
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
-Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
+Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both save and renew the same account session. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
 
 ### Fonts
 #### `--fontName`
@@ -710,7 +710,7 @@ Use `--service hidive` before these options. For the full help on your computer,
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --device api` | `string` | `No` | `—` | `—` |
 
-Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
+Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both save and renew the same account session. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

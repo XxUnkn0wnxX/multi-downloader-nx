@@ -68,17 +68,17 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'auth',
 		service: ['all'],
 		docDescribe:
-			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
+			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both save and renew the same account session. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
 		usage: ''
 	},
 	{
 		name: 'device',
-		sharedHelp: 'HIDIVE sign-in: --device api. Use --dry-run to preview.',
+		sharedHelp: 'HIDIVE: --device api opens a window for the same API login as --auth. Use --dry-run to preview.',
 		serviceDocs: {
 			hidive: {
 				usage: 'api',
 				description:
-					'Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.'
+					'Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both save and renew the same account session. Add `--dry-run` to preview without opening the window or contacting HIDIVE.'
 			}
 		},
 		describe: 'Crunchyroll sign-in: --device androidtv, --device android or --device web. Use --dry-run to preview.',
