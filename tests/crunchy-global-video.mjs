@@ -1321,6 +1321,7 @@ const mediaDeps = {
 		crunchyLoginInstruction: (options) => `Keep your Crunchyroll command and replace its options with:\n  ${options}`
 	},
 	'./modules/module.crunchy-phone-auth': compile('modules/module.crunchy-phone-auth.ts', {
+		'./module.web-profile': compile('modules/module.web-profile.ts'),
 		'./module.api-urls': { api: {}, domain: {} },
 		'./module.crunchy-device-auth': {},
 		'./module.crunchy-phone-runtime': {}

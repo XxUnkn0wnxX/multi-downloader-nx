@@ -1,6 +1,7 @@
 import path from 'path';
 
-export type WebBrowser = 'firefox' | 'chrome';
+import type { WebBrowser } from './module.web-profile';
+export type { WebBrowser } from './module.web-profile';
 export const WEB_BROWSER_INVALID = 'Invalid browser profile for --device. Use --device web [firefox|chrome].';
 
 export function isWebBrowser(value: unknown): value is WebBrowser {

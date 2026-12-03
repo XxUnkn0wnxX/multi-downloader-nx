@@ -1,5 +1,6 @@
 // Helper functions
 import readline from 'readline/promises';
+import { Writable } from 'node:stream';
 import { stdin as input, stdout as output } from 'process';
 import childProcess from 'child_process';
 import { console } from './log';
@@ -11,6 +12,38 @@ export default class Helper {
 			return signal ? await rl.question(q, { signal }) : await rl.question(q);
 		} finally {
 			rl.close();
+		}
+	}
+	static async password(q: string, source = input, destination: NodeJS.WritableStream = output): Promise<string | undefined> {
+		// Readline handles editing in raw mode. Its redraws may contain the entire password.
+		const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
+		const rl = readline.createInterface({ input: source, output: silent, terminal: !!source.isTTY, historySize: 0 });
+		const controller = new AbortController();
+		const cancel = () => controller.abort();
+		let shown = 0;
+		const mask = (_text: string, key?: { name?: string }) => {
+			if (key?.name === 'return' || key?.name === 'enter' || controller.signal.aborted) return;
+			const length = Array.from(rl.line).length;
+			if (length > shown) destination.write('*'.repeat(length - shown));
+			if (length < shown) destination.write('\b \b'.repeat(shown - length));
+			shown = length;
+		};
+		rl.once('SIGINT', cancel);
+		rl.once('close', cancel);
+		if (source.isTTY) source.on('keypress', mask);
+		try {
+			const answer = rl.question('', { signal: controller.signal });
+			destination.write(q);
+			return await answer;
+		} catch (error) {
+			if (!controller.signal.aborted) throw error;
+			return undefined;
+		} finally {
+			source.off('keypress', mask);
+			rl.off('close', cancel);
+			rl.close();
+			silent.end();
+			destination.write('\n');
 		}
 	}
 	static formatTime(t: number) {

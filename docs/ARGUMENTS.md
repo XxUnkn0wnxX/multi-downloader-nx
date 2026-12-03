@@ -717,7 +717,7 @@ Set the username to use for authentication. For Crunchyroll CLI, use --device or
 | --- | --- | --- | --- | --- | --- | --- |
 | HIDIVE, ADN | `--service hidive --password ${password}` | `string` | `No` | `—` | `undefined` | `password: ` |
 
-Set the password to use for authentication. For Crunchyroll CLI, use --device or --token.
+Set the password to use for authentication. With HIDIVE `--auth`, omit this option to enter the password at a masked prompt. For Crunchyroll CLI, use --device or --token.
 
 ### Downloading
 #### `--series`
@@ -831,7 +831,7 @@ Set the username to use for authentication. For Crunchyroll CLI, use --device or
 | --- | --- | --- | --- | --- | --- | --- |
 | HIDIVE, ADN | `--service adn --password ${password}` | `string` | `No` | `—` | `undefined` | `password: ` |
 
-Set the password to use for authentication. For Crunchyroll CLI, use --device or --token.
+Set the password to use for authentication. With HIDIVE `--auth`, omit this option to enter the password at a masked prompt. For Crunchyroll CLI, use --device or --token.
 
 ### Search
 #### `--locale`

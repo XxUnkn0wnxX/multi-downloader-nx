@@ -6,13 +6,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { api, domain } from './module.api-urls';
-import type { WebBrowser } from './module.crunchy-cli-auth';
+import { webAuthProfile, webDeviceType, type WebAuthProfile } from './module.web-profile';
 import { classifyOAuthError, validDeviceToken } from './module.crunchy-device-auth';
 import type { FetchParams, Req } from './module.fetch';
 import type { CrunchySession } from './module.crunchy-session-store';
 import { phoneWindowEnvironment, phoneWindowPath, resolvePhoneRuntime } from './module.crunchy-phone-runtime';
 
 export { PHONE_RUNTIME_ERROR } from './module.crunchy-phone-runtime';
+export { webAuthProfile, type WebAuthProfile };
 
 const ssoOrigin = 'https://sso.crunchyroll.com';
 const callbackPath = '/android/oauth-callback';
@@ -30,31 +31,10 @@ export const WINDOW_RATE_LIMIT = 'CrunchyrollWindowRateLimit';
 export const WEB_WINDOW_FAILED = 'AniDL could not complete web sign-in in the Crunchyroll window.';
 export const WEB_COOKIES_MISSING = 'The sign-in window could not verify the Crunchyroll browser session. The web exchange was skipped.';
 
-type WebPlatform = 'darwin' | 'win32' | 'linux';
-export type WebAuthProfile = { browser: WebBrowser | 'safari'; platform: WebPlatform; userAgent: string; deviceType: string };
 export const WEB_PROFILE_INVALID = 'Unrecognized saved Crunchyroll web profile. Check its deviceType and User-Agent, or sign in again with --device web.';
-const browserNames = { firefox: 'Firefox', chrome: 'Chrome', safari: 'Safari' };
-const platformNames = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 
 export function phoneUserAgent(session: CrunchySession): string {
 	return typeof session.device_user_agent === 'string' && session.device_user_agent ? session.device_user_agent : 'Crunchyroll/3.130.2 Android/16 okhttp/5.3.2';
-}
-
-export function webAuthProfile(browser: WebBrowser, platform = process.platform, arch = process.arch): WebAuthProfile {
-	if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error(`Cannot create a ${browser} web profile on ${platform}.`);
-	const os = platform as WebPlatform;
-	const deviceType = `${browserNames[browser]} on ${platformNames[os]}`;
-	const uaOS = {
-		darwin: browser === 'firefox' ? 'Macintosh; Intel Mac OS X 10.15' : 'Macintosh; Intel Mac OS X 10_15_7',
-		win32: 'Windows NT 10.0; Win64; x64',
-		linux: `X11; Linux ${arch === 'arm64' ? 'aarch64' : 'x86_64'}`
-	}[os];
-	const suffix = {
-		firefox: '; rv:153.0) Gecko/20100101 Firefox/153.0',
-		chrome: ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
-	};
-	const userAgent = `Mozilla/5.0 (${uaOS}${suffix[browser]}`;
-	return { browser, platform: os, deviceType, userAgent };
 }
 
 export function savedWebAuthProfile(session: CrunchySession): WebAuthProfile {
@@ -74,7 +54,7 @@ export function savedWebAuthProfile(session: CrunchySession): WebAuthProfile {
 	const platform = userAgent.includes('Macintosh;') ? 'darwin' : userAgent.includes('Windows NT ') ? 'win32' : userAgent.includes('Linux ') ? 'linux' : undefined;
 	if (!browser || !platform || (saved.browser !== undefined && saved.browser !== browser) || (saved.platform !== undefined && saved.platform !== platform))
 		throw new Error(WEB_PROFILE_INVALID);
-	const label = `${browserNames[browser]} on ${platformNames[platform]}`;
+	const label = webDeviceType(browser, platform);
 	if (deviceType !== undefined) {
 		const storedLabel = typeof deviceType === 'string' ? deviceType.toLowerCase() : '';
 		const legacyMacLabel = platform === 'darwin' && storedLabel === `${browser} on mac`;

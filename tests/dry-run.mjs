@@ -534,6 +534,37 @@ try {
 		assert.equal(effects.path, 1);
 	});
 
+	await test('HIDIVE legacy sign-in masks only the password prompt and honors cancellation and explicit credentials', async () => {
+		for (const mode of ['interactive', 'cancelled', 'supplied']) {
+			const calls = [];
+			const credentials = { username: 'fixture-user', password: 'synthetic-password' };
+			const service = loadHidive(undefined, false, { auth: true, dryRun: true, ...(mode === 'supplied' ? credentials : {}) }, undefined, {
+				'./modules/module.helper': {
+					__esModule: true,
+					default: {
+						question: async () => {
+							calls.push('visible username');
+							return credentials.username;
+						},
+						password: async () => {
+							calls.push('masked password');
+							return mode === 'cancelled' ? undefined : credentials.password;
+						}
+					}
+				}
+			});
+			service.doAuth = async (account) => {
+				assert.deepEqual({ ...account }, credentials);
+				calls.push('sign-in');
+				return { isOk: true };
+			};
+			assert.equal(await service.cli(), mode !== 'cancelled');
+			const expected = mode === 'supplied' ? [] : ['visible username', 'masked password'];
+			if (mode !== 'cancelled') expected.push('sign-in');
+			assert.deepEqual(calls, expected);
+		}
+	});
+
 	await test('HIDIVE DASH video and audio opt into HTTP/1.1 for their segment downloads', async () => {
 		const tracks = [];
 		class Downloader {
@@ -558,6 +589,102 @@ try {
 			['video', true],
 			['audio', true]
 		]);
+	});
+
+	await test('HIDIVE keeps the playback owner through quality, transfer, local decryption and subtitles', async () => {
+		for (const [browser, mode, decryptor] of [
+			['firefox', 'widevine', 'shaka'],
+			['chrome', 'playready', 'mp4decrypt']
+		]) {
+			const userAgent = 'fixture-' + browser;
+			const account = { auth_type: 'web', web_auth_profile: { userAgent }, authorisationToken: 'fixture-account-access', refreshToken: 'fixture-account-refresh' };
+			const ticket = 'fixture-episode-ticket-' + browser;
+			const manifest = globalThis.structuredClone(hidiveManifest);
+			const [dash] = playback.dash;
+			const stages = [];
+			for (const track of [...manifest.cdn.video, ...manifest.cdn.audio]) track[mode === 'widevine' ? 'pssh_wvd' : 'pssh_prd'] = 'fixture-init-data';
+			const license = async (_data, _url, headers) => {
+				assert.equal(headers['User-Agent'], userAgent);
+				assert.equal(headers.Authorization, 'Bearer ' + ticket);
+				assert.deepEqual(Object.keys(headers).sort(), ['Authorization', 'User-Agent', 'X-Drm-Info']);
+				stages.push('license');
+				return [{ kid: 'fixture-id', key: 'fixture-local-key' }];
+			};
+			const service = loadHidive(manifest, true, {}, () => {}, {
+				'./modules/module.cfg-loader': {
+					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', [decryptor]: 'fixture' }, dir: { content: tmp } }),
+					loadNewHDToken: () => account
+				},
+				'./modules/module.transform-mpd': {
+					parse: async (_body, _lang, _base, options) => {
+						assert.equal(options.userAgent, userAgent);
+						stages.push('quality');
+						return manifest;
+					}
+				},
+				'./modules/cdm': { canDecrypt: true, cdm: mode, [mode === 'widevine' ? 'getKeysWVD' : 'getKeysPRD']: license },
+				'./modules/hls-download': {
+					__esModule: true,
+					default: class {
+						constructor(options) {
+							assert.equal(options.userAgent, userAgent);
+							assert.equal(options.headers, undefined);
+							stages.push(options.output.endsWith('.video.enc.m4s') ? 'video' : 'audio');
+						}
+						async download() {
+							return { ok: true };
+						}
+					}
+				},
+				'./modules/module.helper': {
+					__esModule: true,
+					default: {
+						exec: (name, _bin, args) => {
+							assert.equal(name, decryptor === 'shaka' ? 'shaka-packager' : 'mp4decrypt');
+							assert(args.includes('fixture-local-key'));
+							assert(![ticket, account.authorisationToken, account.refreshToken].some((secret) => args.includes(secret)));
+							stages.push('local decrypt');
+							return { isOk: true };
+						}
+					}
+				},
+				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.langsData': { languages, dubLanguageCodes: ['fra'], subsFile: () => 'fixture.vtt' },
+				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, writeFileSync() {} }
+			});
+			service.req = {
+				getData: async (url, { headers }) => {
+					assert.equal(headers['User-Agent'], userAgent);
+					if (url.startsWith('https://api.hidive.test/')) {
+						assert.equal(headers.Authorization, 'Bearer ' + account.authorisationToken);
+						if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
+						stages.push('metadata');
+						return jsonResponse(episodeData);
+					}
+					assert.deepEqual({ ...headers }, { 'User-Agent': userAgent });
+					if (url === episodeData.playerUrlCallback) {
+						stages.push('playback');
+						return jsonResponse({ dash: [{ ...dash, drm: { jwtToken: ticket } }] });
+					}
+					if (url === dash.url) {
+						stages.push('manifest');
+						// A later login must not replace the identity of an already acquired playback.
+						service.accountClient = { userAgent: 'fixture-other-session' };
+						return textResponse('<MPD/>');
+					}
+					assert.equal(url, dash.subtitles[0].url);
+					stages.push('subtitle');
+					return textResponse('WEBVTT');
+				}
+			};
+			const options = hidiveOptions({ dryRun: false, dubLang: ['fra'], dlsubs: ['fr'], noASSConv: true, skipmux: true, partsize: 1, fsRetryTime: 0 });
+			const selected = selectedHidiveEpisode();
+			const originalTicket = selected.jwtToken;
+			const result = browser === 'firefox' ? await service.downloadEpisode(selected, options) : await service.downloadSingleEpisode(55, options);
+			assert(result.isOk);
+			assert.equal(selected.jwtToken, originalTicket);
+			assert.deepEqual(stages, ['metadata', 'playback', 'manifest', 'quality', 'license', 'video', 'local decrypt', 'audio', 'local decrypt', 'subtitle']);
+		}
 	});
 
 	await test('HIDIVE episode and single-episode mux failures do not archive completion', async () => {

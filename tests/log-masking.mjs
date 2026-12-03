@@ -30,11 +30,43 @@ registerLogCredentials('test:unicode', { access_token: '\\ud800' }, ['access_tok
 log.info('short data 12345 a 1234');
 const candidate = { auth_type: 'device', access_token: 'fixture-tv-access-rotated', refresh_token: 'fixture-tv-new-refresh' };
 cfg.saveCRTokenAtomic(candidate);
-cfg.saveNewHDToken({ authorisationToken: 'fixture-hd-new-access', refreshToken: 'fixture-hd-new-refresh' });
+const assert = require('node:assert/strict');
+const { PassThrough } = require('node:stream');
+const Helper = require(${JSON.stringify(path.join(root, 'modules/module.helper.ts'))}).default;
+async function verifyPrompt(chunks, expected, stars, tty = true) {
+  const source = new PassThrough();
+  source.isTTY = tty;
+  source.setRawMode = (enabled) => { source.isRaw = enabled; };
+  const destination = new PassThrough();
+  let screen = '';
+  destination.on('data', chunk => { screen += chunk; });
+  const answer = Helper.password('Password: ', source, destination);
+  for (const chunk of chunks) source.write(chunk);
+  source.end();
+  assert.equal(await answer, expected);
+  assert.equal(screen, 'Password: ' + stars + '\\n');
+  if (tty) assert.equal(source.isRaw, false);
+}
+const previousHD = cfg.loadNewHDToken();
+const rotatedHD = { auth_type: 'api', authorisationToken: 'fixture-hd-new-access', refreshToken: 'fixture-hd-new-refresh' };
+assert.equal(cfg.saveNewHDToken(rotatedHD, previousHD), true);
+log.debug('HIDIVE API access=%s refresh=%s', rotatedHD.authorisationToken, rotatedHD.refreshToken);
+const replacementHD = { ...rotatedHD, auth_type: 'web', authorisationToken: 'fixture-hd-web-1111', refreshToken: 'fixture-hd-web-2222', web_auth_profile: { userAgent: 'fixture-firefox' } };
+assert.equal(cfg.saveNewHDToken(replacementHD), true);
+log.debug('HIDIVE web access=%s refresh=%s agent=%s', replacementHD.authorisationToken, replacementHD.refreshToken, replacementHD.web_auth_profile.userAgent);
+assert.equal(cfg.saveNewHDToken(previousHD, previousHD), false);
+assert.equal(cfg.saveNewHDToken(previousHD, { ...replacementHD, auth_type: 'api' }), false);
+assert.equal(cfg.saveNewHDToken(previousHD, { ...replacementHD, web_auth_profile: { userAgent: 'fixture-chrome' } }), false);
+assert.deepEqual(cfg.loadNewHDToken(), replacementHD);
 log.info('url=%s agent=%s', 'https://example.test/path?value=fixture%2Fa%2Bb%20web&keep=other', 'Example/1.0');
 log.warn('values', { tv: 'fixture-tv-access', rotated: 'fixture-tv-access-rotated', phone: 'fixture-phone-refresh', web: 'fixture-web-refresh', hd: 'fixture-hd-access', hdNew: 'fixture-hd-new-refresh', legacy: 'fixture-legacy-access', hdOld: 'fixture-hd-old-refresh' });
 log.debug('form=fixture%2Fa%2Bb+web settings=preserved');
-cfg.saveRefreshedCRToken({ ...candidate, access_token: 'fixture-native-refreshed', refresh_token: 'fixture-native-refresh' }, candidate).then((saved) => {
+Promise.all([
+  verifyPrompt(['a', 'bc', '\\x7f', 'xyz', '\\r'], 'abxyz', '***\\b \\b***'),
+  verifyPrompt(['paste-✓', '\\r'], 'paste-✓', '*******'),
+  verifyPrompt(['x', '\\x03'], undefined, '*'),
+  verifyPrompt(['piped-secret\\n'], 'piped-secret', '', false)
+]).then(() => cfg.saveRefreshedCRToken({ ...candidate, access_token: 'fixture-native-refreshed', refresh_token: 'fixture-native-refresh' }, candidate)).then((saved) => {
   if (!saved) throw new Error('native refresh save failed');
   log.info('native fixture-native-refreshed fixture-native-refresh');
   log4js.shutdown(() => {});
@@ -66,6 +98,9 @@ cfg.saveRefreshedCRToken({ ...candidate, access_token: 'fixture-native-refreshed
 		])
 			assert(!output.includes(token), token);
 		assert.match(output, /rotated: '\*\*\*\*ated'/);
+		assert.match(output, /HIDIVE API access=\*\*\*\*cess refresh=\*\*\*\*resh/);
+		assert.match(output, /HIDIVE web access=\*\*\*\*1111 refresh=\*\*\*\*2222 agent=fixture-firefox/);
+		assert(!output.includes('fixture-hd-web-'));
 		assert.match(output, /native \*\*\*\*shed \*\*\*\*resh/);
 		assert.match(output, /short data 12345 \*\*\*\* \*\*\*\*/);
 		assert.match(output, /\[WARN\]/);

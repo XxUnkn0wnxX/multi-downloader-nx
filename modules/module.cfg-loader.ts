@@ -9,9 +9,11 @@ import { registerLogCredentials } from './module.log-mask';
 import { GuiState } from '../@types/messageHandler';
 import {
 	CrunchySessionSlot,
+	acquireOwnerLock,
 	crunchySessionSlot,
 	isCrunchyDeviceSignInPending,
 	loadCrunchySessions,
+	releaseOwnerLock,
 	saveCrunchySession,
 	saveRefreshedCrunchySession,
 	withCrunchyDeviceSignIn,
@@ -331,23 +333,43 @@ const loadHDProfile = () => {
 	return profile;
 };
 
+const registerHDLogCredentials = (token: Record<string, unknown>) =>
+	registerLogCredentials(token.auth_type === 'web' ? 'hd:web' : 'hd:api', token, ['authorisationToken', 'refreshToken']);
+
 const loadNewHDToken = () => {
 	let token = loadYamlCfgFile(tokenFile.hdNew, true);
 	if (typeof token !== 'object' || token === null || Array.isArray(token)) {
 		token = {};
 	}
-	registerLogCredentials('hd:current', token, ['authorisationToken', 'refreshToken']);
+	registerHDLogCredentials(token);
 	return token;
 };
 
-const saveNewHDToken = (data: Record<string, unknown>): boolean => {
-	registerLogCredentials('hd:current', data, ['authorisationToken', 'refreshToken']);
+const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string, any>): boolean => {
 	const file = `${tokenFile.hdNew}.yml`;
+	const lock = `${file}.lock`;
+	const acquired = acquireOwnerLock(file, lock);
+	if (!acquired || acquired === 'busy') {
+		console.error('HIDIVE session could not be locked for saving.');
+		return false;
+	}
 	const staged = `${file}.${randomUUID()}.tmp`;
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
+		if (expected) {
+			const current = loadNewHDToken();
+			if (
+				current.authorisationToken !== expected.authorisationToken ||
+				current.refreshToken !== expected.refreshToken ||
+				current.auth_type !== expected.auth_type ||
+				current.web_auth_profile?.userAgent !== expected.web_auth_profile?.userAgent
+			) {
+				console.warn('Saved HIDIVE sign-in changed during renewal.');
+				return false;
+			}
+		}
 		fs.writeFileSync(staged, yaml.stringify(data), { flag: 'wx', mode: 0o600 });
 		fs.renameSync(staged, file);
+		registerHDLogCredentials(data);
 		return true;
 	} catch {
 		try {
@@ -357,6 +379,8 @@ const saveNewHDToken = (data: Record<string, unknown>): boolean => {
 		}
 		console.error("Can't save token file to disk!");
 		return false;
+	} finally {
+		releaseOwnerLock(lock, acquired.owner);
 	}
 };
 

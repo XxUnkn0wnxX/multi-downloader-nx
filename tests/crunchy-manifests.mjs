@@ -50,6 +50,7 @@ function compile(file, deps, overrides = {}) {
 }
 const rateLimits = compile('modules/module.http-rate-limit.ts', {});
 const webProfiles = compile('modules/module.crunchy-phone-auth.ts', {
+	'./module.web-profile': compile('modules/module.web-profile.ts', {}),
 	'./module.api-urls': { api: {}, domain: {} },
 	'./module.crunchy-device-auth': {},
 	'./module.crunchy-phone-runtime': {}

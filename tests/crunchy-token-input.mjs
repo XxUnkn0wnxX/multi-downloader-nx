@@ -75,6 +75,7 @@ try {
 	const phoneAuth = compile(
 		path.join(root, 'modules/module.crunchy-phone-auth.ts'),
 		(id) => {
+			if (id === './module.web-profile') return compile(path.join(root, 'modules/module.web-profile.ts'), require);
 			if (id === './module.api-urls')
 				return { domain: { cr_www: 'https://www.crunchyroll.com' }, api: { phone_client_id: 'fixture-id', phone_client_secret: 'fixture-secret' } };
 			if (id === './module.crunchy-device-auth') return deviceHelper;
@@ -407,6 +408,7 @@ try {
 			});
 		}
 		assert.throws(() => phoneAuth.webAuthProfile('firefox', 'freebsd', 'x64'), /Cannot create/);
+		assert.deepEqual(phoneAuth.webAuthProfile(), phoneAuth.webAuthProfile('firefox'));
 	});
 	await test('web window uses its cookie and device ID once and only saves after verification', async () => {
 		const readCookies = crunchyPhoneAuth.readCrunchyWebCookies;
@@ -784,10 +786,13 @@ try {
 		assert.equal(await readUA(['unknown-browser']), undefined);
 		assert.equal(await readUA(['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15']), undefined);
 	});
-	await test('Electron phone and web sign-in report throttling only from the active window and SSO login routes', async () => {
+	await test('Electron sign-in closes on verified web authorization without a picker and reports throttling only on active SSO routes', async () => {
 		const source = fs.readFileSync(path.join(root, 'crunchyroll-phone-signin.cjs'), 'utf8');
-		for (const web of [false, true]) {
-			let received,
+		for (const scenario of ['phone throttled', 'web throttled', 'web authorized']) {
+			const web = scenario !== 'phone throttled';
+			const authorized = scenario === 'web authorized';
+			let sent,
+				received,
 				written = '';
 			const noop = () => {};
 			const loaded = new Promise((resolve, reject) => {
@@ -796,11 +801,13 @@ try {
 					enableSandbox: noop,
 					whenReady: async () => {},
 					on: noop,
-					exit: (code) => (code === 5 ? resolve() : reject(Error('unexpected exit ' + code)))
+					exit: (code) => (code === (authorized ? 0 : 5) ? resolve() : reject(Error('unexpected exit ' + code)))
 				};
 				const webRequest = {
 					onBeforeRequest: noop,
-					onSendHeaders: noop,
+					onSendHeaders: (handler) => {
+						sent = handler;
+					},
 					onHeadersReceived: (handler) => {
 						received = handler;
 					}
@@ -824,6 +831,17 @@ try {
 									statusCode: 429,
 									responseHeaders: { 'Retry-After': ['15'] }
 								};
+								if (authorized) {
+									const cookies = [`device_id=${generatedDeviceId}`, `etp_rt=${fakeToken}`];
+									received({ ...login, statusCode: 200, responseHeaders: { 'Set-Cookie': cookies } }, (reply) => assert(!reply.cancel));
+									assert.equal(written, '');
+									const authorization = { id: 11, webContentsId: 7, url: 'https://sso.crunchyroll.com/en/authorize', method: 'GET', resourceType: 'mainFrame' };
+									sent({ ...authorization, requestHeaders: { Cookie: cookies.join('; ') } });
+									received({ ...authorization, statusCode: 302, responseHeaders: { Location: ['https://www.crunchyroll.com/'] } }, (reply) =>
+										assert.equal(reply.cancel, true)
+									);
+									return;
+								}
 								for (const change of [
 									{ statusCode: 401 },
 									{ webContentsId: 8 },
@@ -862,7 +880,7 @@ try {
 				});
 			});
 			await loaded;
-			assert.equal(written, '15\n\n');
+			assert.equal(written, authorized ? `${fakeToken}\n${generatedDeviceId}\n` : '15\n\n');
 		}
 	});
 	await test('actual loginWithToken fails without profile success', async () => {
@@ -2480,6 +2498,7 @@ try {
 		const flow = compile(
 			path.join(root, 'modules/module.crunchy-phone-auth.ts'),
 			(id) => {
+				if (id === './module.web-profile') return compile(path.join(root, 'modules/module.web-profile.ts'), require, { process: fixtureProcess });
 				if (id === './module.api-urls') return { domain: { cr_www: 'https://www.crunchyroll.com' }, api: phoneSettings };
 				if (id === './module.crunchy-device-auth') return deviceHelper;
 				if (id === './module.crunchy-phone-runtime')

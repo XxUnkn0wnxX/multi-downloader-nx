@@ -986,7 +986,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'password',
 		sharedHelp: 'Set the password for authentication',
 		describe: 'Set the password for authentication (Crunchyroll CLI: use --device or --token)',
-		docDescribe: 'Set the password to use for authentication. For Crunchyroll CLI, use --device or --token.',
+		docDescribe:
+			'Set the password to use for authentication. With HIDIVE `--auth`, omit this option to enter the password at a masked prompt. For Crunchyroll CLI, use --device or --token.',
 		group: 'auth',
 		service: ['hidive', 'adn'],
 		compatibilityServices: ['crunchy'],

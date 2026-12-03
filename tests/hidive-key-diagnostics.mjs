@@ -239,7 +239,12 @@ for (const [method, endpoint, token] of [
 	);
 	assert.equal(f.requests[3].headers.Authorization, 'Bearer synthetic-reinitialized');
 }
-for (const token of [{}, { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', guest: true }]) {
+for (const token of [
+	{},
+	{ authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', guest: true },
+	{ authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', auth_type: 'web' },
+	{ authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh', auth_type: 'unsupported' }
+]) {
 	const f = fixture(key, [], token);
 	assert.equal(await f.service.checkAuth(), false);
 	assert.equal(await f.service.refreshToken(), false);
@@ -261,6 +266,7 @@ for (const token of [{}, { authorisationToken: 'synthetic-auth', refreshToken: '
 	assert.equal(f.saves.length, 1);
 	assert.equal(f.saves[0].authorisationToken, 'synthetic-renewed');
 	assert.equal(f.saves[0].guest, false);
+	assert.equal(f.saves[0].auth_type, 'api');
 }
 for (const [result, newSignIn] of [
 	[expired(), true],
@@ -318,7 +324,10 @@ for (const authenticated of [false, true]) {
 	assert.equal(f.requests[1].headers.Authorization, 'Bearer synthetic-bootstrap');
 	assert.deepEqual(JSON.parse(f.requests[1].body), { id: 'synthetic-user', secret: 'synthetic-password' });
 	assert.equal(f.saves.length, Number(authenticated));
-	if (authenticated) assert.equal(f.saves[0].guest, false);
+	if (authenticated) {
+		assert.equal(f.saves[0].guest, false);
+		assert.equal(f.saves[0].auth_type, 'api');
+	}
 }
 {
 	const playerUrlCallback = 'https://player.example.test/episode/34?ticket=synthetic';
@@ -339,7 +348,7 @@ for (const authenticated of [false, true]) {
 	assert.equal(playback.dash[0].url, 'https://cdn.example.test/stream.mpd');
 	assert.equal(f.requests.length, 5);
 	assert.equal(f.requests[4].url, playerUrlCallback);
-	assert.deepEqual(f.requests[4].headers, {});
+	assert.deepEqual(f.requests[4].headers, { 'User-Agent': 'undici' });
 }
 {
 	const f = fixture(key, [failure(429)]);
@@ -359,6 +368,76 @@ for (const authenticated of [false, true]) {
 	const series = () => success({ id: 3926, seasons: [] });
 	const throttled = (after) => ({ ok: false, res: new Response('', { status: 429, headers: after === undefined ? {} : { 'retry-after': after } }) });
 	try {
+		for (const browser of ['firefox', 'chrome']) {
+			const profile = { deviceType: browser, userAgent: 'fixture-agent-' + browser };
+			const web = { ...expiredAccount, auth_type: 'web', web_auth_profile: profile };
+			const initialized = (access = account.authorisationToken) => success({ authentication: { authorisationToken: access } });
+			const check = fixture(key, [initialized()], web, workingDir);
+			assert.equal(await check.service.checkAuth(), true);
+			assert.deepEqual(paths(check), [init]);
+			assert.equal(check.requests[0].method, 'GET');
+			assert.equal(check.requests[0].headers.Authorization, `Mixed ${web.authorisationToken} ${web.refreshToken}`);
+			assert.equal(check.requests[0].requireHttp2, true);
+			assert.equal(check.requests[0].headers['User-Agent'], profile.userAgent);
+			assert.deepEqual({ ...check.saves[0] }, { ...web, authorisationToken: account.authorisationToken, guest: false });
+
+			const activeWeb = fixture(key, [series()], check.saves[0], workingDir);
+			assert.equal(await activeWeb.service.cli(), true);
+			assert.deepEqual(paths(activeWeb), [catalog]);
+			const verifiedWeb = fixture(key, [initialized()], check.saves[0], workingDir);
+			assert.equal(await verifiedWeb.service.checkAuth(), true);
+			assert(verifiedWeb.logs.includes('HIDIVE account session is valid.'));
+			const episode = { id: 34, playerUrlCallback: 'https://player.example.test/first' };
+			const newCallback = 'https://player.example.test/renewed';
+			const callback = fixture(key, [failure(401), success({ ...episode, playerUrlCallback: newCallback }), success({ dash: [] })], check.saves[0], workingDir);
+			assert((await callback.service.getEpisodePlayback(episode)).dash);
+			assert.deepEqual(
+				callback.requests.map((r) => r.url),
+				[episode.playerUrlCallback, apiBase + '/v4/vod/34?includePlaybackDetails=URL', newCallback]
+			);
+			assert.deepEqual(callback.requests[0].headers, { 'User-Agent': profile.userAgent });
+			assert.deepEqual(callback.requests[2].headers, callback.requests[0].headers);
+			assert.equal(callback.requests[1].headers.Authorization, 'Bearer ' + account.authorisationToken);
+			const replaced = fixture(key, [failure(401), success({ authorisationToken: 'fixture-bootstrap' }), renewed()], check.saves[0], workingDir);
+			const getData = replaced.service.req.getData.bind(replaced.service.req);
+			replaced.service.req.getData = async (url, options) => {
+				const response = await getData(url, options);
+				if (url === episode.playerUrlCallback) assert((await replaced.service.doAuth({ username: 'fixture-user', password: 'synthetic-password' })).isOk);
+				return response;
+			};
+			assert.equal(await replaced.service.getEpisodePlayback(episode), undefined);
+			assert.deepEqual(
+				replaced.requests.map((r) => r.url),
+				[episode.playerUrlCallback, apiBase + guest, apiBase + '/v2/login']
+			);
+			assert(replaced.requests.slice(1).every((r) => r.headers['User-Agent'] === 'undici'));
+			const expiredWeb = fixture(key, [initialized(), series()], web, workingDir);
+			assert.equal(await expiredWeb.service.cli(), true);
+			assert.deepEqual(paths(expiredWeb), [init, catalog]);
+			assert.equal(expiredWeb.requests[1].headers.Authorization, 'Bearer ' + account.authorisationToken);
+
+			const lookup = '/v4/vod/34?includePlaybackDetails=URL';
+			const nextAccess = jwt('fixture-account', now + 900);
+			for (const rejected of [false, true]) {
+				const current = rejected ? check.saves[0] : web;
+				const healed = fixture(key, [...(rejected ? [failure(401)] : []), initialized(nextAccess), success({ id: 34 })], current, workingDir);
+				assert.equal((await healed.service.getEpisodeData(34)).id, 34);
+				assert.deepEqual(paths(healed), rejected ? [lookup, init, lookup] : [init, lookup]);
+				assert(healed.requests.every((req) => req.headers['User-Agent'] === profile.userAgent));
+				assert.equal(healed.requests.at(-1).headers.Authorization, 'Bearer ' + nextAccess);
+			}
+			for (const response of [
+				failure(500),
+				initialized(jwt('different-account', now + 600)),
+				initialized(web.authorisationToken),
+				success({ authentication: { authorisationToken: 'fixture-guest', guest: true } })
+			]) {
+				const failed = fixture(key, [response], web, workingDir);
+				assert.equal(await failed.service.refreshToken(), false);
+				assert.deepEqual(paths(failed), [init]);
+				assert.equal(failed.saves.length, 0);
+			}
+		}
 		const active = fixture(key, [series()], account, workingDir);
 		assert.equal(await active.service.cli(), true);
 		assert.deepEqual(paths(active), [catalog]);
@@ -434,21 +513,42 @@ for (const authenticated of [false, true]) {
 			['season-401', async (s) => (await s.getSeason(23)).isOk, ['/v4/season/23?rpp=20']],
 			['download', async (s) => (await s.downloadEpisode({ id: 34 }, {})).isOk, []]
 		]) {
-			const identity = 'synthetic-' + name;
-			const token = { ...account, authorisationToken: jwt(identity, firstRoutes.length ? now + 600 : now - 10) };
-			const runFixture = fixture(key, [...firstRoutes.map(() => failure(401)), throttled('75')], token, workingDir);
-			assert.equal(await run(runFixture.service), false, name);
-			assert.deepEqual(paths(runFixture), [...firstRoutes, refresh], name);
-			assert.equal(runFixture.saves.length, 0);
-			const observation = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-refresh.json'), 'utf8'));
-			assert.equal(observation.retryAt - observation.observed, 75000, name);
-			const status = fixture(key, [series()], { ...token, authorisationToken: jwt(identity, now + 600) }, workingDir);
-			assert.equal(await status.service.cli(), true);
-			assert(
-				status.logs.some((s) => /Last refresh HTTP 429.*retry in \d+s/.test(s)),
-				name
-			);
-			assert.deepEqual(paths(status), [catalog]);
+			for (const [type, route, scope] of [
+				['api', refresh, 'refresh'],
+				['web', init, 'recovery']
+			]) {
+				const identity = 'synthetic-' + name + '-' + type;
+				const token = {
+					...account,
+					auth_type: type,
+					web_auth_profile: { userAgent: 'fixture-ua' },
+					authorisationToken: jwt(identity, firstRoutes.length ? now + 600 : now - 10)
+				};
+				const runFixture = fixture(key, [...firstRoutes.map(() => failure(401)), throttled('75')], token, workingDir);
+				assert.equal(await run(runFixture.service), false, name);
+				assert.deepEqual(paths(runFixture), [...firstRoutes, route], name);
+				assert.equal(runFixture.saves.length, 0);
+				const observation = JSON.parse(fs.readFileSync(path.join(config, `hd_rate_limit-${scope}.json`), 'utf8'));
+				assert.equal(observation.retryAt - observation.observed, 75000, name);
+				const deferred = fixture(key, [], { ...token, authorisationToken: jwt(identity, now - 10) }, workingDir);
+				assert.equal(await deferred.service.cli(), false);
+				assert.deepEqual(paths(deferred), []);
+				if (name === 'status') {
+					const viaWeb = type === 'api';
+					const access = jwt(identity, now + 600);
+					const reply = viaWeb ? { authentication: { authorisationToken: access } } : { authorisationToken: access };
+					const other = fixture(key, [success(reply), series()], { ...token, auth_type: viaWeb ? 'web' : 'api' }, workingDir);
+					assert.equal(await other.service.cli(), true);
+					assert.deepEqual(paths(other), [viaWeb ? init : refresh, catalog]);
+				}
+				const status = fixture(key, [series()], { ...token, authorisationToken: jwt(identity, now + 600) }, workingDir);
+				assert.equal(await status.service.cli(), true);
+				assert(
+					status.logs.some((s) => s.includes(`Last ${scope} HTTP 429`) && /retry in \d+s/.test(s)),
+					name
+				);
+				assert.deepEqual(paths(status), [catalog]);
+			}
 		}
 		for (const name of fs.readdirSync(config)) {
 			const contents = fs.readFileSync(path.join(config, name), 'utf8');
