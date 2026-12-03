@@ -825,13 +825,17 @@ try {
 		assert.equal(await readUA(['unknown-browser']), undefined);
 		assert.equal(await readUA(['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/99.0 Safari/605.1.15']), undefined);
 	});
-	await test('Electron sign-in closes on verified web authorization without a picker and reports throttling only on active SSO routes', async () => {
+	await test('Electron sign-in distinguishes cancellation, navigation failure, verified authorization and throttling', async () => {
 		const source = fs.readFileSync(path.join(root, 'crunchyroll-phone-signin.cjs'), 'utf8');
-		for (const scenario of ['phone throttled', 'web throttled', 'web authorized']) {
+		for (const scenario of ['phone throttled', 'web throttled', 'web authorized', 'web closed during navigation', 'web navigation failed']) {
 			const web = scenario !== 'phone throttled';
 			const authorized = scenario === 'web authorized';
+			const closing = scenario === 'web closed during navigation';
+			const loadFailed = scenario === 'web navigation failed';
+			const expectedCode = authorized ? 0 : closing ? 2 : loadFailed ? 3 : 5;
 			let sent,
 				received,
+				closeWindow,
 				written = '';
 			const noop = () => {};
 			const loaded = new Promise((resolve, reject) => {
@@ -840,7 +844,7 @@ try {
 					enableSandbox: noop,
 					whenReady: async () => {},
 					on: noop,
-					exit: (code) => (code === (authorized ? 0 : 5) ? resolve() : reject(Error('unexpected exit ' + code)))
+					exit: (code) => (code === expectedCode ? resolve() : reject(Error('unexpected exit ' + code + ' for ' + scenario)))
 				};
 				const webRequest = {
 					onBeforeRequest: noop,
@@ -855,12 +859,18 @@ try {
 					fromPartition: () => ({ cookies: { set: noop }, setUserAgent: noop, setPermissionCheckHandler: noop, setPermissionRequestHandler: noop, on: noop, webRequest })
 				};
 				const BrowserWindow = class {
+					once(event, handler) {
+						if (event === 'close') closeWindow = handler;
+					}
+
 					webContents = {
 						id: 7,
 						on: noop,
 						once: noop,
 						setWindowOpenHandler: noop,
 						loadURL: async () => {
+							if (closing) closeWindow?.();
+							if (closing || loadFailed) throw Error('navigation interrupted');
 							try {
 								const login = {
 									url: 'https://sso.crunchyroll.com/api/login',
@@ -919,7 +929,7 @@ try {
 				});
 			});
 			await loaded;
-			assert.equal(written, authorized ? `${fakeToken}\n${generatedDeviceId}\n` : '15\n\n');
+			assert.equal(written, authorized ? `${fakeToken}\n${generatedDeviceId}\n` : closing || loadFailed ? '' : '15\n\n');
 		}
 	});
 	await test('actual loginWithToken fails without profile success', async () => {
