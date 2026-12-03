@@ -28,16 +28,19 @@ const notice = 'An AniDL maintainer needs to update hd_new_apiKey.';
 
 function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-auth', refreshToken: 'synthetic-refresh' }, workingDir) {
 	const logs = [];
+	const logLevels = [];
 	const requests = [];
 	const saves = [];
 	const waits = [];
 	const fakeConsole = Object.fromEntries(
 		['log', 'info', 'warn', 'error', 'debug'].map((name) => [
 			name,
-			(...args) =>
+			(...args) => {
+				logLevels.push(name);
 				logs.push(
 					typeof args[0] === 'string' && args[0].includes('%s') ? format(...args) : args.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')
-				)
+				);
+			}
 		])
 	);
 	const cliOptions = { checkStatus: true };
@@ -93,7 +96,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		},
 		{ filename: 'hidive.ts' }
 	);
-	return { service: new module.exports.default(true), logs, requests, saves, waits, cliOptions, stubs };
+	return { service: new module.exports.default(true), logs, logLevels, requests, saves, waits, cliOptions, stubs };
 }
 const failure = (status, body = '') => ({ ok: false, res: new Response(body, { status }) });
 const success = (body = {}, status = 200) => ({ ok: true, res: new Response(JSON.stringify(body), { status }) });
@@ -487,12 +490,17 @@ for (const body of ['{"message":"invalid_api_key"}', '{"code":"invalid_session",
 	assert.deepEqual(paths(f), [season, refresh, season]);
 	assert.deepEqual(f.waits, []);
 	assert.equal(f.requests[2].headers.Authorization, 'Bearer synthetic-renewed');
+	const refreshNotice = f.logs.indexOf('Refreshing HIDIVE API session...');
+	assert(refreshNotice >= 0);
+	assert.equal(f.logLevels[refreshNotice], 'info');
+	assert(!f.logLevels.includes('warn'));
 }
 {
 	const claim = Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url');
 	const f = fixture(key, [renewed(), success()], { authorisationToken: `fixture.${claim}.signature`, refreshToken: 'synthetic-refresh' });
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, true);
 	assert.deepEqual(paths(f), [refresh, season]);
+	assert.equal(f.logLevels[f.logs.indexOf('Refreshing HIDIVE API session...')], 'info');
 	assert.equal(f.requests[1].headers.Authorization, 'Bearer synthetic-renewed');
 	assert.deepEqual(f.waits, []);
 }
@@ -510,6 +518,7 @@ for (const body of ['{"message":"invalid_api_key"}', '{"code":"invalid_session",
 	assert.deepEqual(f.waits, [[1000, 2]]);
 	assert.equal(f.saves.length, 0);
 	assert.equal(f.logs.filter((line) => line.includes('after two recovery attempts')).length, 1);
+	assert.equal(f.logLevels[f.logs.indexOf('Retrying HIDIVE session recovery in 1 second.')], 'warn');
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, true);
 	assert.deepEqual(paths(f).slice(3), [season, refresh, refresh, season]);
 	assert.deepEqual(f.waits, [

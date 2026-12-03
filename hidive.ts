@@ -443,7 +443,9 @@ export default class Hidive implements ServiceClass {
 			if (requiresAccount && owner !== this.accountClient) return { ok: false };
 			if (!requiresAccount || result.ok || result.appKeyInvalid || !canRecoverAccountPlayback(result)) return result;
 		}
-		console.warn('Refreshing the HIDIVE account session.');
+		const sessionType = this.token.auth_type;
+		const slot: keyof typeof hidiveSignIns = isNativeHidive(sessionType) ? sessionType : sessionType === 'web' ? 'web' : 'api';
+		console.info(`Refreshing HIDIVE ${hidiveSignIns[slot]} session...`);
 		const recovery = await this.runRecovery(async () => {
 			const recovered = await this.recoverSession();
 			if (owner !== this.accountClient) return 'failed';
@@ -2398,10 +2400,7 @@ export default class Hidive implements ServiceClass {
 
 		let chosenVideoQuality = options.q === 0 ? videos.length : options.q;
 		if (chosenVideoQuality > videos.length) {
-			if (pass?.role !== 'audio')
-				console.warn(
-					`The requested quality of ${options.q} is greater than the maximum ${videos.length}.\n[WARN] Therefor the maximum will be capped at ${videos.length}.`
-				);
+			if (videoEnabled) console.warn(`The requested quality of ${options.q} is greater than the maximum ${videos.length}. Using the maximum.`);
 			chosenVideoQuality = videos.length;
 		}
 		chosenVideoQuality--;
@@ -2409,9 +2408,6 @@ export default class Hidive implements ServiceClass {
 		const chosenVideoSegments = videos[chosenVideoQuality];
 
 		console.info(`Servers available:\n\t${streamServers.join('\n\t')}`);
-		if (pass?.role !== 'audio') console.info(`Available Video Qualities:\n\t${videos.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
-		if (pass?.role !== 'video') console.info(`Available Audio Qualities:\n\t${audios.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
-
 		if (chosenVideoSegments)
 			variables.push(
 				{
@@ -2427,11 +2423,21 @@ export default class Hidive implements ServiceClass {
 			);
 
 		const chosenAudios = audioEnabled ? pickHidiveDubs(audios, options) : [];
+		if (pass?.role !== 'audio')
+			console.info(
+				`Available Video Qualities:\n\t${videos
+					.map((a, ind) => `[${ind + 1}] ${a.resolutionText}${videoEnabled && chosenAudios && a === chosenVideoSegments ? ' <-- Selected' : ''}`)
+					.join('\n\t')}`
+			);
+		if (pass?.role !== 'video')
+			console.info(
+				`Available Audio Qualities:\n\t${audios.map((a, ind) => `[${ind + 1}] ${a.resolutionText}${chosenAudios?.includes(a) ? ' <-- Selected' : ''}`).join('\n\t')}`
+			);
 		if (!chosenAudios) return undefined;
 		const requestedLanguage = langsData.languages.find((lang) => lang.code === options.dubLang?.[0]);
 		const videoLanguage = chosenAudios[0]?.language ?? requestedLanguage ?? audios[0]?.language ?? langsData.findLang('und');
 		const qualityLines = [];
-		if (pass?.role !== 'audio') qualityLines.push(`Video: ${chosenVideoSegments.resolutionText}`);
+		if (videoEnabled && chosenVideoSegments) qualityLines.push(`Video: ${chosenVideoSegments.resolutionText}`);
 		if (pass?.role !== 'video' && chosenAudios.length) qualityLines.push(`Audio: ${chosenAudios[0].resolutionText}`);
 		console.info(`Selected quality: \n\t${qualityLines.join('\n\t')}\n\tServer: ${selectedServer}`);
 		if (pass?.role !== 'video') console.info(`Selected (Available) Audio Languages: ${chosenAudios.map((a) => a.language.name).join(', ')}`);

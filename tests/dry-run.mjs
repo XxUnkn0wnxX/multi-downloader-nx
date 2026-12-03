@@ -506,6 +506,8 @@ try {
 		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dlsubs: ['all'], fontName: 'Fixture Sans', partsize: 4 }));
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
+		assert(logs.some(([, line]) => line === 'Available Video Qualities:\n\t[1] 640x360 (900 kb/s)\n\t[2] 1280x720 (3200 kb/s) <-- Selected'));
+		assert(logs.some(([, line]) => line === 'Available Audio Qualities:\n\t[1] 128 kb/s <-- Selected\n\t[2] 192 kb/s <-- Selected'));
 		const userLine = logs.findIndex(([, line]) => line === 'USER: fixture@example.invalid');
 		const manifestLine = logs.findIndex(([, line]) => line.startsWith('DASH manifest URL:'));
 		assert(userLine >= 0 && userLine < manifestLine);
@@ -545,6 +547,54 @@ try {
 		}
 		assert(logs.some(([, line]) => line === `DASH manifest URL: ${playback.dash[0].url}`));
 		assert.deepEqual(effects, { bin: 0, cdm: 0, download: 0, mux: 0, archive: 0, path: 0, files: 0 });
+	});
+
+	await test('HIDIVE quality tables mark only the enabled selected tracks for explicit, capped and disabled choices', async () => {
+		const service = loadHidive();
+		const audioChoices = globalThis.structuredClone(hidiveManifest);
+		audioChoices.cdn.audio.push({
+			bandwidth: 384000,
+			language: { code: 'fra', name: 'French' },
+			segments: [{ uri: 'https://audio.example/fra/high.m4s', map: { uri: 'https://audio.example/fra/high-init.mp4' } }]
+		});
+		const tables = async (overrides) => {
+			logs.length = 0;
+			await service.downloadMPD(audioChoices, [], selectedHidiveEpisode(), hidiveOptions(overrides));
+			return logs.map(([, line]) => line).filter((line) => line.startsWith('Available Video Qualities:') || line.startsWith('Available Audio Qualities:'));
+		};
+
+		assert.deepEqual(await tables({ q: 1, dubLang: ['fra'] }), [
+			'Available Video Qualities:\n\t[1] 640x360 (900 kb/s) <-- Selected\n\t[2] 1280x720 (3200 kb/s)',
+			'Available Audio Qualities:\n\t[1] 128 kb/s\n\t[2] 192 kb/s <-- Selected\n\t[3] 384 kb/s'
+		]);
+		assert.deepEqual(await tables({ q: 99 }), [
+			'Available Video Qualities:\n\t[1] 640x360 (900 kb/s)\n\t[2] 1280x720 (3200 kb/s) <-- Selected',
+			'Available Audio Qualities:\n\t[1] 128 kb/s <-- Selected\n\t[2] 192 kb/s\n\t[3] 384 kb/s <-- Selected'
+		]);
+		assert.deepEqual(await tables({ novids: true }), [
+			'Available Video Qualities:\n\t[1] 640x360 (900 kb/s)\n\t[2] 1280x720 (3200 kb/s)',
+			'Available Audio Qualities:\n\t[1] 128 kb/s <-- Selected\n\t[2] 192 kb/s\n\t[3] 384 kb/s <-- Selected'
+		]);
+		assert.deepEqual(await tables({ noaudio: true }), [
+			'Available Video Qualities:\n\t[1] 640x360 (900 kb/s)\n\t[2] 1280x720 (3200 kb/s) <-- Selected',
+			'Available Audio Qualities:\n\t[1] 128 kb/s\n\t[2] 192 kb/s\n\t[3] 384 kb/s'
+		]);
+		logs.length = 0;
+		await service.downloadMPD(audioChoices, [], selectedHidiveEpisode(), hidiveOptions({ q: 99, novids: true }));
+		assert(!logs.some(([, line]) => line.includes('requested quality of 99')));
+
+		logs.length = 0;
+		assert.equal(await service.downloadMPD(audioChoices, [], selectedHidiveEpisode(), hidiveOptions({ dubLang: ['pol'] })), undefined);
+		assert(logs.some(([, line]) => line === 'Selected audio languages were not found: Polish'));
+		assert(logs.some(([, line]) => line.startsWith('Available Audio Qualities:')));
+		assert(!logs.some(([, line]) => line.includes(' <-- Selected')));
+		assert(!logs.some(([, line]) => line.startsWith('Total parts in ')));
+
+		logs.length = 0;
+		await service.downloadMPD({ cdn: { video: [], audio: hidiveManifest.cdn.audio } }, [], selectedHidiveEpisode(), hidiveOptions({ novids: true }));
+		assert(!logs.some(([, line]) => line.includes('Video: undefined')));
+		assert(!logs.some(([, line]) => line.startsWith('Available Video Qualities:') && line.includes(' <-- Selected')));
+		assert(logs.some(([, line]) => line === 'Available Audio Qualities:\n\t[1] 128 kb/s <-- Selected\n\t[2] 192 kb/s <-- Selected'));
 	});
 
 	await test('HIDIVE single-episode route returns preview before mux and archive', async () => {
@@ -919,6 +969,11 @@ try {
 				})
 			);
 			assert.equal(Boolean(result.isOk), ['preview', 'complete', 'compatible dubs'].includes(scenario));
+			if (scenario === 'preview') assert(!logs.some(([, line]) => line.startsWith('Available Video Qualities:') || line.startsWith('Available Audio Qualities:')));
+			if (scenario === 'complete') {
+				assert(logs.some(([, line]) => line === 'Available Video Qualities:\n\t[1] 1280x720 (3200 kb/s) <-- Selected'));
+				assert(logs.some(([, line]) => line.startsWith('Available Audio Qualities:') && line.includes(' <-- Selected')));
+			}
 			const expected = {
 				preview: ['episode policy'],
 				complete: ['episode policy', 'acquire fra', 'offline license fra', 'video', 'audio', 'DOWNLOADED', 'DELETED', 'archive'],

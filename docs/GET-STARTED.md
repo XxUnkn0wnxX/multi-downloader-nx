@@ -401,6 +401,8 @@ Search by title and copy the number after `S.` for the season you want. For exam
 ./aniDL --service hidive -s SEASON_ID -e 1 --dubLang eng
 ```
 
+In both the preview and the download, the quality lists mark the chosen video and each requested dub’s audio rendition with `<-- Selected`.
+
 Use `--srz` with the series ID marked `Z.` to list the series. Use `-e` with the numeric ID from an `E.` result to select the episode directly. If HIDIVE can only verify part of a season list, the search marks it as incomplete and keeps the original result.
 
 To narrow a search, pass `--search-type series` for shows and their seasons or `--search-type video` for episodes and movies. HIDIVE also accepts `playlist` and `live_event`. The default is `all`. Set `search-type` under `hidive:` to save a preference, or pass `--search-type all` to search every category once.
