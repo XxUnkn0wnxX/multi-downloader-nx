@@ -22,11 +22,11 @@ if (!address || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9]{64}$/.test(address) |
 			isolated.setPermissionCheckHandler(() => false);
 			isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed(details.url) }));
 			win = new BrowserWindow({
-				title: 'AniDL · HIDIVE sign-in',
+				title: 'Hidive (AniDL) API Login',
 				width: 480,
 				height: 520,
 				autoHideMenuBar: true,
-				webPreferences: { session: isolated, javascript: false, sandbox: true, nodeIntegration: false, contextIsolation: true, devTools: false }
+				webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, devTools: false }
 			});
 			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			win.webContents.on('will-navigate', (event, url) => {

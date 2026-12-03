@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -55,10 +56,11 @@ function windowFixture(authenticate) {
 				}
 			},
 			BrowserWindow: class extends EventEmitter {
-				constructor({ webPreferences: prefs }) {
+				constructor({ title, webPreferences: prefs }) {
 					super();
+					assert.equal(title, 'Hidive (AniDL) API Login');
 					assert(prefs.sandbox && prefs.contextIsolation);
-					assert(!prefs.javascript && !prefs.devTools && !prefs.nodeIntegration);
+					assert(prefs.javascript !== false && !prefs.devTools && !prefs.nodeIntegration);
 					contents = new EventEmitter();
 					contents.setWindowOpenHandler = (check) => assert.equal(check().action, 'deny');
 					this.webContents = contents;
@@ -143,7 +145,46 @@ await flow.ready;
 flow.checkNavigation();
 const form = await globalThis.fetch(flow.page);
 assert.match(form.headers.get('cache-control'), /no-store/);
-assert.match(await form.text(), /name="password" type="password" required/);
+const html = await form.text();
+assert.match(html, /<title>Hidive \(AniDL\) API Login<\/title>/);
+assert.match(
+	html,
+	/<div class="password-field">\s*<input[^>]*name="password" type="password" required[^>]*>\s*<button[^>]*type="button"[^>]*aria-controls="password"[^>]*aria-pressed="false"/
+);
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+assert.equal(scripts.length, 1);
+const script = scripts[0][1];
+assert.equal(
+	form.headers
+		.get('content-security-policy')
+		.split('; ')
+		.find((rule) => rule.startsWith('script-src')),
+	"script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'"
+);
+const field = { type: 'password', value: credentials.password, form: new globalThis.EventTarget() };
+const toggle = Object.assign(new globalThis.EventTarget(), {
+	hidden: true,
+	setAttribute(name, value) {
+		this[name] = value;
+	}
+});
+const window = new globalThis.EventTarget();
+vm.runInNewContext(script, { document: { getElementById: (id) => ({ password: field, visibility: toggle })[id] }, window });
+assert.equal(toggle.hidden, false);
+for (const [event, target, expected] of [
+	['click', toggle, true],
+	['click', toggle, false],
+	['click', toggle, true],
+	['submit', field.form, false],
+	['click', toggle, true],
+	['pageshow', window, false]
+]) {
+	target.dispatchEvent(new globalThis.Event(event));
+	assert.equal(field.type, expected ? 'text' : 'password');
+	assert.equal(field.value, credentials.password);
+	assert.equal(toggle['aria-pressed'], String(expected));
+	assert.equal(toggle.title, expected ? 'Hide password' : 'Show password');
+}
 assert.equal((await flow.post(credentials, 'https://example.invalid')).status, 403);
 assert.equal((await flow.post({ username: '', password: 'fixture' })).status, 400);
 assert.equal((await globalThis.fetch(flow.page + '/complete')).status, 404);
@@ -152,6 +193,7 @@ const rejected = await flow.post(credentials);
 assert.equal(rejected.status, 303);
 const retry = await (await globalThis.fetch(new URL(rejected.headers.get('location'), flow.page))).text();
 assert.match(retry, /Sign-in failed/);
+assert.match(retry, /name="password" type="password" required/);
 assert(!retry.includes(credentials.password) && !retry.includes(credentials.username));
 const submission = flow.post(credentials);
 await waiting;

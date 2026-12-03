@@ -710,7 +710,7 @@ Use `--service hidive` before these options. For the full help on your computer,
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --device api` | `string` | `No` | `—` | `—` |
 
-Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
+Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

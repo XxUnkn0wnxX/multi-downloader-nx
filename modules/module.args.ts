@@ -78,7 +78,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			hidive: {
 				usage: 'api',
 				description:
-					'Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.'
+					'Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This uses the same sign-in and renewal as `--auth`. Add `--dry-run` to preview without opening the window or contacting HIDIVE.'
 			}
 		},
 		describe: 'Crunchyroll sign-in: --device androidtv, --device android or --device web. Use --dry-run to preview.',

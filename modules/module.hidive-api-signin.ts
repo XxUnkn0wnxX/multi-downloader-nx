@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -9,18 +9,63 @@ import { join } from 'node:path';
 import type { AuthData } from '../@types/messageHandler';
 import { phoneWindowEnvironment, phoneWindowPath, resolvePhoneRuntime } from './module.crunchy-phone-runtime';
 
+const visibilityScript = `
+const password = document.getElementById('password');
+const toggle = document.getElementById('visibility');
+function showPassword(show) {
+	password.type = show ? 'text' : 'password';
+	toggle.setAttribute('aria-pressed', String(show));
+	toggle.title = show ? 'Hide password' : 'Show password';
+}
+toggle.addEventListener('click', () => showPassword(password.type === 'password'));
+password.form.addEventListener('submit', () => showPassword(false));
+window.addEventListener('pageshow', () => showPassword(false));
+toggle.hidden = false;
+`;
+// Allow only the shipped visibility control to run inside the form.
+const scriptHash = createHash('sha256').update(visibilityScript).digest('base64');
+
 const signInForm = (failed: boolean) => `<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AniDL · HIDIVE sign-in</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hidive (AniDL) API Login</title>
 <style>
-:root{font:16px system-ui,sans-serif;color-scheme:light dark}body{margin:0 auto;max-width:25rem;padding:2rem}
-h1{font-size:1.6rem;margin:0 0 .5rem}p{margin:0 0 1.4rem}label{display:block;margin:.9rem 0 .35rem}
-input,button{box-sizing:border-box;width:100%;font:inherit;border:1px solid GrayText;border-radius:5px;padding:.65rem}
-button{margin-top:1.4rem;background:#1855a0;color:white;font-weight:600;cursor:pointer}
-</style><main><h1>HIDIVE API sign-in</h1><p>AniDL will sign in to HIDIVE and save your account session.</p>
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #eff4fa; background: #14171c; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 29rem; margin: auto; padding: 2.25rem clamp(1rem, 7vw, 2.25rem); }
+h1 { margin: 0 0 .45rem; font-size: 1.6rem; line-height: 1.2; }
+p { color: #bdc6d0; margin: 0 0 1.75rem; }
+[role=alert] { color: #ffb8b2; margin-bottom: 1rem; }
+label { display: block; font-weight: 600; margin: 1.15rem 0 .4rem; }
+input, button { font: inherit; }
+input { width: 100%; height: 3.25rem; padding: 0 .95rem; border: 1px solid #838383; border-radius: .2rem; color: #fff; background: #373739; }
+:focus-visible { outline: 2px solid #ddd; outline-offset: -2px; }
+.password-field { display: flex; align-items: stretch; background: #373739; border: 1px solid #838383; border-radius: .2rem; }
+#password { flex: 1; min-width: 0; height: calc(3.25rem - 2px); border: 0; border-radius: .15rem 0 0 .15rem; background: transparent; }
+button { cursor: pointer; }
+#visibility { flex: 0 0 2.5rem; padding: 0; border: 0; border-inline-start: 1px solid #838383; border-radius: 0 .15rem .15rem 0; background: transparent; color: #ececec; }
+#visibility:not([hidden]) { display: grid; place-items: center; }
+#visibility:hover { color: #898787; }
+.eye { width: 1.55rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.eye-slash { display: none; }
+[aria-pressed=true] .eye-slash { display: inline; }
+.submit { width: 100%; margin-top: 1.5rem; padding: .7rem; border: 0; border-radius: .4rem; background: #54c9ef; color: #101820; font-weight: 700; }
+.submit:hover { background: #82dcf8; }
+</style></head><body><main><h1>Hidive (AniDL) API Login</h1><p>AniDL will save your HIDIVE session on this device.</p>
 ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason before trying again.</p>' : ''}
-<form method="post" autocomplete="off"><label for="username">Email or username</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
-<label for="password">Password</label><input id="password" name="password" type="password" required><button>Sign in</button></form></main></html>`;
+<form method="post" autocomplete="off">
+<label for="username">Email or username</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
+<label for="password">Password</label>
+<div class="password-field">
+	<input id="password" name="password" type="password" required spellcheck="false" autocapitalize="none" autocorrect="off">
+	<button id="visibility" type="button" aria-controls="password" aria-label="Show password" aria-pressed="false" title="Show password" hidden>
+		<svg class="eye" viewBox="0 0 26 18" aria-hidden="true" focusable="false">
+			<path d="M1.4 9Q13 -5.2 24.6 9Q13 23.2 1.4 9Z"/><circle cx="13" cy="9" r="4"/><path class="eye-slash" d="m3 1 20 16"/>
+		</svg>
+	</button>
+</div>
+<button type="submit" class="submit">Sign in</button></form></main>
+<script>${visibilityScript}</script></body></html>`;
 
 export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
 	const executable = await resolvePhoneRuntime('hidive');
@@ -37,7 +82,10 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 	const server = createServer(async (req, res) => {
 		res.setHeader('Cache-Control', 'no-store');
 		res.setHeader('Referrer-Policy', 'same-origin');
-		res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+		res.setHeader(
+			'Content-Security-Policy',
+			`default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
+		);
 		res.setHeader('X-Content-Type-Options', 'nosniff');
 		if ('http://' + req.headers.host !== origin) return res.writeHead(404).end();
 		if (saved && req.method === 'GET' && req.url === path + '/complete') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('Sign-in complete.');
