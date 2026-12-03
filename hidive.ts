@@ -9,7 +9,7 @@ import { displayVersion } from './modules/module.fork-display';
 import { printAccountDetails } from './modules/module.account-display';
 
 // plugins
-import { console } from './modules/log';
+import { console, setOutputClearHook } from './modules/log';
 import { WorkingIndicator } from './modules/module.working-indicator';
 import { hidiveRateScopes, hidiveRateScope, savedRateWait, remainingRateWait, readRateLimit, observeRateLimit } from './modules/module.account-rate-limits';
 import { rateLimitNotice } from './modules/module.http-rate-limit';
@@ -511,6 +511,14 @@ export default class Hidive implements ServiceClass {
 		const controller = new AbortController();
 		const { signal } = controller;
 		const cancel = () => controller.abort();
+		const inPlace = !!process.stdout.isTTY && process.env.TERM !== 'dumb';
+		let countdownVisible = false;
+		const clearCountdown = () => {
+			if (!countdownVisible) return;
+			process.stdout.write('\r\x1b[2K');
+			countdownVisible = false;
+		};
+		if (inPlace) setOutputClearHook(clearCountdown);
 		process.once('SIGINT', cancel);
 		process.once('SIGTERM', cancel);
 		try {
@@ -528,9 +536,12 @@ export default class Hidive implements ServiceClass {
 				redeem: (pin, anchor, signal) => candidate.apiReqOnce(tvPinRedeemPath, { anchor, pin }, 'none', 'POST', undefined, signal),
 				subscribeKey: api.hd_androidtv_subscribeKey,
 				log: (message) => console.info(message),
-				write: (message) => process.stdout.write(message),
+				write: (message) => {
+					countdownVisible = inPlace && message.startsWith('\r');
+					process.stdout.write(message);
+				},
 				open: (url) => Helper.openBrowser(url, signal),
-				inPlace: !this.debug && !!process.stdout.isTTY,
+				inPlace,
 				signal,
 				dryRun
 			});
@@ -545,6 +556,8 @@ export default class Hidive implements ServiceClass {
 			console.error(signal.aborted ? 'HIDIVE Android TV sign-in cancelled.' : 'HIDIVE Android TV sign-in could not be completed.');
 			return false;
 		} finally {
+			if (inPlace) setOutputClearHook(undefined);
+			clearCountdown();
 			process.off('SIGINT', cancel);
 			process.off('SIGTERM', cancel);
 		}

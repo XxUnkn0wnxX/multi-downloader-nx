@@ -39,6 +39,7 @@ function approvalDelay(message: unknown): number | undefined {
 export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<string, unknown> | 'dry-run' | undefined> {
 	const { log, write } = options;
 	const countdown = deviceCountdownOutput(options.inPlace, log, write);
+	const report = deviceCountdownOutput(false, log, write);
 	const lifetime = options.lifetime ?? pinLifetime;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let lifetimeSignal: AbortSignal | undefined;
@@ -59,8 +60,7 @@ export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<
 		const show = () => showDeviceCode(activationUrl, data.pin, log, true, (line) => write(line + '\n'));
 		if (options.dryRun) {
 			show();
-			countdown(Math.ceil(lifetime / 1000), 'waiting');
-			if (options.inPlace) countdown(undefined);
+			report(Math.ceil(lifetime / 1000), 'waiting');
 			return 'dry-run';
 		}
 		deadline = Date.now() + lifetime;
@@ -97,7 +97,7 @@ export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<
 				show();
 				codeShown = true;
 				countdown(secondsLeft(), 'waiting');
-				timer = setInterval(() => countdown(secondsLeft(), 'waiting'), 1000);
+				if (options.inPlace) timer = setInterval(() => countdown(secondsLeft(), 'waiting'), 1000);
 				options.open(activationUrl);
 			}
 			for (const event of packet.m) {
@@ -106,6 +106,7 @@ export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<
 				if (wait === undefined || wait >= deadline - Date.now()) continue;
 				await delay(wait, undefined, { signal });
 				signal.throwIfAborted();
+				clearInterval(timer);
 				const redeemed = await options.redeem(data.pin, data.anchor, signal).catch((): Result => ({ ok: false }));
 				signal.throwIfAborted();
 				if (!redeemed.ok || !redeemed.res) throw new Error('HIDIVE did not accept the Android TV PIN redemption.');
@@ -115,7 +116,7 @@ export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<
 				const valid = (value: unknown) => typeof value === 'string' && /^[!-~]{1,16384}$/.test(value);
 				if (tokens?.error != null || account?.error != null || !valid(account?.authorisationToken) || !valid(account?.refreshToken))
 					throw new Error('HIDIVE returned an invalid Android TV token response.');
-				countdown(secondsLeft(), 'approved');
+				report(secondsLeft(), 'approved');
 				return tokens;
 			}
 			const spacing = 250 - (Date.now() - started);
@@ -123,15 +124,14 @@ export async function requestHidiveTvPin(options: TvPinOptions): Promise<Record<
 		}
 	} catch (error) {
 		if (lifetimeSignal?.aborted) {
-			if (codeShown) countdown(0, 'timed-out');
+			if (codeShown) report(0, 'timed-out');
 			log('HIDIVE Android TV PIN expired. Request a new code with --device androidtv.');
 		} else if (options.signal.aborted) log('HIDIVE Android TV sign-in cancelled.');
 		else {
-			if (codeShown) countdown(secondsLeft(), 'error');
+			if (codeShown) report(secondsLeft(), 'error');
 			log(error instanceof Error ? error.message : 'HIDIVE Android TV sign-in failed.');
 		}
 	} finally {
 		clearInterval(timer);
-		if (codeShown) countdown(undefined);
 	}
 }

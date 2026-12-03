@@ -74,6 +74,10 @@ if (home) {
 	os.userInfo = () => ({ homedir: home });
 	net.Socket.prototype.connect = () => assert.fail('Unexpected network in TV fixture');
 	const [mode, ...args] = JSON.parse(process.env.ANIDL_TV_CASE);
+	if (mode === 'tty-debug') {
+		Object.defineProperty(process.stdout, 'isTTY', { value: true });
+		process.env.TERM = 'xterm-256color';
+	}
 	process.argv = [process.execPath, path.join(source, `index.${ext}`), '--service', 'hidive', ...args];
 	const trace = (line) => fs.appendFileSync(path.join(home, 'trace'), line + '\n');
 	const Helper = load('modules/module.helper').default;
@@ -101,6 +105,7 @@ if (home) {
 				subscribed = true;
 				return packet();
 			}
+			if (mode === 'approved' || mode === 'tty-debug') await delay(1100);
 			return packet(event({ redeemInMillis: 1 }, 'unrelated'), event('{"status":"connected"}'), event('{"redeemInMillis":"1"}'), event({ redeemInMillis: 1 }));
 		}
 		const endpoint = url.pathname.slice(4);
@@ -126,6 +131,7 @@ if (home) {
 					return ok({ pin, anchor });
 				}
 				assert.deepEqual(JSON.parse(options.body), { pin, anchor });
+				if (mode === 'tty-debug') load('modules/log').console.debug('Fixture redemption request');
 				if (mode === 'bad-redeem') return ok({});
 				return ok({ authorisationToken: jwt('redeemed'), refreshToken: refresh, deviceId: device });
 			}
@@ -245,6 +251,14 @@ if (home) {
 			].join('\n')
 		);
 		assert.match(signed.output, /Approved\)[\s\S]*Auth complete!/);
+		assert.equal(signed.output.match(/\(Waiting for approval\)/g)?.length, 1);
+		assert(!signed.output.includes('\r\x1b[2K'));
+		const interactive = run('tty-debug', [...tv, '--debug']);
+		const frames = interactive.output.split('\r\x1b[2K').slice(1);
+		const waiting = frames.map((frame) => /^Expires in (\d+) seconds\. \(Waiting for approval\)$/.exec(frame)).filter(Boolean);
+		assert(waiting.length >= 2);
+		assert(Number(waiting[0][1]) > Number(waiting.at(-1)[1]));
+		assert(frames.some((frame) => frame.startsWith('[DEBUG] ') && /\n\[DEBUG\] Fixture redemption request\nExpires in \d+ seconds\. \(Approved\)/.test(frame)));
 		const saved = readStore(dir);
 		assert.equal(saved.active, 'androidtv');
 		assert.deepEqual({ ...saved.sessions, androidtv: undefined }, { ...legacy, androidtv: undefined });
