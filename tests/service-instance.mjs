@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { execFileSync, fork } from 'node:child_process';
 import output from 'node:console';
 import { once } from 'node:events';
@@ -10,14 +11,14 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(import.meta.url);
-const [directory, service, sharedData] = process.argv.slice(2);
+const [directory, service, sharedData, ...cliArgs] = process.argv.slice(2);
 if (directory) {
 	// Keep the real account's AniDL state out of the fixture.
 	os.userInfo = () => ({ homedir: directory });
 	if (sharedData) {
 		process.env.contentDirectory = sharedData;
 		process.env.isGUI = 'false';
-		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', '--addArchive', '-s', '1234'];
+		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
 		await import('../index.ts');
 	} else {
 		const require = createRequire(import.meta.url);
@@ -119,6 +120,19 @@ if (directory) {
 		const archive = JSON.parse(fs.readFileSync(path.join(data, 'config', 'archive.json'), 'utf8'));
 		assert.deepEqual(archive.crunchy.s, [{ id: '1234', already: [] }]);
 		assert.deepEqual(archive.hidive.s, [{ id: '1234', already: [] }]);
+		for (const selection of [['-e', '55'], ['--downloadArchive']]) {
+			const child = fork(script, [profile, 'hidive', data, '--dry-run', '--astream', 'web', ...selection], {
+				execArgv: ['--import', 'tsx'],
+				stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+			});
+			children.push(child);
+			const output = [];
+			child.stdout.on('data', (chunk) => output.push(chunk));
+			child.stderr.on('data', (chunk) => output.push(chunk));
+			assert.deepEqual(await once(child, 'exit'), [1, null]);
+			assert.match(Buffer.concat(output).toString(), /No usable saved HIDIVE web sign-in/);
+			assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'config', 'archive.json'), 'utf8')), archive);
+		}
 		output.log('Service instance cross-process checks passed');
 	} finally {
 		await Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => stop(child, 'SIGKILL')));

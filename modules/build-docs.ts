@@ -60,6 +60,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 				const flag = (argument.name.length > 1 ? '--' : '-') + argument.name;
 				const provider = argument.service.find((name) => name === service);
 				const serviceDoc = provider && provider !== 'all' ? argument.serviceDocs?.[provider] : undefined;
+				const choices = serviceDoc?.choices ?? argument.choices;
 				const usage = [service ? `--service ${service}` : '', flag, serviceDoc?.usage ?? argument.usage].filter(Boolean).join(' ');
 				const columns = [
 					'**Service**',
@@ -67,13 +68,14 @@ const renderOptions = (options: typeof args, service?: string) => {
 					'**Type**',
 					'**Required**',
 					'**Alias**',
-					...(argument.choices ? ['**Choices**'] : []),
+					...(choices ? ['**Choices**'] : []),
 					...(argument.default !== undefined ? ['**Default**'] : []),
 					'**cli-default Entry**'
 				];
 				const separator = columns.map(() => '---');
 				const defaultValue =
-					argument.default === undefined
+					serviceDoc?.defaultLabel ??
+					(argument.default === undefined
 						? undefined
 						: typeof argument.default === 'object'
 							? Array.isArray(argument.default)
@@ -81,20 +83,21 @@ const renderOptions = (options: typeof args, service?: string) => {
 								: (argument.default as any).default === undefined
 									? (argument.defaultLabel ?? 'undefined')
 									: (argument.default as any).default
-							: argument.default;
+							: argument.default);
 				let configEntry = '`—`';
 				if (typeof argument.default === 'object' && !Array.isArray(argument.default)) {
 					const key = argument.default.name || argument.name;
 					const keys = argument.alias && argument.alias !== key ? [key, argument.alias] : [key];
 					configEntry = keys.map((key) => `\`${key}: \``).join(' or ');
 				}
+				if (serviceDoc?.configKey) configEntry = '`' + serviceDoc.configKey + ': `';
 				const cells = [
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
 					`\`${argument.type}\``,
 					`\`${argument.demandOption ? 'Yes' : 'No'}\``,
 					`\`${(argument.alias ? `${argument.alias.length > 1 ? '--' : '-'}${argument.alias}` : undefined) ?? '—'}\``,
-					...(argument.choices ? [`[${argument.choices.map((choice) => `\`${choice || "''"}\``).join(', ')}]`] : []),
+					...(choices ? [`[${choices.map((choice) => `\`${choice || "''"}\``).join(', ')}]`] : []),
 					...(argument.default !== undefined ? [`\`${defaultValue}\``] : []),
 					configEntry
 				];

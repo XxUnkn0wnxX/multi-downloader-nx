@@ -110,25 +110,41 @@ class HidiveHandler extends Base implements MessageHandler {
 		this.setDownloading(true);
 		console.debug(`Got download options: ${JSON.stringify(data)}`);
 		const _default = yargs.appArgv(this.hidive.cfg.cli, true);
-		const res = await this.hidive.selectSeries(parseInt(data.id), data.e, false, false);
-		if (!res.isOk || !res.showData) return this.alertError(new Error('Download failed upstream, check for additional logs'));
-
-		for (const ep of res.value) {
-			await this.hidive.downloadEpisode(ep, {
-				..._default,
-				callbackMaker: this.makeProgressHandler.bind(this),
-				dubLang: data.dubLang,
-				dlsubs: data.dlsubs,
-				fileName: data.fileName,
-				q: data.q,
-				force: 'y',
-				noaudio: data.noaudio,
-				novids: data.novids
-			});
+		const options = {
+			..._default,
+			vstream: this.hidive.cfg.cli.hidiveVstream,
+			astream: this.hidive.cfg.cli.hidiveAstream,
+			callbackMaker: this.makeProgressHandler.bind(this),
+			dubLang: data.dubLang,
+			dlsubs: data.dlsubs,
+			fileName: data.fileName,
+			q: data.q,
+			force: 'y',
+			noaudio: data.noaudio,
+			novids: data.novids
+		};
+		try {
+			const sessions = this.hidive.mediaSessions(options);
+			if (!sessions) {
+				this.setDownloadQueue(false);
+				return this.alertError(new Error('Unable to use the selected HIDIVE sign-ins.'));
+			}
+			const res = await sessions.primary.selectSeries(parseInt(data.id), data.e, false, false, sessions);
+			if (!res.isOk || !res.showData) {
+				this.setDownloadQueue(false);
+				return this.alertError(new Error('Download failed upstream, check for additional logs'));
+			}
+			for (const ep of res.value) {
+				if (!(await this.hidive.downloadEpisode(ep, { ...options }, sessions)).isOk) {
+					this.setDownloadQueue(false);
+					return this.alertError(new Error(`Unable to download HIDIVE episode ${ep.id}.`));
+				}
+			}
+		} finally {
+			this.sendMessage({ name: 'finish', data: undefined });
+			this.setDownloading(false);
+			this.onFinish();
 		}
-		this.sendMessage({ name: 'finish', data: undefined });
-		this.setDownloading(false);
-		this.onFinish();
 	}
 }
 

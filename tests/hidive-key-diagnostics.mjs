@@ -132,10 +132,13 @@ const season = '/v4/example';
 	);
 	assert.equal(f.requests[1].headers.Authorization, 'Bearer fixture-new-api');
 	assert.equal(f.requests[4].headers.Authorization, 'Bearer fixture-new-web');
-	assert(f.logs.includes('HIDIVE session: api'));
+	assert(f.logs.includes('Refreshing HIDIVE API session...'));
+	assert(f.logs.includes('API: Valid (refreshed)'));
 	assert(f.logs.includes('USER: one@example.invalid'));
 	assert(!f.logs.join(' ').includes('Fixture One') && !JSON.stringify(f.saves).includes('Fixture One'));
-	assert(f.logs.includes('HIDIVE session: web · Firefox on Linux'));
+	assert.deepEqual(f.logs.slice(f.logs.indexOf('API: Valid (refreshed)') + 1, f.logs.indexOf('Refreshing HIDIVE Web session...') + 1), ['', 'Refreshing HIDIVE Web session...']);
+	assert(f.logs.includes('Web: Valid (refreshed)'));
+	assert(!f.logs.some((line) => line.startsWith('HIDIVE session:')));
 	assert(f.logs.includes('USER: two@example.invalid'));
 	assert.deepEqual(
 		f.logs.filter((line) => line.includes('Your Country:')),
@@ -164,8 +167,9 @@ const season = '/v4/example';
 	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
 	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'web', sessions: { api, web } });
 	assert.equal(await f.service.cli(), false);
-	assert.deepEqual(paths(f), [refresh, init, '/v2/user/profile', '/v2/user/address']);
-	assert(f.logs.includes('Your Country: GB'));
+	assert.deepEqual(paths(f), [refresh]);
+	assert(f.logs.includes('API: Unverified (refresh returned HTTP 429)'));
+	assert(f.logs.includes('Web: Unverified (skipped after HTTP 429)'));
 	assert(!f.logs.some((line) => line.includes('abv4') || line.includes('USER:')));
 }
 {
@@ -176,6 +180,50 @@ const season = '/v4/example';
 	assert(f.logs.includes('USER: new@example.invalid'));
 	assert(f.logs.includes('Your Country: AU'));
 	assert.deepEqual(Object.keys(f.saves[0].account_info).sort(), ['country', 'email']);
+}
+for (const type of ['api', 'web']) {
+	const token = {
+		auth_type: type,
+		authorisationToken: 'fixture-active-token',
+		refreshToken: 'fixture-active-refresh',
+		...(type === 'web' && { web_auth_profile: { deviceType: 'Chrome on Windows', userAgent: 'fixture-browser' } })
+	};
+	const body = { authorisationToken: 'fixture-refreshed-token' };
+	const f = fixture(
+		key,
+		[success(type === 'web' ? { authentication: body } : body), success({ contactEmail: 'viewer@example.invalid' }), success([{ default: true, countryCode: 'AU' }])],
+		token
+	);
+	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
+	f.service.debug = false;
+	assert.equal(await f.service.cli(), false);
+	assert.deepEqual(paths(f), [type === 'web' ? init : refresh, '/v2/user/profile', '/v2/user/address']);
+	assert(f.logs.includes((type === 'web' ? 'Web' : 'API') + ': Valid (refreshed)'));
+	assert(f.logs.some((line) => line.startsWith((type === 'web' ? 'API' : 'Web') + ': Not present')));
+	assert(f.logs.includes('USER: viewer@example.invalid'));
+	assert(!f.logs.some((line) => line.includes('HIDIVE session:')));
+}
+{
+	const f = fixture(key, []);
+	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = (strict) => {
+		assert.equal(strict, true);
+		throw Error('fixture-invalid');
+	};
+	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
+	assert.equal(await f.service.cli(), false);
+	assert(f.logs.includes('API: Unverified (cannot read saved sign-ins)') && f.logs.includes('Web: Unverified (cannot read saved sign-ins)'));
+	assert.equal(f.requests.length, 0);
+}
+for (const stage of ['profile', 'address']) {
+	const api = { authorisationToken: 'fixture-current', refreshToken: 'fixture-refresh' };
+	const web = { ...api, auth_type: 'web', web_auth_profile: { userAgent: 'fixture-web' } };
+	const f = fixture(key, [renewed(), ...(stage === 'address' ? [success({ contactEmail: 'viewer@example.invalid' })] : []), failure(429)], api);
+	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'web', sessions: { web, api } });
+	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
+	assert.equal(await f.service.cli(), false);
+	assert(f.logs.includes('API: Unverified (account details returned HTTP 429)'));
+	assert(f.logs.includes('Web: Unverified (skipped after HTTP 429)'));
+	assert(!paths(f).includes(init));
 }
 for (const missing of [undefined, '', '  ']) {
 	const f = fixture(missing, []);
@@ -344,7 +392,7 @@ for (const token of [
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, false);
 	assert.equal(f.requests.length, 0);
 	assert.equal(f.saves.length, 0);
-	assert(f.logs.every((line) => line.includes('--service hidive --auth')));
+	assert(f.logs.every((line) => (token.auth_type === 'web' ? line === 'HIDIVE web sign-in required.' : line.includes('--service hidive --auth'))));
 }
 {
 	const claim = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');

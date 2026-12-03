@@ -542,6 +542,26 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	assert.throws(() => command.parse(['node', 'aniDL', '--service', 'crunchy', old]), /unknown option/);
 }
 
+{
+	const hd = (input, cfg = {}) => parse(input, cfg, undefined, false, false, 'hidive');
+	const mixed = hd(['--vstream', 'web', '--astream', 'api']);
+	assert.deepEqual([mixed.vstream, mixed.astream], ['web', 'api']);
+	const inverted = hd(['--vs', 'api', '--as', 'web']);
+	assert.deepEqual([inverted.vstream, inverted.astream], ['api', 'web']);
+	const inherited = hd([], { vs: 'android', astream: 'web' });
+	assert.deepEqual([inherited.vstream, inherited.astream], [undefined, undefined]);
+	const configured = hd(['--astream', 'web'], { hidiveVstream: 'api', hidiveAstream: 'api' });
+	assert.deepEqual([configured.vstream, configured.astream], ['api', 'web']);
+	assert.match(
+		throwsCliError(() => hd(['--vstream', 'androidtv']), /exit 1/),
+		/Allowed: web, api/
+	);
+	assert.match(
+		throwsCliError(() => parse(['--astream', 'api']), /exit 1/),
+		/Invalid value/
+	);
+	assert.throws(() => hd(['--cstream', 'web']), /unavailable with --service hidive/);
+}
 assert.equal(parse([], { vs: 'android' }).vstream, 'android');
 assert.equal(parse([], { as: 'web' }).astream, 'web');
 assert.equal(parse(['--server', '3']).x, 3);

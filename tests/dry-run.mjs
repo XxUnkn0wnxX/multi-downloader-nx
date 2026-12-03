@@ -362,10 +362,15 @@ try {
 			};
 			service.downloadEpisode = async (episode, options) => {
 				downloads.push({ episode, options });
-				return true;
+				return { isOk: true };
 			};
 			assert.equal(await service.cli(), undefined);
-			assert.deepEqual(selections, [[Number(seriesId), episodeId, undefined, undefined]], alias);
+			assert.deepEqual(
+				selections.map((args) => args.slice(0, 4)),
+				[[Number(seriesId), episodeId, undefined, undefined]],
+				alias
+			);
+			assert.equal(selections[0][4].primary, service);
 			assert.equal(downloads.length, 1);
 			assert.equal(downloads[0].episode, selectedEpisode);
 			assert.equal(downloads[0].options.e, episodeId);
@@ -689,6 +694,309 @@ try {
 			assert(result.isOk);
 			assert.equal(selected.jwtToken, originalTicket);
 			assert.deepEqual(stages, ['metadata', 'playback', 'manifest', 'quality', 'license', 'video', 'local decrypt', 'audio', 'local decrypt', 'subtitle']);
+		}
+	});
+
+	await test('HIDIVE uses each selected sign-in from episode lookup to transfer and archives only the completed episode', async () => {
+		for (const [vstream, astream, dryRun, fault] of [
+			['web', 'api', false],
+			['api', 'web', false],
+			['web', 'web', true],
+			['api', 'api', true],
+			['web', 'api', true],
+			['api', 'web', true, 'different account'],
+			['api', 'web', false, 'missing slot'],
+			['web', 'api', false, 'wrong episode'],
+			['api', 'web', false, 'audio failed']
+		]) {
+			const events = [];
+			const jwt = (sub, slot) => 'fixture.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.' + slot;
+			const saved = Object.fromEntries(
+				['api', 'web'].map((slot) => [
+					slot,
+					{
+						auth_type: slot,
+						authorisationToken: jwt(fault === 'different account' && slot === 'web' ? 'other' : 'same', slot),
+						refreshToken: 'fixture-refresh-' + slot,
+						account_info: { email: 'viewer@example.invalid', country: 'AU' },
+						...(slot === 'web' && { web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on Linux' } })
+					}
+				])
+			);
+			const ua = (slot) => (slot === 'web' ? 'fixture-firefox' : 'undici');
+			const cdn = (slot) => 'https://' + slot + '.example.invalid';
+			const episode = selectedHidiveEpisode();
+			episode.episodeInformation.season = 10;
+			const service = loadHidive(undefined, true, {}, () => events.push('archive'), {
+				'./modules/module.cfg-loader': {
+					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', shaka: 'fixture' }, dir: { content: tmp } }),
+					loadNewHDToken: (slot = 'api') => (fault === 'missing slot' && slot === 'web' ? {} : saved[slot])
+				},
+				'./modules/module.fetch': {
+					Req: class {
+						async getData(url, { headers }) {
+							const slot = headers['User-Agent'] === 'undici' ? 'api' : 'web';
+							assert.equal(headers['User-Agent'], ua(slot));
+							if (url.startsWith('https://api.hidive.test/')) {
+								assert.equal(headers.Authorization, 'Bearer ' + saved[slot].authorisationToken);
+								if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
+								events.push('episode ' + slot);
+								return jsonResponse({
+									...episode,
+									id: fault === 'wrong episode' && slot === astream ? 99 : episode.id,
+									playerUrlCallback: cdn(slot) + '/callback'
+								});
+							}
+							assert.deepEqual({ ...headers }, { 'User-Agent': ua(slot) });
+							assert(url.startsWith(cdn(slot) + '/'));
+							if (url.endsWith('/callback'))
+								return jsonResponse({
+									dash: [
+										{
+											url: cdn(slot) + '/master.mpd',
+											drm: { jwtToken: 'fixture-ticket-' + slot },
+											subtitles: [{ format: 'vtt', language: 'fr-FR', url: cdn(slot) + '/sub.vtt' }]
+										}
+									]
+								});
+							if (url.endsWith('/master.mpd')) return textResponse(slot);
+							assert.equal(url, cdn(astream) + '/sub.vtt');
+							events.push('sub ' + slot);
+							return textResponse('WEBVTT');
+						}
+					}
+				},
+				'./modules/module.transform-mpd': {
+					parse: async (body, _lang, base, profile) => {
+						assert.equal(base, cdn(body) + '/');
+						assert.equal(profile.userAgent, ua(body));
+						events.push('manifest ' + body);
+						const manifest = globalThis.structuredClone(hidiveManifest);
+						for (const role of ['audio', 'video'])
+							for (const rendition of manifest.cdn[role]) {
+								rendition.pssh_wvd = 'fixture-' + body + '-' + role;
+								for (const seg of rendition.segments) {
+									seg.uri = cdn(body) + '/' + role + '/' + rendition.bandwidth;
+									seg.map.uri = seg.uri + '/init';
+								}
+							}
+						if (body === astream && vstream !== astream) manifest.cdn.video = [];
+						return manifest;
+					}
+				},
+				'./modules/cdm': {
+					canDecrypt: true,
+					cdm: 'widevine',
+					getKeysWVD: async (init, _url, headers) => {
+						const [, slot, role] = init.split('-');
+						assert.equal(slot, role === 'video' ? vstream : astream);
+						assert.equal(headers['User-Agent'], ua(slot));
+						assert.equal(headers.Authorization, 'Bearer fixture-ticket-' + slot);
+						events.push('license ' + slot);
+						return [{ kid: 'fixture-id', key: 'fixture-key-' + slot }];
+					}
+				},
+				'./modules/hls-download': {
+					__esModule: true,
+					default: class {
+						constructor(options) {
+							this.role = options.output.endsWith('video.enc.m4s') ? 'video' : 'audio';
+							const slot = this.role === 'video' ? vstream : astream;
+							assert.equal(options.userAgent, ua(slot));
+							assert(options.m3u8json.segments[0].uri.startsWith(cdn(slot) + '/' + this.role + '/'));
+							events.push(this.role + ' ' + slot);
+						}
+						async download() {
+							return { ok: this.role !== 'audio' || fault !== 'audio failed', parts: {} };
+						}
+					}
+				},
+				'./modules/module.helper': {
+					__esModule: true,
+					default: {
+						exec: (_name, _bin, args) => {
+							const role = args.includes('stream=video') ? 'video' : 'audio';
+							assert(args.includes('fixture-key-' + (role === 'video' ? vstream : astream)));
+							events.push('decrypt ' + role);
+							return { isOk: true };
+						}
+					}
+				},
+				'./modules/module.filename': { __esModule: true, default: (name) => [name] },
+				'./modules/module.langsData': { languages, subsFile: () => 'fixture.vtt' },
+				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, writeFileSync() {} }
+			});
+			service.constructor.prototype.muxStreams = async (files) => {
+				assert.deepEqual(
+					Array.from(files, (f) => f.type),
+					['Video', 'Audio', 'Subtitle']
+				);
+				events.push('mux');
+				return true;
+			};
+			const options = hidiveOptions({ vstream, astream, dryRun, dubLang: ['fra'], dlsubs: ['fr'], noASSConv: true });
+			const result = vstream === 'web' ? await service.downloadEpisode(episode, options) : await service.downloadSingleEpisode(55, options);
+			assert.equal(!!result.isOk, !fault);
+			if (fault === 'different account' || fault === 'missing slot') {
+				assert.deepEqual(events, []);
+				continue;
+			}
+			const slots = [...new Set([vstream, astream])];
+			assert.deepEqual(
+				events.filter((x) => x.startsWith('episode ')),
+				slots.map((x) => 'episode ' + x)
+			);
+			if (fault === 'wrong episode') {
+				assert(!events.some((x) => x.startsWith('license') || x === 'archive'));
+				continue;
+			}
+			assert.deepEqual(
+				events.filter((x) => x.startsWith('manifest ')),
+				slots.map((x) => 'manifest ' + x)
+			);
+			if (dryRun) {
+				assert(!events.some((x) => /^(license|video|audio|sub |decrypt|archive|mux)/.test(x)));
+				assert(logs.some(([, line]) => line.includes('Video first media segment URL: ' + cdn(vstream) + '/video/3200000')));
+				assert(logs.some(([, line]) => line.includes('Audio first media segment URL (French): ' + cdn(astream) + '/audio/192000')));
+				assert(logs.some(([, line]) => line.includes(cdn(astream) + '/sub.vtt')));
+			} else if (fault) {
+				assert(!events.includes('mux') && !events.includes('archive'));
+			} else
+				assert.deepEqual(events.slice(4), [
+					'license ' + vstream,
+					'video ' + vstream,
+					'decrypt video',
+					'license ' + astream,
+					'audio ' + astream,
+					'decrypt audio',
+					'sub ' + astream,
+					'mux',
+					'archive'
+				]);
+		}
+	});
+
+	await test('HIDIVE season and series listings sample subtitles with the selected audio session', async () => {
+		const primary = loadHidive();
+		const audio = loadHidive();
+		const sessions = { primary, primaryOwner: primary.accountClient, audio, audioOwner: audio.accountClient };
+		const selected = selectedHidiveEpisode();
+		const series = { id: 1, title: 'Series', seasons: [{ id: 2 }] };
+		const season = { id: 2, title: 'Season', series, paging: {}, episodes: [selected] };
+		const calls = [];
+		primary.showAccount = async (owner) => owner === sessions.primaryOwner;
+		primary.getSeries = async (id, owner) => {
+			assert.equal(owner, sessions.primaryOwner);
+			return { isOk: id === series.id, value: series };
+		};
+		primary.getSeason = async (id, lastSeen, owner) => {
+			assert.equal(owner, sessions.primaryOwner);
+			return { isOk: id === season.id, value: season };
+		};
+		audio.getEpisodeData = async (id, owner) => {
+			assert.equal(owner, sessions.audioOwner);
+			assert.equal(id, selected.id);
+			calls.push('metadata');
+			return selected;
+		};
+		audio.getEpisodePlayback = async (episode, owner) => {
+			assert.equal(owner, sessions.audioOwner);
+			assert.equal(episode, selected);
+			calls.push('playback');
+			return playback;
+		};
+		assert((await primary.listSeason(season.id, sessions)).isOk);
+		assert((await primary.listSeries(series.id, sessions)).isOk);
+		assert.deepEqual(calls, ['metadata', 'playback', 'metadata', 'playback']);
+	});
+
+	await test('HIDIVE queued downloads retain the selected sessions and stop the queue on transfer failure', async () => {
+		const events = [];
+		const config = { hidiveVstream: 'web', hidiveAstream: 'api' };
+		const sessions = {
+			primary: {
+				selectSeries: async (id, episode, but, all, bound) => {
+					assert.equal(bound, sessions);
+					return { isOk: true, showData: {}, value: [{ id: 55 }, { id: 56 }] };
+				}
+			}
+		};
+		class Service {
+			cfg = { cli: config };
+			mediaSessions(options) {
+				assert.deepEqual([options.vstream, options.astream], ['web', 'api']);
+				return sessions;
+			}
+			async downloadEpisode(episode, options, bound) {
+				assert.equal(bound, sessions);
+				events.push(episode.id);
+				return { isOk: false };
+			}
+		}
+		class Base {
+			initState() {}
+			makeProgressHandler() {}
+			setDownloading(value) {
+				events.push(value);
+			}
+			setDownloadQueue(value) {
+				assert.equal(value, false);
+				events.push('pause');
+			}
+			alertError(error) {
+				assert.match(error.message, /55/);
+				events.push('error');
+			}
+			sendMessage(message) {
+				events.push(message.name);
+			}
+			onFinish() {
+				events.push('done');
+			}
+		}
+		const Handler = compile(path.join(root, 'gui/server/services/hidive.ts'), (id) => {
+			if (id === './base') return Base;
+			if (id === '../../../hidive') return Service;
+			if (id.endsWith('/log')) return { console: fakeConsole };
+			if (id.endsWith('/module.app-args')) return { appArgv: () => ({ vstream: 'androidtv', astream: 'android' }) };
+			if (id.endsWith('/module.args') || id.endsWith('/module.langsData')) return {};
+			throw new Error('Unexpected GUI dependency ' + id);
+		}).default;
+		await new Handler().downloadItem({ id: '1', e: '1' });
+		assert.deepEqual(events, [true, 55, 'pause', 'error', 'finish', false, 'done']);
+	});
+
+	await test('HIDIVE single-slot playback ignores the unrequested track and keeps the saved browser profile', async () => {
+		for (const active of ['api', 'web']) {
+			const other = active === 'api' ? 'web' : 'api';
+			const account = {
+				auth_type: active,
+				authorisationToken: 'fixture-user',
+				refreshToken: 'fixture-refresh',
+				...(active === 'web' && { web_auth_profile: { deviceType: 'Chrome on Windows', userAgent: 'fixture-chrome' } })
+			};
+			let lookups = 0;
+			const service = loadHidive(undefined, false, {}, undefined, {
+				'./modules/module.cfg-loader': {
+					loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
+					loadNewHDToken: (slot) => {
+						if (slot) {
+							lookups++;
+							return {};
+						}
+						return account;
+					}
+				}
+			});
+			for (const options of [{}, { vstream: active, astream: other, noaudio: true }, { vstream: other, astream: active, novids: true }]) {
+				const selected = service.mediaSessions(options);
+				assert.equal(selected.primary, service);
+				assert.equal(selected.audio, service);
+				assert.equal(selected.primaryOwner.userAgent, active === 'api' ? 'undici' : 'fixture-chrome');
+			}
+			assert.equal(lookups, 0);
+			assert.equal(service.mediaSessions({ vstream: other }), undefined);
+			assert.equal(lookups, 1);
 		}
 	});
 

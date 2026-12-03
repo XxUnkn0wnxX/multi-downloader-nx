@@ -4306,7 +4306,8 @@ try {
 				updates: 0,
 				error: 'Choose only one of --device, --token, --auth, or --silentAuth.'
 			},
-			{ argv: { service: 'hidive', downloadArchive: true }, result: false, expectedCalls: 2, exit: undefined, updates: 1 },
+			{ argv: { service: 'hidive', downloadArchive: true }, result: false, expectedCalls: 2, exit: 1, updates: 1 },
+			{ argv: { service: 'adn', downloadArchive: true }, result: false, expectedCalls: 2, exit: undefined, updates: 1 },
 			{ argv: { service: 'hidive', username: 'user', password: 'pass' }, result: true, expectedCalls: 1, exit: undefined, updates: 1 },
 			{
 				argv: { service: 'hidive', device: true, crunchyAuthExplicit: true },

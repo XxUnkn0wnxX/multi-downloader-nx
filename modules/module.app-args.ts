@@ -494,11 +494,14 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	else program.version(pj.version, '-v, --version', 'Show version');
 
 	const data = args.map((a) => {
+		const provider = a.service.find((name) => name === service && name !== 'all');
+		const scoped = provider && provider !== 'all' ? a.serviceDocs?.[provider] : undefined;
 		return {
 			...a,
 			demandOption: !isGUI && a.demandOption,
 			group: groups[a.group],
-			default: configuredDefault(a, cfg),
+			default: scoped?.configKey ? cfg[scoped.configKey] : configuredDefault(a, cfg),
+			choices: scoped?.choices ?? a.choices,
 			// A setting for another service can be present in the same YAML file.
 			transformer: !service || acceptsServiceOption(a, service) ? a.transformer : undefined
 		};
@@ -525,7 +528,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			if (['CC', 'device', 'token'].includes(item.name)) return value;
 			if (item.transformer) return item.transformer(value);
 			if (['cstream', 'vstream', 'astream'].includes(item.name) && item.choices && !item.choices.includes(value)) {
-				const hint = ['chrome', 'firefox'].includes(value) ? ' Use web and choose the browser at sign-in with --device web <browser>.' : '';
+				const hint = service !== 'hidive' && ['chrome', 'firefox'].includes(value) ? ' Use web and choose the browser at sign-in with --device web <browser>.' : '';
 				program.error(`Invalid value '${value}' for --${item.name}. Allowed: ${item.choices.join(', ')}.${hint}`);
 			}
 

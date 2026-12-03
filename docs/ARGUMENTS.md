@@ -667,7 +667,7 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to renew each saved HIDIVE sign-in and show its account email and country when available. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -741,6 +741,20 @@ Use the numeric series ID for HIDIVE. On Crunchyroll, use the series ID. This su
 | Crunchyroll, HIDIVE | `--service hidive --originalFontSize` | `boolean` | `No` | `—` | `true` | `originalFontSize: ` |
 
 If selected, it will prefer to keep the original Font Size defined by the service.
+#### `--vstream`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`] | `active sign-in` | `hidiveVstream: ` |
+
+Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
+#### `--astream`
+
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`] | `active sign-in` | `hidiveAstream: ` |
+
+Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--noASSConv`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -802,7 +816,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to renew each saved HIDIVE sign-in and show its account email and country when available. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

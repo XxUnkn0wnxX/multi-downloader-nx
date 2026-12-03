@@ -218,11 +218,11 @@ Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PAS
 
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. AniDL renews each saved sign-in with its own credentials. It exits with status 0 when every saved sign-in succeeds, or 1 if none are saved or any check fails. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
+In an `endpoints-update` build, run the check by itself. AniDL checks API and Web in that order, with a separate result for each. A saved sign-in renews with its own credentials. A missing type reports `Not present`. The check exits 0 only when both are valid. A live HTTP 429 stops further online checks. Status and downloads still work with a single valid sign-in. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
 
-HIDIVE keeps one API and one web slot. The most recent sign-in selects the active slot for status and media commands. Checking both slots leaves that selection intact. Existing token files migrate on the next successful save.
+HIDIVE keeps one API and one web slot. The most recent sign-in selects the active slot for status and media commands. Checking both slots leaves that selection intact. For media, use `--vstream web|api` and `--astream web|api` to select either track independently. Each omitted flag uses the active login. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
 
-The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the two-letter country from the account’s default address. The session line identifies the sign-in type and any saved web browser profile. Status uses cached details when available. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
+The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the two-letter country from the account’s default address. Use `--debug` on status or playback to see the saved sign-in type and web browser profile. Status uses cached details when available. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

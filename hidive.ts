@@ -56,12 +56,14 @@ async function recordArchivedEpisode(episode: NewHidiveEpisodeExtra) {
 type HidiveApiResult = Awaited<ReturnType<reqModule.Req['getData']>> & { appKeyInvalid?: boolean };
 type HidiveAuthType = 'refresh' | 'auth' | 'both' | 'other' | 'none';
 type RenewalScope = 'refresh' | 'recovery';
+type MediaSessions = { primary: Hidive; primaryOwner: HidiveClient; audio: Hidive; audioOwner: HidiveClient };
+type MediaPass = { role: 'video' | 'audio'; fileName?: string };
 type HidiveClient = Readonly<{ userAgent?: string }>;
 // Match the direct API sign-in transport, including when aria2c transfers its media.
 const apiUserAgent = 'undici';
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
-const signInRequired = 'HIDIVE account sign-in required. Run anidl --service hidive --auth.';
+type HidiveAuthCheck = { message: string; valid?: boolean; rateLimited?: boolean };
 
 function hasCredential(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
@@ -167,11 +169,14 @@ export default class Hidive implements ServiceClass {
 		} else if (argv.search && argv.search.length > 2) {
 			await this.doSearch({ ...argv, search: argv.search as string });
 		} else if (argv.s && !isNaN(parseInt(argv.s, 10)) && parseInt(argv.s, 10) > 0) {
-			const selected = await this.selectSeason(parseInt(argv.s), argv.e, argv.but, argv.all);
-			if (selected.isOk && selected.showData) {
+			const sessions = this.mediaSessions(argv);
+			if (!sessions) return false;
+			const selected = await sessions.primary.selectSeason(parseInt(argv.s), argv.e, argv.but, argv.all, sessions);
+			if (!selected.isOk) return false;
+			if (selected.showData) {
 				for (const select of selected.value) {
 					//download episode
-					if (!(await this.downloadEpisode(select, { ...argv }))) {
+					if (!(await this.downloadEpisode(select, { ...argv }, sessions)).isOk) {
 						console.error(`Unable to download selected episode ${select.episodeInformation.episodeNumber}`);
 						return false;
 					}
@@ -179,11 +184,14 @@ export default class Hidive implements ServiceClass {
 			}
 			return true;
 		} else if (argv.srz && !isNaN(parseInt(argv.srz, 10)) && parseInt(argv.srz, 10) > 0) {
-			const selected = await this.selectSeries(parseInt(argv.srz), argv.e, argv.but, argv.all);
-			if (selected.isOk && selected.showData) {
+			const sessions = this.mediaSessions(argv);
+			if (!sessions) return false;
+			const selected = await sessions.primary.selectSeries(parseInt(argv.srz), argv.e, argv.but, argv.all, sessions);
+			if (!selected.isOk) return false;
+			if (selected.showData) {
 				for (const select of selected.value) {
 					//download episode
-					if (!(await this.downloadEpisode(select, { ...argv }))) {
+					if (!(await this.downloadEpisode(select, { ...argv }, sessions)).isOk) {
 						console.error(`Unable to download selected episode ${select.episodeInformation.episodeNumber}`);
 						return false;
 					}
@@ -192,7 +200,7 @@ export default class Hidive implements ServiceClass {
 		} else if (argv.new) {
 			console.error('--new is not yet implemented in the new API');
 		} else if (argv.e) {
-			if (!(await this.downloadSingleEpisode(parseInt(argv.e), { ...argv }))) {
+			if (!(await this.downloadSingleEpisode(parseInt(argv.e), { ...argv })).isOk) {
 				console.error(`Unable to download selected episode ${argv.e}`);
 				return false;
 			}
@@ -212,7 +220,7 @@ export default class Hidive implements ServiceClass {
 		const requiresAccount = authType === 'auth' || authType === 'refresh' || authType === 'both';
 		if (requiresAccount && owner !== this.accountClient) return { ok: false };
 		if (requiresAccount && !this.hasAccountSession()) {
-			console.error(signInRequired);
+			console.error(this.signInRequired);
 			return { ok: false };
 		}
 		const request = () => this.apiReqOnce(endpoint, body, authType, method, authHeader);
@@ -237,7 +245,7 @@ export default class Hidive implements ServiceClass {
 			return isUnauthorized(result) ? 'retry' : 'failed';
 		}, owner);
 		if (owner !== this.accountClient) return { ok: false };
-		if (recovery === 'sign-in-required') console.error(signInRequired);
+		if (recovery === 'sign-in-required') console.error(this.signInRequired);
 		return recovery === 'invalid-api-key' ? { ...result, appKeyInvalid: true } : result;
 	}
 
@@ -389,6 +397,10 @@ export default class Hidive implements ServiceClass {
 		return { isOk: true, value: undefined };
 	}
 
+	private get signInRequired(): string {
+		return this.token.auth_type === 'web' ? 'HIDIVE web sign-in required.' : 'HIDIVE account sign-in required. Run anidl --service hidive --auth.';
+	}
+
 	private hasAccountSession(token = this.token): boolean {
 		const supported = token.auth_type === undefined || token.auth_type === 'api' || (token.auth_type === 'web' && hasCredential(token.web_auth_profile?.userAgent));
 		return supported && token.guest !== true && hasCredential(token.authorisationToken) && hasCredential(token.refreshToken);
@@ -436,7 +448,7 @@ export default class Hidive implements ServiceClass {
 
 	private async checkStatus(): Promise<boolean> {
 		if (!this.hasAccountSession()) {
-			console.error(signInRequired);
+			console.error(this.signInRequired);
 			return false;
 		}
 		if (this.token.account_info) await this.showAccount(this.accountClient);
@@ -534,9 +546,11 @@ export default class Hidive implements ServiceClass {
 				: '';
 		const info = this.token.account_info;
 		const email = display(info?.email);
-		const profile = this.token.web_auth_profile;
-		const type = this.token.auth_type === 'web' ? ['web', display(profile?.deviceType) || display(profile?.browser)].filter(Boolean).join(' · ') : 'api';
-		console.info(`HIDIVE session: ${type}`);
+		if (this.debug) {
+			const profile = this.token.web_auth_profile;
+			const type = this.token.auth_type === 'web' ? ['web', display(profile?.deviceType) || display(profile?.browser)].filter(Boolean).join(' · ') : 'api';
+			console.debug(`[DEBUG] HIDIVE session: ${type}`);
+		}
 		const country = typeof info?.country === 'string' && /^[A-Z]{2}$/.test(info.country) ? info.country : undefined;
 		printAccountDetails(console, { ...(email && { user: email }), ...(country && { country }) });
 	}
@@ -554,8 +568,10 @@ export default class Hidive implements ServiceClass {
 		const email = profile && typeof profile === 'object' ? (typeof profile.contactEmail === 'string' ? profile.contactEmail.trim() : undefined) : cached?.email;
 		let country = cached?.country;
 		const profileStatus = (profileResult.res ?? profileResult.error?.res)?.status;
+		let status = profileStatus;
 		if (profileStatus !== 401 && profileStatus !== 403 && profileStatus !== 429 && !signal.aborted) {
 			const addressResult = await this.apiReqOnce('/v2/user/address', '', 'auth', 'GET', undefined, signal);
+			if ((addressResult.res ?? addressResult.error?.res)?.status === 429) status = 429;
 			const addresses = addressResult.ok ? await addressResult.res?.json().catch(() => undefined) : undefined;
 			if (previous !== this.token) return;
 			if (Array.isArray(addresses)) {
@@ -563,12 +579,13 @@ export default class Hidive implements ServiceClass {
 				country = typeof address?.countryCode === 'string' && /^[A-Z]{2}$/i.test(address.countryCode) ? address.countryCode.toUpperCase() : undefined;
 			}
 		}
-		if (!email && !country && !cached) return;
+		if (!email && !country && !cached) return status;
 		const account_info = { ...(email && { email }), ...(country && { country }) };
-		if (cached && Object.keys(cached).length === Object.keys(account_info).length && cached.email === email && cached.country === country) return;
+		if (cached && Object.keys(cached).length === Object.keys(account_info).length && cached.email === email && cached.country === country) return status;
 		const next = { ...previous, account_info };
 		// A metadata update must not invalidate a renewal already using this credential generation.
 		if (yamlCfg.saveNewHDToken(next, previous)) previous.account_info = account_info;
+		return status;
 	}
 
 	private async showAccount(owner: HidiveClient, signal?: AbortSignal) {
@@ -583,44 +600,78 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private async checkSavedSignIns(): Promise<boolean> {
-		const { sessions, active } = yamlCfg.loadNewHDSessions();
-		if (!active) {
-			console.error(signInRequired);
+		const slots = [
+			['api', 'API'],
+			['web', 'Web']
+		] as const;
+		let saved: ReturnType<typeof yamlCfg.loadNewHDSessions>;
+		try {
+			saved = yamlCfg.loadNewHDSessions(true);
+		} catch {
+			for (const [, label] of slots) console.info(`${label}: Unverified (cannot read saved sign-ins)`);
 			return false;
 		}
 		let valid = true;
-		for (const token of Object.values(sessions)) {
-			const service = new Hidive(this.debug, true, token);
-			const ok = await service.checkAuth();
-			if (ok) await service.readAccountInfo();
-			service.printAccount();
-			if (!ok) valid = false;
+		let online = true;
+		for (const [index, [slot, label]] of slots.entries()) {
+			if (index > 0) console.info('');
+			const token = saved.sessions[slot];
+			const status: HidiveAuthCheck = token
+				? await new Hidive(this.debug, true, token).verifySavedAuth(label, online)
+				: { message: slot === 'api' ? 'Not present. Sign in with `anidl --service hidive --device api`.' : 'Not present' };
+			console.info(`${label}: ${status.message}`);
+			valid &&= !!status.valid;
+			online &&= !status.rateLimited;
 		}
 		return valid;
+	}
+
+	private async verifySavedAuth(label: string, online: boolean): Promise<HidiveAuthCheck> {
+		if (!this.hasAccountSession()) return { message: 'Invalid saved sign-in' };
+		if (!online) return { message: 'Unverified (skipped after HTTP 429)' };
+		const previous = this.token.authorisationToken;
+		console.info(`Refreshing HIDIVE ${label} session...`);
+		const result = await this.renewForCheck();
+		if (!result.ok) {
+			const status = (result.res ?? result.error?.res)?.status;
+			if (result.appKeyInvalid) return { message: 'Unverified (app key rejected)' };
+			if (status === 401) {
+				const hint = this.token.auth_type === 'web' ? '' : '. Sign in again with `anidl --service hidive --device api`.';
+				return { message: 'Invalid saved sign-in (refresh rejected)' + hint };
+			}
+			if (result.res?.ok) return { message: 'Unverified (refreshed session could not be saved)' };
+			return { message: status ? `Unverified (refresh returned HTTP ${status})` : 'Unverified (refresh failed)', rateLimited: status === 429 };
+		}
+
+		const status = await this.readAccountInfo();
+		this.printAccount();
+		if (status === 429 || status === 401 || status === 403) return { message: `Unverified (account details returned HTTP ${status})`, rateLimited: status === 429 };
+		return { message: this.token.authorisationToken === previous ? 'Valid' : 'Valid (refreshed)', valid: true };
 	}
 
 	public async checkAuth(signal?: AbortSignal): Promise<boolean> {
 		return (await this.checkAccountRefresh(signal)).ok;
 	}
 
+	private async renewForCheck(signal?: AbortSignal): Promise<HidiveApiResult> {
+		const owner = this.token;
+		const scope = this.renewalScope;
+		const result = await this.requestRenewal(scope, signal);
+		if (!result.ok || !result.res) return { ...result, ok: false };
+		return { ...result, ok: await this.saveRenewal(scope, result.res, owner) };
+	}
+
 	private async checkAccountRefresh(signal?: AbortSignal): Promise<HidiveApiResult> {
 		if (!this.hasAccountSession()) {
-			console.error(signInRequired);
+			console.error(this.signInRequired);
 			return { ok: false };
 		}
-		const scope = this.renewalScope;
-		const owner = this.token;
-		const result = await this.requestRenewal(scope, signal);
-		if (!result.ok || !result.res) {
-			if (isUnauthorized(result) && !result.appKeyInvalid) console.error(signInRequired);
-			else if (!result.appKeyInvalid) console.error('HIDIVE account session could not be verified. Try again later.');
-			return { ...result, ok: false };
-		}
-		if (!(await this.saveRenewal(scope, result.res, owner))) {
-			console.error('HIDIVE account session could not be verified because the refreshed session could not be saved.');
-			return { ok: false };
-		}
-		console.info(this.token.authorisationToken === owner.authorisationToken ? 'HIDIVE account session is valid.' : 'HIDIVE account session is valid. Refreshed sign-in saved.');
+		const previous = this.token.authorisationToken;
+		const result = await this.renewForCheck(signal);
+		if (result.ok) console.info(this.token.authorisationToken === previous ? 'HIDIVE account session is valid.' : 'HIDIVE account session is valid. Refreshed sign-in saved.');
+		else if (result.res?.ok) console.error('HIDIVE account session could not be verified because the refreshed session could not be saved.');
+		else if (isUnauthorized(result) && !result.appKeyInvalid) console.error(this.signInRequired);
+		else if (!result.appKeyInvalid) console.error('HIDIVE account session could not be verified. Try again later.');
 		return result;
 	}
 
@@ -645,13 +696,13 @@ export default class Hidive implements ServiceClass {
 
 	public async refreshToken(): Promise<boolean | 'invalid-api-key'> {
 		const result = await this.runRecovery(() => this.recoverSession());
-		if (result === 'sign-in-required') console.error(signInRequired);
+		if (result === 'sign-in-required') console.error(this.signInRequired);
 		return result === 'invalid-api-key' ? result : result === 'success';
 	}
 
 	public async initSession(): Promise<boolean> {
 		const result = await this.runRecovery(() => this.recoverSession('recovery'));
-		if (result === 'sign-in-required') console.error(signInRequired);
+		if (result === 'sign-in-required') console.error(this.signInRequired);
 		return result === 'success';
 	}
 
@@ -783,8 +834,26 @@ export default class Hidive implements ServiceClass {
 		if (result.ok && result.res) return JSON.parse(await result.res.text()) as NewHidivePlayback;
 	}
 
-	public async listSeries(id: number) {
-		const owner = this.accountClient;
+	private async sampleSeasonSubtitles(season: NewHidiveSeason, owner: HidiveClient): Promise<string[]> {
+		const sample = season.episodes[0];
+		if (!sample) return [];
+		const episode = await this.getEpisodeData(sample.id, owner);
+		const playback = episode?.id === sample.id && (await this.getEpisodePlayback(episode, owner));
+		if (!playback) {
+			console.warn(`Failed to sample subtitles for season ${season.id}`);
+			return [];
+		}
+		const locales = (playback.dash?.[0]?.subtitles ?? [])
+			.filter((sub) => sub.format === 'vtt')
+			.map((sub) => langsData.languages.find((lang) => lang.new_hd_locale === sub.language)?.hd_locale)
+			.filter((locale): locale is string => typeof locale === 'string');
+		return [...new Set(locales)];
+	}
+
+	public async listSeries(id: number, sessions?: MediaSessions) {
+		const owner = sessions?.primaryOwner ?? this.accountClient;
+		const subtitleSession = sessions?.audio ?? this;
+		const subtitleOwner = sessions?.audioOwner ?? owner;
 		const series = await this.getSeries(id, owner);
 		if (!series.isOk || !series.value) {
 			console.error('Failed to list series data: Failed to get series');
@@ -811,24 +880,7 @@ export default class Hidive implements ServiceClass {
 				season.value.paging.lastSeen = seasonPage.value.paging.lastSeen;
 				season.value.paging.moreDataAvailable = seasonPage.value.paging.moreDataAvailable;
 			}
-			let subLocales: string[] = [];
-			const sampleEp = season.value.episodes[0];
-			if (sampleEp) {
-				const epData = await this.getEpisodeData(sampleEp.id, owner);
-				const pbData = epData && (await this.getEpisodePlayback(epData, owner));
-				if (pbData) {
-					subLocales = [
-						...new Set(
-							(pbData.dash?.[0]?.subtitles ?? [])
-								.filter((s) => s.format === 'vtt')
-								.map((s) => langsData.languages.find((l) => l.new_hd_locale == s.language)?.hd_locale)
-								.filter((l): l is string => typeof l === 'string')
-						)
-					];
-				} else {
-					console.warn(`Failed to sample subtitles for season ${season.value.id}`);
-				}
-			}
+			const subLocales = await subtitleSession.sampleSeasonSubtitles(season.value, subtitleOwner);
 			for (const episode of season.value.episodes) {
 				const datePattern = /\d{1,2}\/\d{1,2}\/\d{2,4} \d{1,2}:\d{2} UTC/;
 				if (episode.title.includes(' - ')) {
@@ -854,8 +906,10 @@ export default class Hidive implements ServiceClass {
 		return { isOk: true, value: episodes, series: series.value };
 	}
 
-	public async listSeason(id: number) {
-		const owner = this.accountClient;
+	public async listSeason(id: number, sessions?: MediaSessions) {
+		const owner = sessions?.primaryOwner ?? this.accountClient;
+		const subtitleSession = sessions?.audio ?? this;
+		const subtitleOwner = sessions?.audioOwner ?? owner;
 		const season = await this.getSeason(id, undefined, owner);
 		if (!season.isOk || !season.value) {
 			console.error('Failed to list series data: Failed to get season ' + id);
@@ -870,24 +924,7 @@ export default class Hidive implements ServiceClass {
 			season.value.paging.lastSeen = seasonPage.value.paging.lastSeen;
 			season.value.paging.moreDataAvailable = seasonPage.value.paging.moreDataAvailable;
 		}
-		let subLocales: string[] = [];
-		const sampleEp = season.value.episodes[0];
-		if (sampleEp) {
-			const epData = await this.getEpisodeData(sampleEp.id, owner);
-			const pbData = epData && (await this.getEpisodePlayback(epData, owner));
-			if (pbData) {
-				subLocales = [
-					...new Set(
-						(pbData.dash?.[0]?.subtitles ?? [])
-							.filter((s) => s.format === 'vtt')
-							.map((s) => langsData.languages.find((l) => l.new_hd_locale == s.language)?.hd_locale)
-							.filter((l): l is string => typeof l === 'string')
-					)
-				];
-			} else {
-				console.warn(`Failed to sample subtitles for season ${season.value.id}`);
-			}
-		}
+		const subLocales = await subtitleSession.sampleSeasonSubtitles(season.value, subtitleOwner);
 		const episodes: Episode[] = [];
 		for (const episode of season.value.episodes) {
 			const datePattern = /\d{1,2}\/\d{1,2}\/\d{2,4} \d{1,2}:\d{2} UTC/;
@@ -922,8 +959,8 @@ export default class Hidive implements ServiceClass {
 	 * @param all Whether to download all available videos
 	 * @returns
 	 */
-	public async selectSeries(id: number, e: string | undefined, but: boolean, all: boolean) {
-		const getShowData = await this.listSeries(id);
+	public async selectSeries(id: number, e: string | undefined, but: boolean, all: boolean, sessions?: MediaSessions) {
+		const getShowData = await this.listSeries(id, sessions);
 		if (!getShowData.isOk || !getShowData.value) {
 			return { isOk: false, value: [] };
 		}
@@ -973,8 +1010,8 @@ export default class Hidive implements ServiceClass {
 	 * @param all Whether to download all available videos
 	 * @returns
 	 */
-	public async selectSeason(id: number, e: string | undefined, but: boolean, all: boolean) {
-		const getShowData = await this.listSeason(id);
+	public async selectSeason(id: number, e: string | undefined, but: boolean, all: boolean, sessions?: MediaSessions) {
+		const getShowData = await this.listSeason(id, sessions);
 		if (!getShowData.isOk || !getShowData.value) {
 			return { isOk: false, value: [] };
 		}
@@ -1015,149 +1052,189 @@ export default class Hidive implements ServiceClass {
 		return { isOk: true, value: selEpsArr, showData: getShowData.series };
 	}
 
-	public async downloadEpisode(selectedEpisode: NewHidiveEpisodeExtra, options: Record<any, any>) {
-		const owner = this.accountClient;
-		const episodeData = await this.getEpisodeData(selectedEpisode.id, owner);
-		if (!episodeData) {
-			console.error('Failed to get episode data');
-			return { isOk: false, reason: new Error('Failed to get Episode Data') };
-		}
-		if (!episodeData.playerUrlCallback) {
-			console.error('Failed to download episode: You do not have access to this');
-			return { isOk: false, reason: new Error('You do not have access to this') };
-		}
-
-		//Get Playback data
-		const playbackData = await this.getEpisodePlayback(episodeData, owner);
-		if (!playbackData) {
-			console.error('Playback Request Failed');
-			return { isOk: false, reason: new Error('Playback request failed') };
-		}
-		if (!(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
-		//Get actual MPD
-		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
-		const mpdRequest = await this.req.getData(playbackData.dash[0].url, { headers: clientHeaders(owner) });
-		if (!mpdRequest.ok || !mpdRequest.res) {
-			console.error('MPD Request Failed');
-			return { isOk: false, reason: new Error('MPD request failed') };
-		}
-		const mpd = (await mpdRequest.res.text()) as string;
-
-		//Output metadata and prepare for download
-		const availableSubs = playbackData.dash[0].subtitles.filter((a) => a.format === 'vtt');
-		const showTitle = `${selectedEpisode.seriesTitle} S${selectedEpisode.episodeInformation.seasonNumber}`;
-		console.info(`[INFO] ${showTitle} - ${selectedEpisode.episodeInformation.episodeNumber}`);
-		console.info('[INFO] Available dubs and subtitles:');
-		console.info('\tAudios: ' + episodeData.offlinePlaybackLanguages.map((a) => langsData.languages.find((b) => b.code == a)?.name).join('\n\t\t'));
-		console.info('\tSubs  : ' + availableSubs.map((a) => langsData.languages.find((b) => b.new_hd_locale == a.language)?.name).join('\n\t\t'));
-		console.info(`[INFO] Selected dub(s): ${options.dubLang.join(', ')}`);
-		const baseUrl = playbackData.dash[0].url.split('master')[0];
-		const parsedmpd = await parse(mpd, undefined, baseUrl, { userAgent: owner.userAgent });
-		const res = await this.downloadMPD(parsedmpd, availableSubs, { ...selectedEpisode, jwtToken: playbackData.dash[0].drm.jwtToken }, options, owner);
-		if (res === undefined || res.error) {
-			console.error('Failed to download media list');
-			return { isOk: false, reason: new Error('Failed to download media list') };
-		} else if (res.dryRun) {
-			return { isOk: true, dryRun: true };
-		} else {
-			if (!options.skipmux) {
-				if (!(await this.muxStreams(res.data, { ...options, output: res.fileName }, false))) return { isOk: false, reason: new Error('Muxing failed') };
-			} else {
-				console.info('Skipping mux');
+	public mediaSessions(options: Record<string, any>): MediaSessions | undefined {
+		const active = this.token.auth_type ?? 'api';
+		const video = options.vstream ?? active;
+		const audio = options.astream ?? active;
+		const primary = options.novids && !options.noaudio ? audio : video;
+		const audioSlot = options.noaudio ? primary : audio;
+		const sessions = new Map<string, Hidive>([[active, this]]);
+		for (const slot of [primary, audioSlot]) {
+			if (slot !== 'api' && slot !== 'web') {
+				console.error('HIDIVE stream selection requires web or api.');
+				return;
 			}
-			await recordArchivedEpisode(selectedEpisode);
-			return { isOk: res, value: undefined };
+			if (!sessions.has(slot)) {
+				const session = new Hidive(this.debug, true, yamlCfg.loadNewHDToken(slot));
+				if (!session.hasAccountSession() || (session.token.auth_type ?? 'api') !== slot) {
+					console.error('No usable saved HIDIVE ' + slot + ' sign-in.');
+					return;
+				}
+				sessions.set(slot, session);
+			}
 		}
+		const first = sessions.get(primary)!;
+		const second = sessions.get(audioSlot)!;
+		if (first !== second) {
+			const firstAccount = tokenClaims(first.token.authorisationToken ?? '')?.sub;
+			const secondAccount = tokenClaims(second.token.authorisationToken ?? '')?.sub;
+			if (!hasCredential(firstAccount) || firstAccount !== secondAccount) {
+				console.error('Mixed HIDIVE streams require two sign-ins for the same account.');
+				return;
+			}
+		}
+		return { primary: first, primaryOwner: first.accountClient, audio: second, audioOwner: second.accountClient };
 	}
 
-	public async downloadSingleEpisode(id: number, options: Record<any, any>) {
-		const owner = this.accountClient;
-		const episodeData = await this.getEpisodeData(id, owner);
-		if (!episodeData) {
+	public async downloadEpisode(selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions = this.mediaSessions(options)) {
+		if (!sessions) return { isOk: false };
+		const service = sessions.primary;
+		const owner = sessions.primaryOwner;
+		const episode = await service.getEpisodeData(selected.id, owner);
+		if (episode?.id !== selected.id) {
 			console.error('Failed to get episode data');
-			return { isOk: false, reason: new Error('Failed to get Episode Data') };
+			return { isOk: false, reason: new Error('Failed to get episode data') };
 		}
-		if (episodeData.title.includes(' - ') && episodeData.episodeInformation) {
-			episodeData.episodeInformation.episodeNumber = parseFloat(episodeData.title.split(' - ')[0].replace('E', ''));
-			episodeData.title = episodeData.title.split(' - ')[1];
-		}
+		return service.downloadSelectedEpisode(episode, selected, options, sessions);
+	}
 
-		if (!episodeData.playerUrlCallback) {
+	public async downloadSingleEpisode(id: number, options: Record<string, any>, sessions = this.mediaSessions(options)) {
+		if (!sessions) return { isOk: false };
+		const service = sessions.primary;
+		const owner = sessions.primaryOwner;
+		const episode = await service.getEpisodeData(id, owner);
+		if (episode?.id !== id) {
+			console.error('Failed to get episode data');
+			return { isOk: false, reason: new Error('Failed to get episode data') };
+		}
+		if (!episode.playerUrlCallback) {
 			console.error('Failed to download episode: You do not have access to this');
 			return { isOk: false, reason: new Error('You do not have access to this') };
 		}
-
-		let seasonData: Awaited<ReturnType<typeof this.getSeason>> | undefined = undefined;
-		if (episodeData.episodeInformation) {
-			seasonData = await this.getSeason(episodeData.episodeInformation.season, undefined, owner);
-			if (!seasonData.isOk || !seasonData.value) {
+		if (episode.title.includes(' - ') && episode.episodeInformation) {
+			episode.episodeInformation.episodeNumber = parseFloat(episode.title.split(' - ')[0].replace('E', ''));
+			episode.title = episode.title.split(' - ')[1];
+		}
+		let season: NewHidiveSeason | undefined;
+		if (episode.episodeInformation) {
+			const result = await service.getSeason(episode.episodeInformation.season, undefined, owner);
+			if (!result.isOk || !result.value) {
 				console.error('Failed to get season data');
 				return { isOk: false, reason: new Error('Failed to get season data') };
 			}
+			season = result.value;
 		} else {
-			episodeData.episodeInformation = {
-				season: 0,
-				seasonNumber: 0,
-				episodeNumber: 0
-			};
+			episode.episodeInformation = { season: 0, seasonNumber: 0, episodeNumber: 0 };
 		}
-
-		//Get Playback data
-		const playbackData = await this.getEpisodePlayback(episodeData, owner);
-		if (!playbackData) {
-			console.error('Playback Request Failed');
-			return { isOk: false, reason: new Error('Playback request failed') };
-		}
-		if (!(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
-		//Get actual MPD
-		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
-		const mpdRequest = await this.req.getData(playbackData.dash[0].url, { headers: clientHeaders(owner) });
-		if (!mpdRequest.ok || !mpdRequest.res) {
-			console.error('MPD Request Failed');
-			return { isOk: false, reason: new Error('MPD request failed') };
-		}
-		const mpd = (await mpdRequest.res.text()) as string;
-
-		const selectedEpisode: NewHidiveEpisodeExtra = {
-			...episodeData,
-			nameLong: episodeData.title,
-			titleId: episodeData.id,
-			seasonTitle: seasonData?.value.title ?? episodeData.title,
-			seriesTitle: seasonData?.value.series.title ?? episodeData.title,
+		const selected = {
+			...episode,
+			nameLong: episode.title,
+			titleId: id,
+			seasonTitle: season?.title ?? episode.title,
+			seriesTitle: season?.series.title ?? episode.title,
 			isSelected: true
 		};
-
-		selectedEpisode.jwtToken = playbackData.dash[0].drm.jwtToken;
-
-		//Output metadata and prepare for download
-		const availableSubs = playbackData.dash[0].subtitles.filter((a) => a.format === 'vtt');
-		const showTitle = `${selectedEpisode.seriesTitle} S${selectedEpisode.episodeInformation.seasonNumber}`;
-		console.info(`[INFO] ${showTitle} - ${selectedEpisode.episodeInformation.episodeNumber}`);
-		console.info('[INFO] Available dubs and subtitles:');
-		console.info('\tAudios: ' + episodeData.offlinePlaybackLanguages.map((a) => langsData.languages.find((b) => b.code == a)?.name).join('\n\t\t'));
-		console.info('\tSubs  : ' + availableSubs.map((a) => langsData.languages.find((b) => b.new_hd_locale == a.language)?.name).join('\n\t\t'));
-		console.info(`[INFO] Selected dub(s): ${options.dubLang.join(', ')}`);
-		const baseUrl = playbackData.dash[0].url.split('master')[0];
-		const parsedmpd = await parse(mpd, undefined, baseUrl, { userAgent: owner.userAgent });
-		const res = await this.downloadMPD(parsedmpd, availableSubs, selectedEpisode, options, owner);
-		if (res === undefined || res.error) {
-			console.error('Failed to download media list');
-			return { isOk: false, reason: new Error('Failed to download media list') };
-		} else if (res.dryRun) {
-			return { isOk: true, dryRun: true };
-		} else {
-			if (!options.skipmux) {
-				if (!(await this.muxStreams(res.data, { ...options, output: res.fileName }, false))) return { isOk: false, reason: new Error('Muxing failed') };
-			} else {
-				console.info('Skipping mux');
-			}
-			await recordArchivedEpisode(selectedEpisode);
-			return { isOk: res, value: undefined };
-		}
+		return service.downloadSelectedEpisode(episode, selected, options, sessions);
 	}
 
-	public async downloadMPD(streamPlaylists: MPDParsed, subs: Subtitle[], selectedEpisode: NewHidiveEpisodeExtra, options: Record<any, any>, owner = this.accountClient) {
-		//let fileName: string;
+	private async episodeSource(episode: NewHidiveEpisode, owner: HidiveClient, dryRun: boolean, role?: 'video' | 'audio') {
+		if (!episode.playerUrlCallback) {
+			console.error('Failed to download episode: You do not have access to this');
+			return;
+		}
+		const playback = await this.getEpisodePlayback(episode, owner);
+		const dash = playback?.dash?.[0];
+		if (!dash?.url) {
+			console.error('Playback Request Failed');
+			return;
+		}
+		if (owner !== this.accountClient) return;
+		if (role !== 'audio' && !(await this.showAccount(owner))) return;
+		if (role && this.debug) console.debug('[DEBUG] HIDIVE ' + role + ' source:', this.token.auth_type ?? 'api', owner.userAgent);
+		if (dryRun) console.info(role ? 'DASH ' + role + ' manifest URL:' : 'DASH manifest URL:', dash.url);
+		const response = await this.req.getData(dash.url, { headers: clientHeaders(owner) });
+		if (!response.ok || !response.res) {
+			console.error('MPD Request Failed');
+			return;
+		}
+		const streams = await parse(await response.res.text(), undefined, dash.url.split('master')[0], { userAgent: owner.userAgent });
+		return { streams, subtitles: dash.subtitles.filter((sub) => sub.format === 'vtt'), ticket: dash.drm?.jwtToken, owner };
+	}
+
+	private async downloadSelectedEpisode(episode: NewHidiveEpisode, selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions: MediaSessions) {
+		const { primaryOwner: owner, audio: audioService, audioOwner } = sessions;
+		const mixed = audioService !== this;
+		const video = await this.episodeSource(episode, owner, options.dryRun, mixed ? 'video' : undefined);
+		if (!video) return { isOk: false };
+		let audio = video;
+		let audioEpisode = episode;
+		if (mixed) {
+			const other = await audioService.getEpisodeData(episode.id, audioOwner);
+			if (other?.id !== episode.id) {
+				console.error('Failed to get HIDIVE audio episode data.');
+				return { isOk: false };
+			}
+			const source = await audioService.episodeSource(other, audioOwner, options.dryRun, 'audio');
+			if (!source) return { isOk: false };
+			audio = source;
+			audioEpisode = other;
+		}
+		console.info('[INFO] ' + selected.seriesTitle + ' S' + selected.episodeInformation.seasonNumber + ' - ' + selected.episodeInformation.episodeNumber);
+		console.info('[INFO] Available dubs and subtitles:');
+		console.info('\tAudios: ' + audioEpisode.offlinePlaybackLanguages.map((a) => langsData.languages.find((b) => b.code == a)?.name).join('\n\t\t'));
+		console.info('\tSubs  : ' + audio.subtitles.map((a) => langsData.languages.find((b) => b.new_hd_locale == a.language)?.name).join('\n\t\t'));
+		console.info('[INFO] Selected dub(s): ' + options.dubLang.join(', '));
+		// Each pass consumes only its own authorized episode, manifest and session. Finish the episode once.
+		const result = await this.downloadMPD(
+			video.streams,
+			mixed ? [] : video.subtitles,
+			{ ...selected, jwtToken: video.ticket },
+			options,
+			video.owner,
+			mixed ? { role: 'video' } : undefined
+		);
+		if (!result || result.error) {
+			console.error('Failed to download media list');
+			return { isOk: false };
+		}
+		const media: DownloadedMedia[] = [...result.data];
+		if (mixed) {
+			if (!result.dryRun && !media.some((file) => file.type === 'Video')) {
+				console.error('HIDIVE video transfer did not produce a video track.');
+				return { isOk: false };
+			}
+			const second = await audioService.downloadMPD(audio.streams, audio.subtitles, { ...selected, jwtToken: audio.ticket }, options, audio.owner, {
+				role: 'audio',
+				fileName: result.fileName
+			});
+			if (!second || second.error) {
+				console.error('Failed to download audio media list');
+				return { isOk: false };
+			}
+			if (!second.dryRun && !second.data.some((file) => file.type === 'Audio')) {
+				console.error('HIDIVE audio transfer did not produce an audio track.');
+				return { isOk: false };
+			}
+			media.push(...second.data);
+		}
+		if (result.dryRun) return { isOk: true, dryRun: true };
+		if (!options.skipmux) {
+			if (!(await this.muxStreams(media, { ...options, output: result.fileName }, false))) return { isOk: false, reason: new Error('Muxing failed') };
+		} else console.info('Skipping mux');
+		await recordArchivedEpisode(selected);
+		return { isOk: { ...result, data: media }, value: undefined };
+	}
+
+	public async downloadMPD(
+		streamPlaylists: MPDParsed,
+		subs: Subtitle[],
+		selectedEpisode: NewHidiveEpisodeExtra,
+		options: Record<any, any>,
+		owner = this.accountClient,
+		pass?: MediaPass
+	) {
+		const videoEnabled = !options.novids && pass?.role !== 'audio';
+		const audioEnabled = !options.noaudio && pass?.role !== 'video';
 		const files: DownloadedMedia[] = [];
 		const variables: Variable[] = [];
 		let dlFailed = false;
@@ -1203,17 +1280,16 @@ export default class Hidive implements ServiceClass {
 			return undefined;
 		}
 
-		options.x = options.x > streamServers.length ? 1 : options.x;
-
-		const selectedServer = streamServers[options.x - 1];
+		const serverIndex = options.x > 0 && options.x <= streamServers.length ? options.x - 1 : 0;
+		const selectedServer = streamServers[serverIndex];
 		const selectedList = streamPlaylists[selectedServer];
-		if (!selectedList || !Array.isArray(selectedList.video) || selectedList.video.length === 0) {
+		if (!selectedList || (pass?.role !== 'audio' && !selectedList.video?.length)) {
 			console.error('No video qualities available.');
 			return undefined;
 		}
 
 		//set Video Qualities
-		const videos = selectedList.video.map((item) => {
+		const videos = (selectedList.video ?? []).map((item) => {
 			return {
 				...item,
 				resolutionText: `${item.quality.width}x${item.quality.height} (${Math.round(item.bandwidth / 1000)} kb/s)`
@@ -1241,7 +1317,10 @@ export default class Hidive implements ServiceClass {
 
 		let chosenVideoQuality = options.q === 0 ? videos.length : options.q;
 		if (chosenVideoQuality > videos.length) {
-			console.warn(`The requested quality of ${options.q} is greater than the maximum ${videos.length}.\n[WARN] Therefor the maximum will be capped at ${videos.length}.`);
+			if (pass?.role !== 'audio')
+				console.warn(
+					`The requested quality of ${options.q} is greater than the maximum ${videos.length}.\n[WARN] Therefor the maximum will be capped at ${videos.length}.`
+				);
 			chosenVideoQuality = videos.length;
 		}
 		chosenVideoQuality--;
@@ -1249,21 +1328,22 @@ export default class Hidive implements ServiceClass {
 		const chosenVideoSegments = videos[chosenVideoQuality];
 
 		console.info(`Servers available:\n\t${streamServers.join('\n\t')}`);
-		console.info(`Available Video Qualities:\n\t${videos.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
-		console.info(`Available Audio Qualities:\n\t${audios.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
+		if (pass?.role !== 'audio') console.info(`Available Video Qualities:\n\t${videos.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
+		if (pass?.role !== 'video') console.info(`Available Audio Qualities:\n\t${audios.map((a, ind) => `[${ind + 1}] ${a.resolutionText}`).join('\n\t')}`);
 
-		variables.push(
-			{
-				name: 'height',
-				type: 'number',
-				replaceWith: chosenVideoSegments.quality.height
-			},
-			{
-				name: 'width',
-				type: 'number',
-				replaceWith: chosenVideoSegments.quality.width
-			}
-		);
+		if (chosenVideoSegments)
+			variables.push(
+				{
+					name: 'height',
+					type: 'number',
+					replaceWith: chosenVideoSegments.quality.height
+				},
+				{
+					name: 'width',
+					type: 'number',
+					replaceWith: chosenVideoSegments.quality.width
+				}
+			);
 
 		const chosenAudios: (typeof audios)[0][] = [];
 		const audioByLanguage: Record<string, (typeof audios)[0][]> = {};
@@ -1281,27 +1361,33 @@ export default class Hidive implements ServiceClass {
 				chosenAudios.push(audioByLanguage[dubLang][chosenAudioQuality]);
 			}
 		}
-		if (chosenAudios.length == 0 && !(options.dryRun && options.noaudio)) {
+		if (chosenAudios.length === 0 && audioEnabled) {
 			console.error(`Chosen audio language(s) does not exist for episode ${selectedEpisode.episodeInformation.episodeNumber}`);
 			return undefined;
 		}
 
-		console.info(
-			`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}${chosenAudios.length > 0 ? `\n\tAudio: ${chosenAudios[0].resolutionText}` : ''}\n\tServer: ${selectedServer}`
-		);
-		console.info(`Selected (Available) Audio Languages: ${chosenAudios.map((a) => a.language.name).join(', ')}`);
+		const videoLanguage = chosenAudios[0]?.language ?? audios[0]?.language ?? langsData.languages.find((lang) => lang.code === options.dubLang[0]);
+		if (videoEnabled && !options.dryRun && !videoLanguage) {
+			console.error('No language for selected video.');
+			return undefined;
+		}
+		const qualityLines = [];
+		if (pass?.role !== 'audio') qualityLines.push(`Video: ${chosenVideoSegments.resolutionText}`);
+		if (pass?.role !== 'video' && chosenAudios.length) qualityLines.push(`Audio: ${chosenAudios[0].resolutionText}`);
+		console.info(`Selected quality: \n\t${qualityLines.join('\n\t')}\n\tServer: ${selectedServer}`);
+		if (pass?.role !== 'video') console.info(`Selected (Available) Audio Languages: ${chosenAudios.map((a) => a.language.name).join(', ')}`);
 		const requestedSubs = (options.dlsubs ?? []) as string[];
 		const allSubs = requestedSubs.includes('all');
 		const wantsSubtitle = (locale: string) => allSubs || (!requestedSubs.includes('none') && requestedSubs.includes(locale));
 		if (options.dryRun) {
-			if (!options.novids) {
+			if (videoEnabled) {
 				const first = chosenVideoSegments.segments[0];
 				if (first?.map?.uri) console.info('Video Stream URL:', first.map.uri);
 				if (first?.uri) console.info('Video first media segment URL:', first.uri);
 				logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
 				logDownloadSkipped();
 			}
-			if (!options.noaudio) {
+			if (audioEnabled) {
 				for (const audio of chosenAudios) {
 					const first = audio.segments[0];
 					if (first?.map?.uri) console.info(`Audio Stream URL (${audio.language.name}):`, first.map.uri);
@@ -1310,7 +1396,7 @@ export default class Hidive implements ServiceClass {
 					logDownloadSkipped();
 				}
 			}
-			if (!options.nosubs && !options.skipsubs) {
+			if (pass?.role !== 'video' && !options.nosubs && !options.skipsubs) {
 				let selectedVtt = false;
 				for (const sub of subs) {
 					const lang = langsData.languages.find((item) => item.new_hd_locale === sub.language);
@@ -1326,27 +1412,31 @@ export default class Hidive implements ServiceClass {
 			}
 			return { dryRun: true, error: false, data: [], fileName: '' };
 		}
-		console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
+		if (videoEnabled) console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
 
-		const fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
+		const fileName = pass?.fileName || parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 
-		if ((chosenAudios[0]?.pssh_wvd && cdm === 'widevine') || (chosenVideoSegments.pssh_wvd && cdm === 'widevine')) {
-			encryptionKeys = await getKeysWVD(chosenVideoSegments.pssh_wvd, 'https://shield-drm.imggaming.com/api/v2/license', {
+		const videoProtection = videoEnabled ? chosenVideoSegments : undefined;
+		const audioProtection = audioEnabled ? chosenAudios[0] : undefined;
+		const widevineInit = videoProtection?.pssh_wvd ?? audioProtection?.pssh_wvd;
+		const playreadyInit = videoProtection?.pssh_prd ?? audioProtection?.pssh_prd;
+		if (widevineInit && cdm === 'widevine') {
+			encryptionKeys = await getKeysWVD(widevineInit, 'https://shield-drm.imggaming.com/api/v2/license', {
 				...clientHeaders(owner),
 				Authorization: `Bearer ${selectedEpisode.jwtToken}`,
 				'X-Drm-Info': 'eyJzeXN0ZW0iOiJjb20ud2lkZXZpbmUuYWxwaGEifQ=='
 			});
 		}
 
-		if ((chosenAudios[0]?.pssh_prd && cdm === 'playready') || (chosenVideoSegments.pssh_prd && cdm === 'playready')) {
-			encryptionKeys = await getKeysPRD(chosenVideoSegments.pssh_prd, 'https://shield-drm.imggaming.com/api/v2/license', {
+		if (playreadyInit && cdm === 'playready') {
+			encryptionKeys = await getKeysPRD(playreadyInit, 'https://shield-drm.imggaming.com/api/v2/license', {
 				...clientHeaders(owner),
 				Authorization: `Bearer ${selectedEpisode.jwtToken}`,
 				'X-Drm-Info': 'eyJzeXN0ZW0iOiJjb20ubWljcm9zb2Z0LnBsYXlyZWFkeSJ9'
 			});
 		}
 
-		if (!options.novids) {
+		if (videoEnabled) {
 			//Download Video
 			logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
 			const tsFile = path.isAbsolute(fileName) ? fileName : path.join(this.cfg.dir.content, fileName);
@@ -1379,7 +1469,7 @@ export default class Hidive implements ServiceClass {
 								title: selectedEpisode.seriesTitle
 							},
 							title: selectedEpisode.title,
-							language: chosenAudios[0].language
+							language: videoLanguage!
 						})
 					: undefined
 			}).download();
@@ -1426,7 +1516,7 @@ export default class Hidive implements ServiceClass {
 							files.push({
 								type: 'Video',
 								path: `${tsFile}.video.m4s`,
-								lang: chosenAudios[0].language,
+								lang: videoLanguage!,
 								isPrimary: true
 							});
 						}
@@ -1435,18 +1525,20 @@ export default class Hidive implements ServiceClass {
 					}
 				}
 			}
-		} else {
+		} else if (!pass) {
 			console.info('Skipping Video');
 		}
 
-		if (!options.noaudio) {
+		if (audioEnabled) {
 			for (const audio of chosenAudios) {
 				const chosenAudioSegments = audio;
 				//Download Audio (if available)
 				logStreamParts('audio', chosenAudioSegments.segments.length, options.partsize);
 				const tempFile = parseFileName(`temp-${selectedEpisode.id}.${chosenAudioSegments.language.name}`, variables, options.numbers, options.override).join(path.sep);
 				const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
-				const outFile = parseFileName(options.fileName + '.' + chosenAudioSegments.language.name, variables, options.numbers, options.override).join(path.sep);
+				const outFile = pass?.fileName
+					? fileName + '.' + chosenAudioSegments.language.name
+					: parseFileName(options.fileName + '.' + chosenAudioSegments.language.name, variables, options.numbers, options.override).join(path.sep);
 				const tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 				const dirName = path.dirname(tsFile);
 				if (!fs.existsSync(dirName)) {
@@ -1532,7 +1624,7 @@ export default class Hidive implements ServiceClass {
 					}
 				}
 			}
-		} else {
+		} else if (!pass) {
 			console.info('Skipping Audio');
 		}
 
@@ -1540,12 +1632,12 @@ export default class Hidive implements ServiceClass {
 			options.dlsubs = ['all'];
 		}
 
-		if (options.nosubs) {
+		if (pass?.role !== 'video' && options.nosubs) {
 			console.info('Subtitles downloading disabled from nosubs flag.');
 			options.skipsubs = true;
 		}
 
-		if (!options.skipsubs && options.dlsubs.indexOf('none') == -1) {
+		if (pass?.role !== 'video' && !options.skipsubs && options.dlsubs.indexOf('none') == -1) {
 			if (subs.length > 0) {
 				let subIndex = 0;
 				for (const sub of subs) {
@@ -1601,7 +1693,7 @@ export default class Hidive implements ServiceClass {
 				console.warn("Can't find urls for subtitles!");
 				options.subdlfailed = true;
 			}
-		} else {
+		} else if (pass?.role !== 'video') {
 			console.info('Subtitles downloading skipped!');
 		}
 

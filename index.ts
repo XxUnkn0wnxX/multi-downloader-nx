@@ -142,9 +142,9 @@ import { claimServiceInstance } from './modules/module.service-instance';
 
 			const service = argv.service === 'crunchy' ? new Crunchy(false, recoveryBudget) : new Service();
 			const result = await service.cli();
-			if (argv.service === 'crunchy' && result === false) {
+			if ((argv.service === 'crunchy' || argv.service === 'hidive') && result === false) {
 				process.exitCode = 1;
-				break;
+				if (argv.service === 'crunchy') break;
 			}
 		}
 	} else if (argv.service) {
@@ -156,6 +156,6 @@ import { claimServiceInstance } from './modules/module.service-instance';
 
 		const service = argv.service === 'crunchy' ? new Crunchy(false, recoveryBudget) : new Service();
 		const result = await service.cli();
-		if (argv.service === 'crunchy' && result === false) process.exitCode = 1;
+		if ((argv.service === 'crunchy' || argv.service === 'hidive') && result === false) process.exitCode = 1;
 	}
 })();

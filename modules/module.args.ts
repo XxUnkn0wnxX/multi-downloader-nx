@@ -33,7 +33,7 @@ export type TAppArg<T extends boolean | string | number | unknown[], K = any> = 
 	alias?: string;
 	describe: string;
 	sharedHelp?: string;
-	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string }>>;
+	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; configKey?: string; defaultLabel?: string }>>;
 	docDescribe: true | string; // true means use describe for the docs
 	defaultLabel?: string;
 	default?:
@@ -365,7 +365,18 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'vstream',
 		group: 'dl',
 		alias: 'vs',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
+		sharedHelp: 'Select the HIDIVE video sign-in (web or api). Defaults to the active sign-in.',
+		serviceDocs: {
+			hidive: {
+				usage: '${type}',
+				choices: ['web', 'api'],
+				configKey: 'hidiveVstream',
+				defaultLabel: 'active sign-in',
+				description:
+					'Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+			}
+		},
 		type: 'string',
 		describe:
 			'Select a specific Crunchyroll video playback endpoint by device. Use web for the browser profile saved at sign-in. Availability and quality depend on the service.',
@@ -381,7 +392,18 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'astream',
 		group: 'dl',
 		alias: 'as',
-		service: ['crunchy'],
+		service: ['crunchy', 'hidive'],
+		sharedHelp: 'Select the HIDIVE audio sign-in (web or api). Defaults to the active sign-in.',
+		serviceDocs: {
+			hidive: {
+				usage: '${type}',
+				choices: ['web', 'api'],
+				configKey: 'hidiveAstream',
+				defaultLabel: 'active sign-in',
+				description:
+					'Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+			}
+		},
 		type: 'string',
 		describe:
 			'Select a specific Crunchyroll audio playback endpoint by device. Use web for the browser profile saved at sign-in. Available renditions and bitrate depend on the service, account, and episode.',
@@ -858,7 +880,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'check-auth',
 		describe: 'Refresh and check the saved sign-ins for this service',
 		docDescribe:
-			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to renew each saved HIDIVE sign-in and show its account email and country when available. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
+			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
 		group: 'util',
 		service: ['crunchy', 'hidive'],
 		type: 'boolean',
