@@ -288,7 +288,7 @@ try {
 		};
 		return { service, calls };
 	}
-	const jsonResponse = (value) => ({ ok: true, res: { json: async () => value } });
+	const jsonResponse = (value) => ({ ok: true, res: { ok: true, json: async () => value } });
 	const successfulResponses = {
 		auth: jsonResponse({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 }),
 		profile: jsonResponse({ username: 'test-user', email: 'test@example.invalid', account_id: 'fixture-account' }),
@@ -3173,7 +3173,7 @@ try {
 			])
 		);
 		try {
-			for (const scenario of ['valid', 'rejected', 'limited', 'http1', 'missing', 'unreadable']) {
+			for (const scenario of ['valid', 'moved', 'no-country', 'country-limited', 'rejected', 'limited', 'http1', 'missing', 'unreadable']) {
 				logs.length = 0;
 				const savedBefore = saved.length;
 				cfg.loadCRSessions = (strict) => {
@@ -3189,6 +3189,16 @@ try {
 					assert.equal(options.requireHttp2, true);
 					assert.equal(options.quietDebug, true);
 					assert.equal(options.signal.aborted, false);
+					if (url === 'cms') {
+						const slot = options.headers.Authorization.replace('Bearer new-', '');
+						assert(slots.includes(slot));
+						assert.equal(options.headers['User-Agent'], agents[slot]);
+						calls.push('cms:' + slot);
+						if (scenario === 'no-country') return { ok: false, error: { name: 'TimeoutError' } };
+						if (scenario === 'country-limited') return { ok: false, res: new Response(null, { status: 429 }) };
+						const country = (scenario === 'moved' ? ['NZ', 'AU', 'GB'] : ['AU', 'NZ', 'US'])[slots.indexOf(slot)];
+						return jsonResponse({ cms_web: { bucket: `/${country}/index`, policy: 'p', signature: 's', key_pair_id: 'k' } });
+					}
 					if (url === 'profile') {
 						const slot = options.headers.Authorization.replace('Bearer new-', '');
 						assert(slots.includes(slot));
@@ -3219,10 +3229,15 @@ try {
 					options.onResponse?.(res);
 					return { ok: res.ok, res };
 				};
-				assert.equal(await service.checkAuth(), scenario === 'valid');
+				const allValid = ['valid', 'moved', 'no-country'].includes(scenario);
+				assert.equal(await service.checkAuth(), allValid);
+				const verifiedRoutes = (slot) => ['refresh:' + slot, 'profile:' + slot, 'cms:' + slot];
 				const expectedCalls = {
-					valid: slots.flatMap((slot) => ['refresh:' + slot, 'profile:' + slot]),
-					rejected: ['refresh:androidtv', 'profile:androidtv', 'refresh:android', 'refresh:web', 'refresh:web', 'refresh:web'],
+					valid: slots.flatMap(verifiedRoutes),
+					moved: slots.flatMap(verifiedRoutes),
+					'no-country': slots.flatMap(verifiedRoutes),
+					'country-limited': verifiedRoutes('androidtv'),
+					rejected: [...verifiedRoutes('androidtv'), 'refresh:android', 'refresh:web', 'refresh:web', 'refresh:web'],
 					limited: ['refresh:androidtv'],
 					http1: slots.map((slot) => 'refresh:' + slot),
 					missing: [],
@@ -3231,20 +3246,25 @@ try {
 				assert.deepEqual(calls, expectedCalls[scenario]);
 				const summary = labels.map((label) => logs.find(([, line]) => line.startsWith(label + ':'))?.[1]);
 				if (scenario === 'http1') assert(summary.every((line) => line.includes('HTTP/2 is required') && !line.includes('Sign in again')));
-				if (scenario === 'valid') {
+				if (allValid) {
+					assert.deepEqual(
+						summary,
+						labels.map((label) => `${label}: Valid (refreshed)`)
+					);
+					const countries = scenario === 'valid' ? ['AU', 'NZ', 'US'] : scenario === 'moved' ? ['NZ', 'AU', 'GB'] : [];
 					assert.deepEqual(
 						logs.map(([, line]) => line),
-						[
-							'Refreshing Crunchyroll Android TV session...',
-							'Android TV: Valid (refreshed)',
-							'',
-							'Refreshing Crunchyroll Android phone session...',
-							'Android phone: Valid (refreshed)',
-							'',
-							'Refreshing Crunchyroll web session...',
-							'Browser cookie: Valid (refreshed)'
-						]
+						['Android TV', 'Android phone', 'web'].flatMap((name, index) => [
+							...(index ? [''] : []),
+							`Refreshing Crunchyroll ${name} session...`,
+							summary[index],
+							...(countries[index] ? [`Your Country: %s ${countries[index]}`] : [])
+						])
 					);
+				}
+				if (scenario === 'country-limited') {
+					assert.match(summary[0], /Valid \(refreshed\)/);
+					assert(summary.slice(1).every((line) => /skipped after HTTP 429/.test(line)));
 				}
 				if (scenario === 'rejected') {
 					assert.match(summary[1], /refresh rejected.*Sign in again with .*--device android/);
@@ -3259,7 +3279,7 @@ try {
 				}
 				if (scenario === 'unreadable') assert(summary.every((line) => line.endsWith('Unverified (cannot read saved sign-ins)')));
 				assert.equal(service.token, sessions.web);
-				assert.equal(saved.length - savedBefore, scenario === 'valid' ? 3 : scenario === 'rejected' ? 1 : 0);
+				assert.equal(saved.length - savedBefore, allValid ? 3 : ['rejected', 'country-limited'].includes(scenario) ? 1 : 0);
 				for (const refreshed of saved.slice(savedBefore)) {
 					assert.equal(refreshed.web_auth_profile?.userAgent ?? refreshed.device_user_agent, agents[refreshed.device_id]);
 				}
@@ -3273,13 +3293,46 @@ try {
 						assert.equal(owner.session.access_token, 'new-' + slot);
 						assert.equal(service.playbackHeaders(owner).headers['User-Agent'], agents[slot]);
 					}
-					assert.deepEqual(calls, expectedCalls.valid, 'automatic track refresh and profile checks use the same three distinct identities');
+					assert.deepEqual(
+						calls,
+						slots.flatMap((slot) => ['refresh:' + slot, 'profile:' + slot]),
+						'automatic track refresh and profile checks use the same three distinct identities'
+					);
 				}
 			}
 		} finally {
 			cfg.loadCRSessions = originalLoad;
 			cfg.saveCRTokenAtomic = originalSave;
 		}
+	});
+	await test('Crunchyroll reports the live CMS country once when it reuses the same policy', async () => {
+		logs.length = 0;
+		const { service, calls } = makeService({
+			cms: jsonResponse({ cms_web: { bucket: '/NZ/index', policy: 'p', signature: 's', key_pair_id: 'k', expires: new Date(Date.now() + 60_000).toISOString() } })
+		});
+		service.token = { auth_type: 'web', country: 'AU', access_token: 'fixture-access', web_auth_profile: phoneAuth.webAuthProfile('firefox', 'darwin') };
+		assert.equal(await service.getCMStoken(true), true);
+		assert.equal(await service.getCMStoken(true), true);
+		assert.deepEqual(
+			calls.map(({ url }) => url),
+			['cms']
+		);
+		assert.equal(calls[0].options.headers.Authorization, 'Bearer fixture-access');
+		assert.equal(calls[0].options.headers['User-Agent'], service.token.web_auth_profile.userAgent);
+		assert.equal(logs.filter(([, line]) => line.startsWith('Your Country:')).length, 1);
+		assert(logs.some(([, line]) => /Your Country:.*NZ/s.test(line)));
+		const explicit = { ...service.token, web_auth_profile: phoneAuth.webAuthProfile('chrome', 'darwin') };
+		service.resolvePlaybackRouting = async () => ({ video: { session: explicit } });
+		service.refreshToken = async (ifNeeded) => {
+			assert.equal(service.token, explicit, 'an explicit playback owner can have the same access token and a different browser');
+			return service.getCMStoken(ifNeeded);
+		};
+		assert.equal(await service.prepareMediaDownload({}), true);
+		assert.deepEqual(
+			calls.map(({ url }) => url),
+			['cms', 'cms']
+		);
+		assert.equal(calls[1].options.headers['User-Agent'], explicit.web_auth_profile.userAgent);
 	});
 	await test('real and preview downloads refresh rejected unexpired access before fetching season metadata', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];
@@ -4106,15 +4159,17 @@ try {
 			logs.length = 0;
 			const { service, calls } = makeService({
 				...successfulResponses,
-				auth: { ok: true, res: Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600 }) }
+				auth: { ok: true, res: Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600, country: 'AU' }) }
 			});
 			const handler = Object.assign(Object.create(Handler.prototype), { crunchy: service });
 			handler.getDefaults();
 			assert.equal((await handler.auth({ username, password: 'fixture-password' })).isOk, true);
 			assert.deepEqual(
 				calls.map(({ url }) => url),
-				grant === 'password' ? ['auth', 'profile'] : ['auth', 'profile', 'cms']
+				['auth', 'profile', 'cms']
 			);
+			assert(logs.some(([, line]) => /Your Country:.*US/s.test(line)));
+			assert(!logs.some(([, line]) => /Your Country:.*AU/s.test(line)));
 			assert.equal(new URLSearchParams(calls[0].options.body).get('grant_type'), grant);
 			assert.equal(service.token.access_token, 'fixture-access');
 			assert(!logs.some(([, line]) => /Dry run/i.test(line)));

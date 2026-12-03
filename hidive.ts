@@ -63,6 +63,8 @@ type MediaPass = { role: 'video' | 'audio'; fileName?: string };
 type HidiveClient = Readonly<{ userAgent?: string }>;
 // Match the direct API sign-in transport, including when aria2c transfers its media.
 const apiUserAgent = 'undici';
+const accountProfilePath = '/v2/user/profile';
+const callerCountryPath = '/v3/i18n/country-codes';
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
 type HidiveAuthCheck = { message: string; valid?: boolean; rateLimited?: boolean };
@@ -134,7 +136,7 @@ export default class Hidive implements ServiceClass {
 	private token: Record<string, any>;
 	private accountClient: HidiveClient;
 	private req: reqModule.Req;
-	private reportedAccount?: HidiveClient;
+	private accountReport?: { owner: HidiveClient; result: Promise<boolean> };
 
 	constructor(
 		private debug = false,
@@ -368,7 +370,7 @@ export default class Hidive implements ServiceClass {
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
 		if (!apiReq.ok || !apiReq.res) {
 			const response = apiReq.res ?? apiReq.error?.res;
-			if ((endpoint === '/v2/user/profile' || endpoint === '/v2/user/address') && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
+			if ((endpoint === accountProfilePath || endpoint === callerCountryPath) && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (response?.status === 429) {
 				const scope = recordRateLimit && !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
 				const record =
@@ -532,7 +534,6 @@ export default class Hidive implements ServiceClass {
 			console.error(this.signInRequired);
 			return false;
 		}
-		if (this.token.account_info) await this.showAccount(this.accountClient);
 		const expired = accessTokenExpired(this.token.authorisationToken);
 		const expiry = tokenClaims(this.token.authorisationToken)?.exp;
 		const expiresAt = typeof expiry === 'number' ? new Date(expiry * 1000) : undefined;
@@ -561,6 +562,7 @@ export default class Hidive implements ServiceClass {
 		const owner = this.accountClient;
 		const wait = Math.max(remainingRateWait(saved.get('series')), expired ? remainingRateWait(saved.get(renewalScope)) : 0);
 		if (wait > 0) {
+			if (this.token.account_info) this.printAccount();
 			reportSaved();
 			console.warn(`Catalog check deferred for ${Math.ceil(wait / 1000)}s (saved wait).`);
 			return false;
@@ -574,6 +576,7 @@ export default class Hidive implements ServiceClass {
 		const controller = new AbortController();
 		const cancel = () => controller.abort();
 		const deadline = () => AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+		let accountShown = false;
 		process.once('SIGINT', cancel);
 		process.once('SIGTERM', cancel);
 		indicator.start();
@@ -606,18 +609,20 @@ export default class Hidive implements ServiceClass {
 				console.error('HIDIVE catalog returned unexpected series data.');
 				return false;
 			}
-			if (!(await this.showAccount(owner, catalogDeadline))) return false;
+			accountShown = await this.showAccount(owner, catalogDeadline);
+			if (!accountShown) return false;
 			console.info(`HIDIVE catalog access confirmed (HTTP ${result.res.status}).`);
 			return true;
 		} finally {
 			process.off('SIGINT', cancel);
 			process.off('SIGTERM', cancel);
 			indicator.stop();
+			if (!accountShown && this.accountClient === owner && this.token.account_info?.email) this.printAccount();
 			reportSaved();
 		}
 	}
 
-	private printAccount() {
+	private printAccount(country?: string) {
 		const display = (value: unknown) =>
 			typeof value === 'string'
 				? value
@@ -634,52 +639,53 @@ export default class Hidive implements ServiceClass {
 			if (this.token.auth_type === 'web' && this.token.viewing_profile_id !== undefined)
 				console.debug(`[DEBUG] HIDIVE viewing profile: ${display(this.token.viewing_profile_id) || 'account default'}`);
 		}
-		const country = typeof info?.country === 'string' && /^[A-Z]{2}$/.test(info.country) ? info.country : undefined;
 		printAccountDetails(console, { ...(email && { user: email }), ...(country && { country }) });
 	}
 
-	private async readAccountInfo(parentSignal?: AbortSignal) {
+	private async readAccountProfile(signal: AbortSignal): Promise<{ valid: boolean; status?: number }> {
 		const previous = this.token;
-		const timeout = AbortSignal.timeout(10_000);
-		const signal = parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout;
-		if (signal.aborted) return;
-		const profileResult = await this.apiReqOnce('/v2/user/profile', '', 'auth', 'GET', undefined, signal);
-		if (previous !== this.token) return;
-		const profile = profileResult.ok ? await profileResult.res?.json().catch(() => undefined) : undefined;
-		if (previous !== this.token) return;
-		const cached = previous.account_info;
-		const email = profile && typeof profile === 'object' ? (typeof profile.contactEmail === 'string' ? profile.contactEmail.trim() : undefined) : cached?.email;
-		let country = cached?.country;
-		const profileStatus = (profileResult.res ?? profileResult.error?.res)?.status;
-		let status = profileStatus;
-		if (profileStatus !== 401 && profileStatus !== 403 && profileStatus !== 429 && !signal.aborted) {
-			const addressResult = await this.apiReqOnce('/v2/user/address', '', 'auth', 'GET', undefined, signal);
-			if ((addressResult.res ?? addressResult.error?.res)?.status === 429) status = 429;
-			const addresses = addressResult.ok ? await addressResult.res?.json().catch(() => undefined) : undefined;
-			if (previous !== this.token) return;
-			if (Array.isArray(addresses)) {
-				const address = addresses.find((entry) => entry?.default === true) ?? (addresses.length === 1 ? addresses[0] : undefined);
-				country = typeof address?.countryCode === 'string' && /^[A-Z]{2}$/i.test(address.countryCode) ? address.countryCode.toUpperCase() : undefined;
-			}
+		if (signal.aborted) return { valid: false };
+		const result = await this.apiReqOnce(accountProfilePath, '', 'auth', 'GET', undefined, signal).catch((): HidiveApiResult => ({ ok: false }));
+		if (!result.ok || !result.res?.ok) return { valid: false, status: (result.res ?? result.error?.res)?.status };
+		const profile = await result.res.json().catch(() => undefined);
+		if (previous !== this.token || signal.aborted) return { valid: false };
+		if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return { valid: false, status: result.res.status };
+		const email = hasCredential(profile.contactEmail) ? profile.contactEmail.trim() : undefined;
+		if (profile.error != null || (!email && !hasCredential(profile.name?.fullName))) return { valid: false, status: result.res.status };
+		if (email && previous.account_info?.email !== email) {
+			const account_info = { ...previous.account_info, email };
+			// Preserve saved address metadata and the credential generation during a metadata update.
+			if (yamlCfg.saveNewHDToken({ ...previous, account_info }, previous)) previous.account_info = account_info;
 		}
-		if (!email && !country && !cached) return status;
-		const account_info = { ...(email && { email }), ...(country && { country }) };
-		if (cached && Object.keys(cached).length === Object.keys(account_info).length && cached.email === email && cached.country === country) return status;
-		const next = { ...previous, account_info };
-		// A metadata update must not invalidate a renewal already using this credential generation.
-		if (yamlCfg.saveNewHDToken(next, previous)) previous.account_info = account_info;
-		return status;
+		return { valid: true };
 	}
 
-	private async showAccount(owner: HidiveClient, signal?: AbortSignal) {
+	private async readCallerCountry(signal: AbortSignal): Promise<{ country?: string; rateLimited?: boolean }> {
+		if (signal.aborted) return {};
+		const result = await this.apiReqOnce(callerCountryPath, '', 'auth', 'GET', undefined, signal).catch((): HidiveApiResult => ({ ok: false }));
+		if ((result.res ?? result.error?.res)?.status === 429) return { rateLimited: true };
+		if (!result.ok || !result.res?.ok) return {};
+		const data = await result.res.json().catch(() => undefined);
+		const code = data?.callerCountryCode;
+		return !signal.aborted && typeof code === 'string' && /^[A-Z]{2}$/i.test(code) ? { country: code.toUpperCase() } : {};
+	}
+
+	private async showAccount(owner: HidiveClient, parentSignal?: AbortSignal) {
 		if (owner !== this.accountClient) return false;
-		if (this.reportedAccount !== owner) {
-			if (!this.token.account_info) await this.readAccountInfo(signal);
-			if (owner !== this.accountClient) return false;
-			this.printAccount();
-			this.reportedAccount = owner;
+		if (this.accountReport?.owner !== owner) {
+			const result = (async () => {
+				const timeout = AbortSignal.timeout(10_000);
+				const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+				const profile = this.token.account_info?.email ? undefined : await this.readAccountProfile(signal);
+				if (owner !== this.accountClient) return false;
+				const location = profile?.status === 429 ? {} : await this.readCallerCountry(signal);
+				if (owner !== this.accountClient) return false;
+				this.printAccount(location.country);
+				return true;
+			})();
+			this.accountReport = { owner, result };
 		}
-		return true;
+		return this.accountReport.result;
 	}
 
 	private async checkSavedSignIns(): Promise<boolean> {
@@ -726,10 +732,15 @@ export default class Hidive implements ServiceClass {
 			return { message: status ? `Unverified (refresh returned HTTP ${status})` : 'Unverified (refresh failed)', rateLimited: status === 429 };
 		}
 
-		const status = await this.readAccountInfo();
-		this.printAccount();
-		if (status === 429 || status === 401 || status === 403) return { message: `Unverified (account details returned HTTP ${status})`, rateLimited: status === 429 };
-		return { message: this.token.authorisationToken === previous ? 'Valid' : 'Valid (refreshed)', valid: true };
+		const profile = await this.readAccountProfile(AbortSignal.timeout(10_000));
+		if (!profile.valid) {
+			const status = profile.status;
+			const reason = status === undefined ? 'profile request unavailable' : status >= 200 && status < 300 ? 'unexpected profile response' : `profile returned HTTP ${status}`;
+			return { message: `Unverified (${reason})`, rateLimited: status === 429 };
+		}
+		const location = await this.readCallerCountry(AbortSignal.timeout(5_000));
+		this.printAccount(location.country);
+		return { message: this.token.authorisationToken === previous ? 'Valid' : 'Valid (refreshed)', valid: true, rateLimited: location.rateLimited };
 	}
 
 	public async checkAuth(signal?: AbortSignal): Promise<boolean> {

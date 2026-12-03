@@ -667,7 +667,7 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -710,7 +710,7 @@ Use `--service hidive` before these options. For the full help on your computer,
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --device [api|web|chrome] [browser]` | `string` | `No` | `—` | `—` |
 
-Use `--device api` for the same API login as `--auth` in an AniDL window. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).
+Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -816,7 +816,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |

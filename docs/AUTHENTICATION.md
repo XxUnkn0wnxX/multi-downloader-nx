@@ -154,6 +154,8 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 Run `--service crunchy --check-auth` by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml`. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions.
 
+When available, `Your Country` shows the current region Crunchyroll reports in the CMS response for the session being checked. Country lookup is optional. An HTTP 429 stops subsequent online checks.
+
 <details>
 <summary>🪟 Windows — PowerShell</summary>
 
@@ -231,11 +233,11 @@ Select a viewing profile if HIDIVE asks. The window closes automatically once An
 
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. AniDL checks API and Web in that order, with a separate result for each. A saved sign-in renews with its own credentials. A missing type reports `Not present`. The check exits 0 only when both are valid. A live HTTP 429 stops further online checks. Status and downloads still work with a single valid sign-in. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
+In an `endpoints-update` build, run the check by itself. AniDL checks API and Web in that order, with a separate result for each. A saved sign-in renews with its own credentials and must pass an account profile request to be marked valid. A missing type reports `Not present`. The check exits 0 only when both are valid. A live HTTP 429 stops further online checks. Status and downloads still work with a single valid sign-in. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
 
 HIDIVE keeps one API and one web slot. The most recent sign-in selects the active slot for status and media commands. Checking both slots leaves that selection intact. For media, use `--vstream web|api` and `--astream web|api` to select either track independently. Each omitted flag uses the active login. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
 
-The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the two-letter country from the account’s default address. Use `--debug` on status or playback to see the saved sign-in type and web browser profile. Status uses cached details when available. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
+The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the country HIDIVE reports for the current connection. A country lookup failure leaves this line out and does not invalidate a verified sign-in. Use `--debug` on status or playback to see the saved sign-in type and web browser profile. Status can reuse cached email. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

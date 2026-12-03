@@ -212,7 +212,7 @@ if (data) {
 				assert.equal(options.method, 'GET');
 				assert.equal(options.requireHttp2, true);
 				assert.equal(ua, browserProfile.userAgent);
-				if (mode === 'restart' || mode === 'renew-mismatch') {
+				if (mode === 'restart' || mode === 'renew-mismatch' || mode.startsWith('profile-failure')) {
 					const saved = readStore(data).sessions.web;
 					assert.equal(Authorization, `Mixed ${saved.authorisationToken} ${saved.refreshToken}`);
 					note('renew');
@@ -229,13 +229,26 @@ if (data) {
 				note('renew API');
 				return response(apiSession);
 			}
-			if (url.pathname === '/api/v2/user/profile' || url.pathname === '/api/v2/user/address' || url.pathname === '/api/v4/series/3926') {
+			if (url.pathname === '/api/v2/user/profile' || url.pathname === '/api/v3/i18n/country-codes' || url.pathname === '/api/v4/series/3926') {
+				if (mode === 'catalog-failure-503') note(url.pathname);
 				const saved = readStore(data);
 				const owner = url.pathname.endsWith('/3926') ? saved.active : Authorization === `Bearer ${saved.sessions.api.authorisationToken}` ? 'api' : 'web';
 				assert.equal(Authorization, `Bearer ${saved.sessions[owner].authorisationToken}`);
 				assert.equal(ua, owner === 'api' ? 'undici' : browserProfile.userAgent);
-				if (url.pathname.endsWith('profile')) return response({ contactEmail: 'fixture@example.invalid' });
-				if (url.pathname.endsWith('address')) return response([]);
+				if (url.pathname.endsWith('profile')) {
+					if (mode === 'profile-failure-503') return { ok: false, res: new Response(null, { status: 503 }) };
+					if (mode === 'profile-failure-transport') return { ok: false, error: { name: 'TimeoutError' } };
+					if (mode === 'profile-failure-empty') return response({});
+					if (mode === 'profile-failure-error') return response({ error: 'service unavailable' });
+					return response({ contactEmail: 'fixture@example.invalid' });
+				}
+				if (url.pathname.endsWith('country-codes')) {
+					assert.equal(options.useProxy, true);
+					if (mode === 'location-failure') return { ok: false, res: new Response(null, { status: 503 }) };
+					if (mode.startsWith('location-')) return response({ callerCountryCode: mode.split('-')[1] });
+					return response({ callerCountryCode: owner === 'api' ? 'AU' : 'NZ' });
+				}
+				if (mode === 'catalog-failure-503') return { ok: false, res: new Response(null, { status: 503 }) };
 				return response({ id: 3926, seasons: [] });
 			}
 			throw new Error('Unexpected HIDIVE fixture route ' + url.pathname);
@@ -307,6 +320,31 @@ if (data) {
 		assert.match(run('renew-mismatch', 'chrome', 'fixture-viewer', ['--check-auth'], 1).output, /Web: Unverified/);
 		assert.deepEqual(readStore(dir).sessions.web, saved.sessions.web);
 		assert.equal(readStore(dir).active, 'api');
+		for (const [mode, reason] of [
+			['profile-failure-503', 'profile returned HTTP 503'],
+			['profile-failure-transport', 'profile request unavailable'],
+			['profile-failure-empty', 'unexpected profile response'],
+			['profile-failure-error', 'unexpected profile response']
+		]) {
+			const checked = run(mode, 'chrome', 'fixture-viewer', ['--check-auth'], 1);
+			for (const label of ['API', 'Web']) assert(checked.output.includes(`${label}: Unverified (${reason})`));
+			assert(!checked.output.includes('Your Country:'));
+			assert.equal(readStore(dir).active, 'api');
+		}
+		const cached = readStore(dir);
+		cached.sessions.api.account_info.country = 'AU';
+		const cachedStore = YAML.stringify(cached);
+		fs.writeFileSync(storePath, cachedStore);
+		const failedStatus = run('catalog-failure-503', 'firefox', null, ['--check-status'], 1);
+		assert.equal(failedStatus.trace, '/api/v4/series/3926\n');
+		assert.deepEqual(failedStatus.output.match(/^USER:.*$/gm), ['USER: fixture@example.invalid']);
+		assert(!failedStatus.output.includes('Your Country:'));
+		assert.equal(fs.readFileSync(storePath, 'utf8'), cachedStore);
+		for (const code of ['AU', 'NZ', 'failure']) {
+			const status = run(`location-${code}`, 'firefox', null, ['--check-status']);
+			const locationLines = status.output.match(/^Your Country:.*$/gm) ?? [];
+			assert.deepEqual(locationLines, code === 'failure' ? [] : [`Your Country: ${code}`]);
+		}
 		assert.equal(run('dry-run', 'chrome', null, ['--device', 'chrome', '--dry-run']).trace, '');
 		assert.equal(run('invalid', 'chrome', null, ['--device', 'chrome'], 1, 'crunchy').trace, '');
 		assert.equal(run('invalid', 'firefox', null, ['--device', 'web', 'safari'], 1).trace, '');

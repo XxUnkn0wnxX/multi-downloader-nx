@@ -352,11 +352,14 @@ assert.equal(apiArgs.crunchyAuthExplicit, true);
 assert.equal(apiArgs.dryRun, true);
 assert.equal(apiArgs.token, undefined);
 assert.equal(apiArgs.password, undefined);
-for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']])
-	assert.match(
-		throwsCliError(() => parse(['--device', 'api', ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
-		/--service hidive --device api/
-	);
+for (const device of ['api', 'web', 'chrome']) {
+	for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']]) {
+		assert.match(
+			throwsCliError(() => parse(['--device', device, ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
+			/HIDIVE --device api or --device web \[firefox\|chrome\]/
+		);
+	}
+}
 for (const [flag, id, episode] of [
 	['--srz', '12345', '4'],
 	['--series', '67890', '7']
@@ -657,6 +660,9 @@ const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device api opens a window for the same API login as --auth/);
+assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /HIDIVE --auth prompts in the terminal/);
+assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device web for website sign-in/);
+assert(!hidiveServiceHelp.includes('--device chrome'));
 assert(!hidiveServiceHelp.includes('--device androidtv'));
 assert(!crunchyServiceHelp.includes('--device api'));
 const adnServiceHelp = help(['--service', 'adn', '--help']);
@@ -713,8 +719,12 @@ const globalReference = docs.split(/<details>/)[0];
 const providerReferences = Object.fromEntries(['crunchy', 'hidive', 'adn'].map((service) => [service, providerBlock(docs, service)]));
 assert.match(providerReferences.crunchy, /`--service crunchy --device \[type\] \[browser\]`/);
 assert.match(providerReferences.hidive, /`--service hidive --device api`/);
-assert(!providerReferences.hidive.includes('`--device web chrome`'));
-for (const command of ['--device web', '--device web firefox', '--device web chrome']) assert(providerReferences.crunchy.includes(`\`${command}\``));
+for (const command of ['--device web', '--device web firefox', '--device web chrome']) {
+	assert(providerReferences.hidive.includes(`\`${command}\``));
+	assert(providerReferences.crunchy.includes(`\`${command}\``));
+}
+assert(providerReferences.hidive.includes('`--device chrome`'));
+assert(!providerReferences.crunchy.includes('`--device chrome`'));
 for (const option of args) {
 	const flag = (option.name.length === 1 ? '-' : '--') + option.name;
 	assert.equal(headings(globalReference).includes(flag), optionAppliesToService(option), `global reference placement for ${flag}`);

@@ -98,6 +98,8 @@ const refresh = '/v2/token/refresh';
 const guest = '/v2/login/guest/checkin';
 const init = '/v1/init/';
 const season = '/v4/example';
+const location = '/v3/i18n/country-codes';
+const country = (callerCountryCode) => success({ callerCountryCode, countryCodes: ['AU', 'NZ'] });
 
 {
 	const api = { auth_type: 'api', authorisationToken: 'fixture-api-start', refreshToken: 'fixture-api-refresh' };
@@ -112,26 +114,30 @@ const season = '/v4/example';
 		[
 			success({ authorisationToken: 'fixture-new-api' }),
 			success({ name: { fullName: 'Fixture One' }, contactEmail: 'one@example.invalid' }),
-			success([
-				{ default: false, countryCode: 'GB' },
-				{ default: true, countryCode: 'AU', postalCode: 'fixture-private' }
-			]),
+			country('AU'),
 			success({ authentication: { authorisationToken: 'fixture-new-web' } }),
 			success({ contactEmail: 'two@example.invalid' }),
-			success([])
+			country('NZ')
 		],
 		api
 	);
 	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
 	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'api', sessions: { api, web } });
 	assert.equal(await f.service.cli(), true);
-	assert.deepEqual(paths(f), [refresh, '/v2/user/profile', '/v2/user/address', init, '/v2/user/profile', '/v2/user/address']);
+	assert.deepEqual(paths(f), [refresh, '/v2/user/profile', '/v3/i18n/country-codes', init, '/v2/user/profile', '/v3/i18n/country-codes']);
 	assert.deepEqual(
 		f.requests.map(({ headers }) => headers['User-Agent']),
 		['undici', 'undici', 'undici', 'fixture-firefox', 'fixture-firefox', 'fixture-firefox']
 	);
 	assert.equal(f.requests[1].headers.Authorization, 'Bearer fixture-new-api');
 	assert.equal(f.requests[4].headers.Authorization, 'Bearer fixture-new-web');
+	assert.deepEqual(
+		f.requests.filter(({ url }) => url.endsWith(location)).map(({ useProxy, headers }) => [useProxy, headers.Authorization]),
+		[
+			[true, 'Bearer fixture-new-api'],
+			[true, 'Bearer fixture-new-web']
+		]
+	);
 	assert(f.logs.includes('Refreshing HIDIVE API session...'));
 	assert(f.logs.includes('API: Valid (refreshed)'));
 	assert(f.logs.includes('USER: one@example.invalid'));
@@ -142,28 +148,23 @@ const season = '/v4/example';
 	assert(f.logs.includes('USER: two@example.invalid'));
 	assert.deepEqual(
 		f.logs.filter((line) => line.includes('Your Country:')),
-		['Your Country: AU']
+		['Your Country: AU', 'Your Country: NZ']
 	);
 	assert(!JSON.stringify(f.saves).includes('fixture-private'));
 	assert(!f.logs.some((line) => line.includes('****')));
 }
 {
 	const token = { auth_type: 'api', authorisationToken: 'fixture-mask-1234', refreshToken: 'fixture-ref' };
-	const f = fixture(key, [success({}), success([])], token);
-	assert(await f.service.showAccount(f.service.accountClient));
-	assert(await f.service.showAccount(f.service.accountClient));
-	assert.deepEqual(paths(f), ['/v2/user/profile', '/v2/user/address']);
+	const f = fixture(key, [success({}), country(undefined)], token);
+	assert.deepEqual(await Promise.all([f.service.showAccount(f.service.accountClient), f.service.showAccount(f.service.accountClient)]), [true, true]);
+	assert.deepEqual(paths(f), ['/v2/user/profile', '/v3/i18n/country-codes']);
 	assert(!f.logs.some((line) => line.includes('USER:') || line.includes('1234')));
 	assert(!f.logs.join(' ').includes(token.authorisationToken));
 }
 {
 	const api = { auth_type: 'api', authorisationToken: 'fixture-api-abv4', refreshToken: 'fixture-ref' };
 	const web = { ...api, auth_type: 'web', web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on macOS' } };
-	const f = fixture(
-		key,
-		[failure(429), success({ authentication: { authorisationToken: 'fixture-renewed-web' } }), success({}), success([{ default: true, countryCode: 'gb' }])],
-		api
-	);
+	const f = fixture(key, [failure(429)], api);
 	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
 	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'web', sessions: { api, web } });
 	assert.equal(await f.service.cli(), false);
@@ -174,12 +175,19 @@ const season = '/v4/example';
 }
 {
 	const account_info = { email: 'cached@example.invalid', country: 'AU' };
-	const f = fixture(key, [success({ contactEmail: 'new@example.invalid' }), failure(503)], { authorisationToken: 'fixture-user', refreshToken: 'fixture-refresh', account_info });
-	await f.service.readAccountInfo();
-	f.service.printAccount();
-	assert(f.logs.includes('USER: new@example.invalid'));
-	assert(f.logs.includes('Your Country: AU'));
-	assert.deepEqual(Object.keys(f.saves[0].account_info).sort(), ['country', 'email']);
+	const saved = { authorisationToken: 'fixture-user', refreshToken: 'fixture-refresh', account_info };
+	for (const code of ['AU', 'NZ', undefined]) {
+		const f = fixture(key, [code ? country(code) : failure(503)], saved);
+		assert(await f.service.showAccount(f.service.accountClient));
+		assert.deepEqual(paths(f), [location]);
+		assert(f.logs.includes('USER: cached@example.invalid'));
+		assert.deepEqual(
+			f.logs.filter((line) => line.startsWith('Your Country:')),
+			code ? [`Your Country: ${code}`] : []
+		);
+		assert.equal(f.saves.length, 0);
+		assert.equal(saved.account_info.country, 'AU');
+	}
 }
 for (const type of ['api', 'web']) {
 	const token = {
@@ -189,18 +197,14 @@ for (const type of ['api', 'web']) {
 		...(type === 'web' && { web_auth_profile: { deviceType: 'Chrome on Windows', userAgent: 'fixture-browser' } })
 	};
 	const body = { authorisationToken: 'fixture-refreshed-token' };
-	const f = fixture(
-		key,
-		[success(type === 'web' ? { authentication: body } : body), success({ contactEmail: 'viewer@example.invalid' }), success([{ default: true, countryCode: 'AU' }])],
-		token
-	);
+	const f = fixture(key, [success(type === 'web' ? { authentication: body } : body), success({ name: { fullName: 'Fixture Viewer' } }), failure(503)], token);
 	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
 	f.service.debug = false;
 	assert.equal(await f.service.cli(), false);
-	assert.deepEqual(paths(f), [type === 'web' ? init : refresh, '/v2/user/profile', '/v2/user/address']);
+	assert.deepEqual(paths(f), [type === 'web' ? init : refresh, '/v2/user/profile', '/v3/i18n/country-codes']);
 	assert(f.logs.includes((type === 'web' ? 'Web' : 'API') + ': Valid (refreshed)'));
 	assert(f.logs.some((line) => line.startsWith((type === 'web' ? 'API' : 'Web') + ': Not present')));
-	assert(f.logs.includes('USER: viewer@example.invalid'));
+	assert(!f.logs.some((line) => /USER:|Your Country:|Fixture Viewer/.test(line)));
 	assert(!f.logs.some((line) => line.includes('HIDIVE session:')));
 }
 {
@@ -214,16 +218,66 @@ for (const type of ['api', 'web']) {
 	assert(f.logs.includes('API: Unverified (cannot read saved sign-ins)') && f.logs.includes('Web: Unverified (cannot read saved sign-ins)'));
 	assert.equal(f.requests.length, 0);
 }
-for (const stage of ['profile', 'address']) {
+for (const stage of ['profile', 'location']) {
 	const api = { authorisationToken: 'fixture-current', refreshToken: 'fixture-refresh' };
 	const web = { ...api, auth_type: 'web', web_auth_profile: { userAgent: 'fixture-web' } };
-	const f = fixture(key, [renewed(), ...(stage === 'address' ? [success({ contactEmail: 'viewer@example.invalid' })] : []), failure(429)], api);
+	const f = fixture(key, [renewed(), ...(stage === 'location' ? [success({ contactEmail: 'viewer@example.invalid' })] : []), failure(429)], api);
 	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'web', sessions: { web, api } });
 	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
 	assert.equal(await f.service.cli(), false);
-	assert(f.logs.includes('API: Unverified (account details returned HTTP 429)'));
+	assert(f.logs.includes(stage === 'profile' ? 'API: Unverified (profile returned HTTP 429)' : 'API: Valid (refreshed)'));
 	assert(f.logs.includes('Web: Unverified (skipped after HTTP 429)'));
 	assert(!paths(f).includes(init));
+}
+for (const profileFailure of [
+	() => failure(503),
+	() => ({ ok: false, error: { name: 'TimeoutError' } }),
+	() => ({ ok: true, res: new Response('invalid JSON') }),
+	() => success({}),
+	() => success({ error: 'service unavailable' })
+]) {
+	for (const unverified of ['api', 'web', 'both']) {
+		const slot = (auth_type) => ({
+			auth_type,
+			authorisationToken: `${auth_type}-before`,
+			refreshToken: `${auth_type}-refresh`,
+			...(auth_type === 'web' && { web_auth_profile: { userAgent: 'fixture-firefox' } })
+		});
+		const active = unverified === 'api' ? 'api' : 'web';
+		const store = { active, sessions: { api: slot('api'), web: slot('web') } };
+		const isInvalid = (type) => unverified === 'both' || unverified === type;
+		const responses = ['api', 'web'].flatMap((type) => {
+			const renewed = { authorisationToken: `${type}-after` };
+			return [
+				success(type === 'api' ? renewed : { authentication: renewed }),
+				...(isInvalid(type) ? [profileFailure()] : [success({ name: { fullName: 'Fixture Viewer' } }), country('NZ')])
+			];
+		});
+		const f = fixture(key, responses, store.sessions[active]);
+		Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
+		const cfg = f.stubs['./modules/module.cfg-loader'];
+		cfg.loadNewHDSessions = () => store;
+		cfg.saveNewHDToken = (value, expected) => {
+			assert.equal(store.sessions[value.auth_type], expected, 'Renewal writes only the credential generation that was checked');
+			store.sessions[value.auth_type] = value;
+			return true;
+		};
+		assert.equal(await f.service.cli(), false);
+		assert.equal(responses.length, 0);
+		assert.equal(store.active, active);
+		assert.deepEqual(
+			paths(f),
+			['api', 'web'].flatMap((type) => [type === 'api' ? refresh : init, '/v2/user/profile', ...(isInvalid(type) ? [] : [location])])
+		);
+		for (const [type, label] of [
+			['api', 'API'],
+			['web', 'Web']
+		]) {
+			const outcome = f.logs.find((line) => line.startsWith(`${label}:`));
+			assert.match(outcome, isInvalid(type) ? /Unverified \(.*profile/ : /Valid \(refreshed\)/);
+			assert.equal(store.sessions[type].refreshToken, `${type}-refresh`);
+		}
+	}
 }
 for (const missing of [undefined, '', '  ']) {
 	const f = fixture(missing, []);
@@ -468,7 +522,7 @@ for (const stage of ['guest', 'password']) {
 	assert.equal(await f.service.cli(), true);
 	assert.equal(f.saves[0].auth_type, 'api');
 	assert.equal(await f.service.refreshToken(), true);
-	assert.deepEqual(paths(f), [guest, '/v2/login', '/v2/user/profile', '/v2/user/address', refresh]);
+	assert.deepEqual(paths(f), [guest, '/v2/login', '/v2/user/profile', '/v3/i18n/country-codes', refresh]);
 	assert(f.requests.every(({ headers }) => headers['User-Agent'] === 'undici'));
 	assert(f.requests.slice(0, 2).every(({ signal }) => signal === controller.signal));
 	assert(!f.logs.join(' ').includes('synthetic-password'));
@@ -560,9 +614,9 @@ for (const authenticated of [false, true]) {
 			assert.equal(check.requests[0].headers['User-Agent'], profile.userAgent);
 			assert.deepEqual({ ...check.saves[0] }, { ...web, authorisationToken: account.authorisationToken, guest: false });
 
-			const activeWeb = fixture(key, [series()], check.saves[0], workingDir);
+			const activeWeb = fixture(key, [series(), country('NZ')], check.saves[0], workingDir);
 			assert.equal(await activeWeb.service.cli(), true);
-			assert.deepEqual(paths(activeWeb), [catalog]);
+			assert.deepEqual(paths(activeWeb), [catalog, location]);
 			const verifiedWeb = fixture(key, [initialized()], check.saves[0], workingDir);
 			assert.equal(await verifiedWeb.service.checkAuth(), true);
 			assert(verifiedWeb.logs.includes('HIDIVE account session is valid.'));
@@ -590,9 +644,9 @@ for (const authenticated of [false, true]) {
 				[episode.playerUrlCallback, apiBase + guest, apiBase + '/v2/login']
 			);
 			assert(replaced.requests.slice(1).every((r) => r.headers['User-Agent'] === 'undici'));
-			const expiredWeb = fixture(key, [initialized(), series()], web, workingDir);
+			const expiredWeb = fixture(key, [initialized(), series(), country('NZ')], web, workingDir);
 			assert.equal(await expiredWeb.service.cli(), true);
-			assert.deepEqual(paths(expiredWeb), [init, catalog]);
+			assert.deepEqual(paths(expiredWeb), [init, catalog, location]);
 			assert.equal(expiredWeb.requests[1].headers.Authorization, 'Bearer ' + account.authorisationToken);
 
 			const lookup = '/v4/vod/34?includePlaybackDetails=URL';
@@ -617,27 +671,32 @@ for (const authenticated of [false, true]) {
 				assert.equal(failed.saves.length, 0);
 			}
 		}
-		const active = fixture(key, [series()], account, workingDir);
+		const active = fixture(key, [series(), country('NZ')], account, workingDir);
 		assert.equal(await active.service.cli(), true);
-		assert.deepEqual(paths(active), [catalog]);
+		assert.deepEqual(paths(active), [catalog, location]);
 		assert(active.requests[0].signal);
 		assert.equal(active.saves.length, 0);
 		assert(active.logs.some((s) => s.includes('catalog access confirmed')));
 
-		const expired = fixture(key, [success(account, 201), series()], expiredAccount, workingDir);
+		const expired = fixture(key, [success(account, 201), series(), country('NZ')], expiredAccount, workingDir);
 		assert.equal(await expired.service.cli(), true);
-		assert.deepEqual(paths(expired), [refresh, catalog]);
+		assert.deepEqual(paths(expired), [refresh, catalog, location]);
 		assert.equal(expired.saves.length, 1);
 		assert.equal(expired.requests[1].headers.Authorization, 'Bearer ' + account.authorisationToken);
 
-		for (const reply of [failure(401), success({ id: 1, seasons: [] }), { ok: false, error: { name: 'TimeoutError' } }]) {
+		for (const reply of [failure(401), failure(503), success({ id: 1, seasons: [] }), { ok: false, error: { name: 'TimeoutError' } }]) {
 			const rejected = fixture(key, [reply], account, workingDir);
 			assert.equal(await rejected.service.cli(), false);
 			assert.deepEqual(paths(rejected), [catalog]);
+			assert.deepEqual(
+				rejected.logs.filter((line) => line.startsWith('USER:')),
+				['USER: api@example.invalid']
+			);
+			assert(!rejected.logs.some((line) => line.startsWith('Your Country:')));
 		}
-		const opaque = fixture(key, [series(), success({ contactEmail: 'first@example.invalid' }), success([{ default: true, countryCode: 'NZ' }])], undefined, workingDir);
+		const opaque = fixture(key, [series(), success({ contactEmail: 'first@example.invalid' }), country('NZ')], undefined, workingDir);
 		assert.equal(await opaque.service.cli(), true);
-		assert.deepEqual(paths(opaque), [catalog, '/v2/user/profile', '/v2/user/address']);
+		assert.deepEqual(paths(opaque), [catalog, '/v2/user/profile', '/v3/i18n/country-codes']);
 		assert(
 			opaque.logs.indexOf('USER: first@example.invalid') >= 0 &&
 				opaque.logs.includes('Your Country: NZ') &&
@@ -657,9 +716,9 @@ for (const authenticated of [false, true]) {
 		assert.equal(deferred.requests.length, 0);
 		assert(deferred.logs.some((s) => s.includes('Last refresh HTTP 429')));
 
-		const allowed = fixture(key, [series()], account, workingDir);
+		const allowed = fixture(key, [series(), country('NZ')], account, workingDir);
 		assert.equal(await allowed.service.cli(), true);
-		assert.deepEqual(paths(allowed), [catalog]);
+		assert.deepEqual(paths(allowed), [catalog, location]);
 		const noHint = fixture(key, [throttled()], account, workingDir);
 		assert.equal(await noHint.service.cli(), false);
 		const retry = fixture(key, [throttled('60')], account, workingDir);
@@ -679,11 +738,11 @@ for (const authenticated of [false, true]) {
 			web_auth_profile: { deviceType: 'Chrome on Windows', userAgent: 'fixture-chrome' },
 			account_info: { email: 'web@example.invalid', country: 'AU' }
 		};
-		const webStatus = fixture(key, [series()], webAccount, workingDir);
+		const webStatus = fixture(key, [series(), country('NZ')], webAccount, workingDir);
 		assert.equal(await webStatus.service.cli(), true);
 		assert(webStatus.logs.includes('USER: web@example.invalid'));
-		assert(webStatus.logs.includes('Your Country: AU'));
-		assert.deepEqual(paths(webStatus), [catalog]);
+		assert(webStatus.logs.includes('Your Country: NZ'));
+		assert.deepEqual(paths(webStatus), [catalog, location]);
 		const legacyFile = path.join(config, 'hd_rate_limit-series.json');
 		fs.copyFileSync(path.join(config, 'hd_rate_limit-api-series.json'), legacyFile);
 		const legacyStatus = fixture(key, [], webAccount, workingDir);
@@ -705,7 +764,7 @@ for (const authenticated of [false, true]) {
 		assert.equal(retained.retryAt, previous.retryAt);
 		assert.equal(retained.retryObserved, previous.observed);
 		assert(retained.observed > previous.observed);
-		const other = fixture(key, [series()], { ...account, authorisationToken: jwt('other-account', now + 600) }, workingDir);
+		const other = fixture(key, [series(), country('NZ')], { ...account, authorisationToken: jwt('other-account', now + 600) }, workingDir);
 		assert.equal(await other.service.cli(), true);
 		assert(other.logs.includes('No recorded HIDIVE account API HTTP 429 responses.'));
 		for (const [name, run, firstRoutes] of [
@@ -739,17 +798,17 @@ for (const authenticated of [false, true]) {
 					const viaWeb = type === 'api';
 					const access = jwt(identity, now + 600);
 					const reply = viaWeb ? { authentication: { authorisationToken: access } } : { authorisationToken: access };
-					const other = fixture(key, [success(reply), series()], { ...token, auth_type: viaWeb ? 'web' : 'api' }, workingDir);
+					const other = fixture(key, [success(reply), series(), country('NZ')], { ...token, auth_type: viaWeb ? 'web' : 'api' }, workingDir);
 					assert.equal(await other.service.cli(), true);
-					assert.deepEqual(paths(other), [viaWeb ? init : refresh, catalog]);
+					assert.deepEqual(paths(other), [viaWeb ? init : refresh, catalog, location]);
 				}
-				const status = fixture(key, [series()], { ...token, authorisationToken: jwt(identity, now + 600) }, workingDir);
+				const status = fixture(key, [series(), country('NZ')], { ...token, authorisationToken: jwt(identity, now + 600) }, workingDir);
 				assert.equal(await status.service.cli(), true);
 				assert(
 					status.logs.some((s) => s.includes(`Last ${scope} HTTP 429`) && /retry in \d+s/.test(s)),
 					name
 				);
-				assert.deepEqual(paths(status), [catalog]);
+				assert.deepEqual(paths(status), [catalog, location]);
 			}
 		}
 		for (const name of fs.readdirSync(config)) {

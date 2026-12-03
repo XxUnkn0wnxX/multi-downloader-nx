@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-dry-run-'));
 const logs = [];
 const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
-const jsonResponse = (value) => ({ ok: true, res: { json: async () => value, text: async () => JSON.stringify(value) } });
+const jsonResponse = (value) => ({ ok: true, res: { ok: true, json: async () => value, text: async () => JSON.stringify(value) } });
 const textResponse = (value) => ({ ok: true, res: { text: async () => value, json: async () => JSON.parse(value) } });
 const languages = [
 	{ code: 'fra', name: 'French', locale: 'fr', new_hd_locale: 'fr-FR' },
@@ -36,7 +36,11 @@ function compile(file, requireFn, extra = {}) {
 	}).outputText;
 	const exports = {};
 	const module = { exports };
-	vm.runInNewContext(code, { exports, module, require: requireFn, process, console: output, Buffer, URL, setTimeout, clearTimeout, ...extra }, { filename: file });
+	vm.runInNewContext(
+		code,
+		{ exports, module, require: requireFn, process, console: output, Buffer, URL, AbortSignal: globalThis.AbortSignal, setTimeout, clearTimeout, ...extra },
+		{ filename: file }
+	);
 	return module.exports;
 }
 
@@ -379,8 +383,9 @@ try {
 	hd.apiReq = async () => ({ ok: true, res: { text: async () => JSON.stringify(episodeData) } });
 	hd.req = {
 		getData: async (url) => {
+			if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({ callerCountryCode: 'NZ' });
 			if (url === 'https://playback.example/player') return jsonResponse(playback);
-			assert.equal(url, playback.dash[0].url, 'Only playback metadata and the MPD may be requested');
+			assert.equal(url, playback.dash[0].url, 'The authorized preview requests playback metadata, caller country and the MPD');
 			return textResponse('<MPD/>');
 		}
 	};
@@ -454,6 +459,7 @@ try {
 			service.apiReq = async () => jsonResponse({ ...episodeData, playerUrlCallback: lookups++ === 0 ? episodeData.playerUrlCallback : freshCallback });
 			service.req = {
 				getData: async (url) => {
+					if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({});
 					playerRequests.push(url);
 					if (url === episodeData.playerUrlCallback) return { ok: false, res: { status: firstStatus } };
 					return url === freshCallback ? jsonResponse(playback) : textResponse('<MPD/>');
@@ -667,6 +673,7 @@ try {
 					assert.equal(headers['User-Agent'], userAgent);
 					if (url.startsWith('https://api.hidive.test/')) {
 						assert.equal(headers.Authorization, 'Bearer ' + account.authorisationToken);
+						if (url.endsWith('/v3/i18n/country-codes')) return jsonResponse({});
 						if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
 						stages.push('metadata');
 						return jsonResponse(episodeData);
@@ -704,11 +711,13 @@ try {
 			['web', 'web', true],
 			['api', 'api', true],
 			['web', 'api', true],
+			['api', 'web', true],
 			['api', 'web', true, 'different account'],
 			['api', 'web', false, 'missing slot'],
 			['web', 'api', false, 'wrong episode'],
 			['api', 'web', false, 'audio failed']
 		]) {
+			logs.length = 0;
 			const events = [];
 			const jwt = (sub, slot) => 'fixture.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.' + slot;
 			const saved = Object.fromEntries(
@@ -739,6 +748,11 @@ try {
 							assert.equal(headers['User-Agent'], ua(slot));
 							if (url.startsWith('https://api.hidive.test/')) {
 								assert.equal(headers.Authorization, 'Bearer ' + saved[slot].authorisationToken);
+								if (url.endsWith('/v3/i18n/country-codes')) {
+									assert.equal(slot, vstream);
+									events.push('country ' + slot);
+									return jsonResponse({ callerCountryCode: 'NZ' });
+								}
 								if (url.includes('/season/')) return jsonResponse({ title: 'Season', series: { title: 'Series' } });
 								events.push('episode ' + slot);
 								return jsonResponse({
@@ -854,15 +868,24 @@ try {
 				events.filter((x) => x.startsWith('manifest ')),
 				slots.map((x) => 'manifest ' + x)
 			);
+			const countryEvent = 'country ' + vstream;
+			assert.deepEqual(
+				events.filter((x) => x.startsWith('country ')),
+				[countryEvent]
+			);
+			const streamEvents = events.filter((x) => x !== countryEvent);
 			if (dryRun) {
 				assert(!events.some((x) => /^(license|video|audio|sub |decrypt|archive|mux)/.test(x)));
+				assert.equal(streamEvents.length, slots.length * 2);
 				assert(logs.some(([, line]) => line.includes('Video first media segment URL: ' + cdn(vstream) + '/video/3200000')));
 				assert(logs.some(([, line]) => line.includes('Audio first media segment URL (French): ' + cdn(astream) + '/audio/192000')));
-				assert(logs.some(([, line]) => line.includes(cdn(astream) + '/sub.vtt')));
+				const subtitleUrls = logs.filter(([, line]) => line.startsWith('Subtitle URL'));
+				assert.equal(subtitleUrls.length, 1);
+				assert(subtitleUrls[0][1].endsWith(cdn(astream) + '/sub.vtt'));
 			} else if (fault) {
 				assert(!events.includes('mux') && !events.includes('archive'));
 			} else
-				assert.deepEqual(events.slice(4), [
+				assert.deepEqual(streamEvents.slice(4), [
 					'license ' + vstream,
 					'video ' + vstream,
 					'decrypt video',

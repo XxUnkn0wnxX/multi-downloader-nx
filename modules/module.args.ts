@@ -73,12 +73,13 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'device',
-		sharedHelp: 'HIDIVE sign-in: --device api or --device web [firefox|chrome]. --device chrome is shorthand. Use --dry-run to preview.',
+		sharedHelp:
+			'HIDIVE --auth prompts in the terminal. --device api opens a window for the same API login as --auth. Use --device web for website sign-in. Add --dry-run to preview.',
 		serviceDocs: {
 			hidive: {
 				usage: '[api|web|chrome] [browser]',
 				description:
-					'Use `--device api` for the same API login as `--auth` in an AniDL window. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).'
+					'Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).'
 			}
 		},
 		describe: 'Crunchyroll sign-in: --device androidtv, --device android or --device web. Use --dry-run to preview.',
@@ -880,7 +881,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'check-auth',
 		describe: 'Refresh and check the saved sign-ins for this service',
 		docDescribe:
-			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews using its own profile. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
+			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
 		group: 'util',
 		service: ['crunchy', 'hidive'],
 		type: 'boolean',

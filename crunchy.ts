@@ -1321,8 +1321,9 @@ export default class Crunchy implements ServiceClass {
 		Object.assign(api.crunchyDefHeader, loginHeaders);
 		Object.assign(api.crunchyAuthHeader, loginHeaders);
 		this.token = token;
+		this.signedCms = undefined;
 		if (issuedOwner) await this.getProfile();
-		printAccountDetails(console, { country: this.token.country });
+		await this.reportOptionalCmsCountry(token, true);
 		return { isOk: true, value: undefined };
 	}
 
@@ -1543,6 +1544,7 @@ export default class Crunchy implements ServiceClass {
 			console.info(`${label}: ${status.message}${signIn}`);
 			allValid &&= !!status.session;
 			online &&= !status.rateLimited;
+			if (online && status.session) online = !(await this.reportOptionalCmsCountry(status.session));
 		}
 		return allValid;
 	}
@@ -1922,8 +1924,15 @@ export default class Crunchy implements ServiceClass {
 	private async prepareMediaDownload(options: PlaybackSelection): Promise<boolean> {
 		const routing = await this.resolvePlaybackRouting(options);
 		if (!routing) return false;
-		if (this.token.access_token !== routing.video.session.access_token) {
-			this.token = routing.video.session;
+		const selected = routing.video.session;
+		if (
+			this.token.access_token !== selected.access_token ||
+			this.token.auth_type !== selected.auth_type ||
+			this.token.device_id !== selected.device_id ||
+			this.token.device_user_agent !== selected.device_user_agent ||
+			this.token.web_auth_profile?.userAgent !== selected.web_auth_profile?.userAgent
+		) {
+			this.token = selected;
 			this.signedCms = undefined;
 		}
 		return this.refreshToken(true);
@@ -2572,28 +2581,61 @@ export default class Crunchy implements ServiceClass {
 			}
 		}
 
-		const cmsTokenReqOpts = {
-			signal,
-			quietErrors,
-			quietDebug: this.token.auth_type === 'android' || (quietErrors && this.token.auth_type === 'web'),
-			headers: {
-				Authorization: `Bearer ${this.token.access_token}`,
-				...this.deviceHeaders()
-			}
-		};
-		const cmsTokenReq = await this.authRequest(api.cms_auth, cmsTokenReqOpts, this.token);
+		const session = this.token;
+		const cmsTokenReq = await this.requestCmsPolicy(session, { signal, quietErrors });
 		if (!cmsTokenReq.ok || !cmsTokenReq.res) {
 			if (quietErrors) onError?.(await deviceErrorDetails(cmsTokenReq));
 			else console.error('Authentication CMS token failed!');
 			return false;
 		}
-		const { cms_web } = (await cmsTokenReq.res.json()) as { cms_web?: Record<string, string> };
-		// The CDN policy and bucket must both come from the www CMS entry.
-		this.signedCms = cms_web?.bucket && cms_web.policy && cms_web.signature && cms_web.key_pair_id ? cms_web : undefined;
-		printAccountDetails(console, { country: this.signedCms?.bucket.split('/')[1] }, true);
+		const policy = await this.readCmsPolicy(cmsTokenReq.res);
+		if (this.token !== session || signal?.aborted) return false;
+		this.signedCms = policy;
+		this.printCmsCountry(policy, true);
 		const valid = this.checkToken();
 		if (!valid && quietErrors) onError?.('CMS response did not include a valid web policy');
 		return valid;
+	}
+
+	private requestCmsPolicy(session: CrunchySession, options: FetchParams) {
+		return this.authRequest(
+			api.cms_auth,
+			{
+				...options,
+				quietDebug: options.quietDebug ?? (session.auth_type === 'android' || (options.quietErrors && session.auth_type === 'web')),
+				headers: { Authorization: `Bearer ${session.access_token}`, ...this.sessionHeaders(session) }
+			},
+			session
+		);
+	}
+
+	private async readCmsPolicy(response: Response): Promise<Record<string, string> | undefined> {
+		// The CDN policy and bucket must both come from the www CMS entry.
+		const { cms_web } = (await response.json()) as { cms_web?: Record<string, string> };
+		return cms_web && [cms_web.bucket, cms_web.policy, cms_web.signature, cms_web.key_pair_id].every((field) => typeof field === 'string' && field.length > 0)
+			? cms_web
+			: undefined;
+	}
+
+	private printCmsCountry(policy?: Record<string, string>, blankLineAfterCountry = false) {
+		const country = policy?.bucket.split('/')[1];
+		if (country && /^[A-Z]{2}$/i.test(country)) printAccountDetails(console, { country: country.toUpperCase() }, blankLineAfterCountry);
+	}
+
+	private async reportOptionalCmsCountry(session: CrunchySession, retainPolicy = false): Promise<boolean> {
+		const signal = AbortSignal.timeout(5000);
+		try {
+			const result = await this.requestCmsPolicy(session, { signal, quietErrors: true, quietDebug: true, skipErrorBody: true });
+			if ((result.res ?? result.error?.res)?.status === 429) return true;
+			if (!result.ok || !result.res?.ok) return false;
+			const policy = await this.readCmsPolicy(result.res);
+			if (signal.aborted || (retainPolicy && this.token !== session)) return false;
+			if (retainPolicy) this.signedCms = policy;
+			this.printCmsCountry(policy);
+		} catch {
+			// Account verification and playback can proceed when the optional country is unavailable.
+		}
+		return false;
 	}
 
 	public async getCmsData() {
