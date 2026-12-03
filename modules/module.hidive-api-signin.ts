@@ -12,14 +12,28 @@ import { phoneWindowEnvironment, phoneWindowPath, resolvePhoneRuntime } from './
 const visibilityScript = `
 const password = document.getElementById('password');
 const toggle = document.getElementById('visibility');
+const submit = document.getElementById('sign-in');
+const spinner = document.getElementById('sign-in-spinner');
+const submitLabel = document.getElementById('sign-in-label');
 function showPassword(show) {
 	password.type = show ? 'text' : 'password';
 	toggle.setAttribute('aria-pressed', String(show));
 	toggle.title = show ? 'Hide password' : 'Show password';
 }
+function setSigningIn(signingIn) {
+	submit.disabled = signingIn;
+	spinner.hidden = !signingIn;
+	submitLabel.textContent = signingIn ? 'Signing in…' : 'Sign in';
+}
 toggle.addEventListener('click', () => showPassword(password.type === 'password'));
-password.form.addEventListener('submit', () => showPassword(false));
-window.addEventListener('pageshow', () => showPassword(false));
+password.form.addEventListener('submit', () => {
+	showPassword(false);
+	setSigningIn(true);
+});
+window.addEventListener('pageshow', () => {
+	showPassword(false);
+	setSigningIn(false);
+});
 toggle.hidden = false;
 `;
 // Allow only the shipped visibility control to run inside the form.
@@ -58,8 +72,12 @@ button { cursor: pointer; }
 .eye { width: 1.55rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .eye-slash { display: none; }
 [aria-pressed=true] .eye-slash { display: inline; }
-.submit { width: 100%; margin-top: 1.5rem; padding: .7rem; border: 0; border-radius: .4rem; background: #54c9ef; color: #101820; font-weight: 700; }
-.submit:hover { background: #82dcf8; }
+.submit { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; width: 100%; margin-top: 1.5rem; padding: .7rem; border: 0; border-radius: .4rem; background: #54c9ef; color: #101820; font-weight: 700; }
+.submit:hover:not(:disabled) { background: #82dcf8; }
+.submit:disabled { cursor: wait; }
+.spinner { width: 1rem; height: 1rem; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 </style></head><body><main>`;
 
 const signInForm = (mode: SignInMode, failed: boolean) => `${pageStart(mode)}
@@ -76,7 +94,7 @@ ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason be
 		</svg>
 	</button>
 </div>
-<button type="submit" class="submit">Sign in</button></form></main>
+<button type="submit" class="submit" id="sign-in"><span class="spinner" id="sign-in-spinner" aria-hidden="true" hidden></span><span id="sign-in-label" aria-live="polite">Sign in</span></button></form></main>
 <script>${visibilityScript}</script></body></html>`;
 
 const profileForm = (mode: SignInMode, { profiles }: ProfileSelection, failed: boolean) => `${pageStart(mode)}

@@ -170,9 +170,14 @@ const toggle = Object.assign(new globalThis.EventTarget(), {
 		this[name] = value;
 	}
 });
+const submitButton = { disabled: false };
+const spinner = { hidden: true };
+const submitLabel = { textContent: 'Sign in' };
+const elements = { password: field, visibility: toggle, 'sign-in': submitButton, 'sign-in-spinner': spinner, 'sign-in-label': submitLabel };
 const window = new globalThis.EventTarget();
-vm.runInNewContext(script, { document: { getElementById: (id) => ({ password: field, visibility: toggle })[id] }, window });
+vm.runInNewContext(script, { document: { getElementById: (id) => elements[id] }, window });
 assert.equal(toggle.hidden, false);
+let working = false;
 for (const [event, target, expected] of [
 	['click', toggle, true],
 	['click', toggle, false],
@@ -182,10 +187,14 @@ for (const [event, target, expected] of [
 	['pageshow', window, false]
 ]) {
 	target.dispatchEvent(new globalThis.Event(event));
+	if (event === 'submit' || event === 'pageshow') working = event === 'submit';
 	assert.equal(field.type, expected ? 'text' : 'password');
 	assert.equal(field.value, credentials.password);
 	assert.equal(toggle['aria-pressed'], String(expected));
 	assert.equal(toggle.title, expected ? 'Hide password' : 'Show password');
+	assert.equal(submitButton.disabled, working);
+	assert.equal(spinner.hidden, !working);
+	assert.equal(submitLabel.textContent, working ? 'Signing in…' : 'Sign in');
 }
 assert.equal((await flow.post(credentials, 'https://example.invalid')).status, 403);
 assert.equal((await flow.post({ username: '', password: 'fixture' })).status, 400);
@@ -196,6 +205,8 @@ assert.equal(rejected.status, 303);
 const retry = await (await globalThis.fetch(new URL(rejected.headers.get('location'), flow.page))).text();
 assert.match(retry, /Sign-in failed/);
 assert.match(retry, /name="password" type="password" required/);
+assert.match(retry, /<button type="submit" class="submit" id="sign-in">/);
+assert.match(retry, /id="sign-in-spinner" aria-hidden="true" hidden/);
 assert(!retry.includes(credentials.password) && !retry.includes(credentials.username));
 const submission = flow.post(credentials);
 await waiting;
