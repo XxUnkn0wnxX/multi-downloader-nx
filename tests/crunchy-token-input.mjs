@@ -156,6 +156,7 @@ try {
 		auth: 'auth',
 		profile: 'profile',
 		cms_auth: 'cms',
+		search: 'https://example.invalid/content/v2/discover/search',
 		browse_all_series: 'https://example.invalid/content/v2/discover/browse',
 		crunchyAuthHeader: {},
 		crunchyWebAuthHeader: {},
@@ -364,6 +365,30 @@ try {
 			[url]
 		);
 		assert(logs.some(([kind, line]) => kind === 'log' && line === JSON.stringify(item)));
+	});
+	await test('episode-only search displays episodes and returns an empty series and movie list', async () => {
+		const episode = { id: 'fixture-episode', title: 'Fixture episode' };
+		const series = { id: 'fixture-series', title: 'Fixture series', description: 'Series description' };
+		const movie = { id: 'fixture-movie', title: 'Fixture movie', description: 'Movie description' };
+		const category = (type, item) => ({ type, count: 1, items: [item] });
+		for (const type of ['episode', '']) {
+			const data = [category('episode', episode)];
+			if (!type) data.push(category('series', series), category('movie_listing', movie));
+			const query = new URLSearchParams({ q: 'Fixture', n: '5', start: '0', type, locale: 'en-US' });
+			const url = `${api.search}?${query}`;
+			const { service, calls } = makeService({ [url]: jsonResponse({ data, total: data.length }) });
+			service.token = { access_token: 'test-access' };
+			const displayed = [];
+			service.logObject = async (item) => displayed.push(item.id);
+			const result = await service.doSearch({ search: 'Fixture', 'search-type': type });
+			assert.equal(result.isOk, true);
+			same(result.value, type ? [] : [series, movie].map(({ id, title, description }) => ({ id, image: '/notFound.png', name: title, rating: -1, desc: description })));
+			assert.deepEqual(displayed, type ? [episode.id] : [episode.id, series.id, movie.id]);
+			assert.deepEqual(
+				calls.map((call) => call.url),
+				[url]
+			);
+		}
 	});
 
 	await test('actual loginWithToken sends normalized direct etp_rt and reports success', async () => {

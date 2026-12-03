@@ -2743,23 +2743,19 @@ export default class Crunchy implements ServiceClass {
 				console.info(`  Total results: ${search_item.count} (Page: ${pageCur}/${pageMax})`);
 			}
 		}
-		const toSend = searchResults.data.filter((a) => a.type === 'series' || a.type === 'movie_listing');
+		const toSend = searchResults.data.filter((category) => category.type === 'series' || category.type === 'movie_listing').flatMap((category) => category.items);
 		return {
 			isOk: true,
-			value: toSend
-				.map((a) => {
-					return a.items.map((a): SearchResponseItem => {
-						const images = (a.images?.poster_tall ?? [[{ source: '/notFound.png' }]])[0];
-						return {
-							id: a.id,
-							image: images[Math.floor(images.length / 2)].source,
-							name: a.title,
-							rating: -1,
-							desc: a.description
-						};
-					});
-				})
-				.reduce((pre, cur) => pre.concat(cur))
+			value: toSend.map((item): SearchResponseItem => {
+				const images = (item.images?.poster_tall ?? [[{ source: '/notFound.png' }]])[0];
+				return {
+					id: item.id,
+					image: images[Math.floor(images.length / 2)].source,
+					name: item.title,
+					rating: -1,
+					desc: item.description
+				};
+			})
 		};
 	}
 
