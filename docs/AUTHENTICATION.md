@@ -227,7 +227,6 @@ Run one of these commands to sign in on the HIDIVE website in an AniDL window.
 | Firefox (default) | `anidl --service hidive --device web` |
 | Firefox (explicit) | `anidl --service hidive --device web firefox` |
 | Chrome | `anidl --service hidive --device web chrome` |
-| Chrome (shorthand) | `anidl --service hidive --device chrome` |
 
 Select a viewing profile if HIDIVE asks. The window closes automatically once AniDL verifies and saves the Web session, including when HIDIVE takes you straight to home. Both browsers use the same Web slot. A successful Web sign-in activates it and preserves the API slot. Cancelling or failing to sign in leaves both slots and the active selection intact.
 

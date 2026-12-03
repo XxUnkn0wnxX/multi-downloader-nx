@@ -352,10 +352,10 @@ assert.equal(apiArgs.crunchyAuthExplicit, true);
 assert.equal(apiArgs.dryRun, true);
 assert.equal(apiArgs.token, undefined);
 assert.equal(apiArgs.password, undefined);
-for (const device of ['api', 'web', 'chrome']) {
+for (const deviceArgs of [['api'], ['web'], ['web', 'chrome']]) {
 	for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']]) {
 		assert.match(
-			throwsCliError(() => parse(['--device', device, ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
+			throwsCliError(() => parse(['--device', ...deviceArgs, ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
 			/HIDIVE --device api or --device web \[firefox\|chrome\]/
 		);
 	}
@@ -723,7 +723,7 @@ for (const command of ['--device web', '--device web firefox', '--device web chr
 	assert(providerReferences.hidive.includes(`\`${command}\``));
 	assert(providerReferences.crunchy.includes(`\`${command}\``));
 }
-assert(providerReferences.hidive.includes('`--device chrome`'));
+assert(!providerReferences.hidive.includes('`--device chrome`'));
 assert(!providerReferences.crunchy.includes('`--device chrome`'));
 for (const option of args) {
 	const flag = (option.name.length === 1 ? '-' : '--') + option.name;

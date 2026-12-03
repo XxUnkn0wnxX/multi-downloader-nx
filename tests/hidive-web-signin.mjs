@@ -285,7 +285,7 @@ if (data) {
 		fs.writeFileSync(storePath, YAML.stringify({ version: 1, active: 'api', sessions: { api: apiSession } }));
 		for (const [spellings, browser, profile, mode] of [
 			[[['web'], ['web', 'firefox']], 'firefox', null, 'home'],
-			[[['web', 'chrome'], ['chrome']], 'chrome', 'fixture-viewer', 'picker']
+			[[['web', 'chrome']], 'chrome', 'fixture-viewer', 'picker']
 		]) {
 			for (const spelling of spellings) {
 				const { trace } = run(mode, browser, profile, ['--device', ...spelling]);
@@ -345,7 +345,12 @@ if (data) {
 			const locationLines = status.output.match(/^Your Country:.*$/gm) ?? [];
 			assert.deepEqual(locationLines, code === 'failure' ? [] : [`Your Country: ${code}`]);
 		}
-		assert.equal(run('dry-run', 'chrome', null, ['--device', 'chrome', '--dry-run']).trace, '');
+		const preview = run('dry-run', 'chrome', null, ['--device', 'web', 'chrome', '--dry-run']);
+		assert.equal(preview.trace, '');
+		assert.match(preview.output, /Chrome/i);
+		const invalid = run('invalid', 'chrome', null, ['--device', 'chrome'], 1);
+		assert.equal(invalid.trace, '');
+		assert.match(invalid.output, /--device web \[firefox\|chrome\]/);
 		assert.equal(run('invalid', 'chrome', null, ['--device', 'chrome'], 1, 'crunchy').trace, '');
 		assert.equal(run('invalid', 'firefox', null, ['--device', 'web', 'safari'], 1).trace, '');
 		assert.equal(run('invalid', 'firefox', null, ['--device', 'web', '--auth'], 1).trace, '');

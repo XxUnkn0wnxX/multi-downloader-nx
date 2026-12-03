@@ -352,11 +352,7 @@ const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
 	}
 };
 
-const validateWebProfile = (program: Command, parsed: ArgvType, profile?: string) => {
-	if (parsed.service === 'hidive' && parsed.device === 'chrome' && profile === undefined && program.getOptionValueSource('device') === 'cli') {
-		parsed.device = 'web';
-		parsed.webProfile = 'chrome';
-	}
+const validateWebProfile = (parsed: ArgvType, profile?: string) => {
 	if (profile === undefined) return;
 	if (parsed.device !== 'web' || !isWebBrowser(profile)) {
 		console.error(WEB_BROWSER_INVALID);
@@ -410,7 +406,7 @@ const appArgv = (
 	const processed = processArgv(argv, !isGUI);
 	argv.parse(processed.argv);
 	const parsed = argv.opts() as ArgvType;
-	validateWebProfile(argv, parsed, processed.webProfile);
+	validateWebProfile(parsed, processed.webProfile);
 	if (!isGUI) validateServiceOptions(argv, parsed.service);
 	rejectDevicePositionals(argv);
 	if (!isGUI && parsed.version) {
@@ -464,7 +460,7 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	baseArgv.splice(delimiterIndex ?? baseArgv.length, 0, ...overrides);
 	const data = argv.parse(baseArgv);
 	const parsed = data.opts() as ArgvType;
-	validateWebProfile(data, parsed, overrideWebProfile ?? cliWebProfile);
+	validateWebProfile(parsed, overrideWebProfile ?? cliWebProfile);
 	rejectDevicePositionals(data);
 	// Archive replay must honor its exclusions even when --all is set on the CLI or in the defaults.
 	if (override.all === false) parsed.all = false;

@@ -708,9 +708,9 @@ Use `--service hidive` before these options. For the full help on your computer,
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --device [api|web|chrome] [browser]` | `string` | `No` | `—` | `—` |
+| HIDIVE | `--service hidive --device [api|web] [browser]` | `string` | `No` | `—` | `—` |
 
-Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).
+Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
