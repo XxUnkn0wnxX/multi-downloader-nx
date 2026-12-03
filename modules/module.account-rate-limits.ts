@@ -5,7 +5,8 @@ import { retryAfterMs } from './module.http-rate-limit';
 
 export const hidiveRateScopes = ['refresh', 'recovery', 'series', 'season', 'episode'] as const;
 type HidiveScope = (typeof hidiveRateScopes)[number];
-export const crunchyRateScopes = ['account', 'benefits', 'sessions', 'refresh-web', 'refresh-android', 'refresh-androidtv', 'refresh-legacy'] as const;
+const loginSlots = ['web', 'android', 'androidtv', 'legacy'] as const;
+export const crunchyRateScopes = ['account', 'benefits', 'sessions', ...loginSlots.flatMap((slot) => [`refresh-${slot}`, `profile-${slot}`, `cms-${slot}`] as const)] as const;
 type CrunchyScope = (typeof crunchyRateScopes)[number];
 type RateRoute = { provider: 'hd'; scope: HidiveScope } | { provider: 'cr'; scope: CrunchyScope };
 type RateObservation = { binding: string; observed: number; retryAt: number | null; retryObserved?: number; blockedUntil?: number };

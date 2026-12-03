@@ -728,9 +728,12 @@ export default class Crunchy implements ServiceClass {
 			} else console.info('No recorded playback wait; current playback is unverified.');
 		};
 		if (!(await this.refreshToken(true, true))) {
-			const scope = `refresh-${crunchySessionSlot(this.token)}` as const;
-			const latest = readRateLimit(directory, owner, { provider: 'cr', scope });
-			if (latest?.observed !== saved.get(scope)?.observed) saved.delete(scope);
+			// An auth, profile or CMS refusal may already have printed its live or cached wait.
+			for (const [scope, prior] of saved) {
+				if (!prior) continue;
+				const latest = readRateLimit(directory, owner, { provider: 'cr', scope });
+				if (latest && (latest.observed !== prior.observed || latest.retryAt !== prior.retryAt)) saved.delete(scope);
+			}
 			showSaved(owner);
 			return false;
 		}
@@ -1237,19 +1240,15 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	private async authRequest(url: string, options?: FetchParams, refreshOwner?: CrunchySession) {
+	private async authRequest(url: string, options?: FetchParams, owner?: CrunchySession) {
 		const result = await this.req.getData(url, { ...options, requireHttp2: true });
 		if (authTransportNotice(result.error)) throw result.error;
 		const response = result.res ?? result.error?.res;
 		if (response?.status === 429) {
+			const operation = url === api.profile ? 'profile' : url === api.cms_auth ? 'cms' : 'refresh';
 			const observation =
-				refreshOwner &&
-				observeRateLimit(
-					this.rateLimitDirectory(),
-					sessionAccountId(refreshOwner.account_id),
-					{ provider: 'cr', scope: `refresh-${crunchySessionSlot(refreshOwner)}` },
-					response
-				);
+				owner &&
+				observeRateLimit(this.rateLimitDirectory(), sessionAccountId(owner.account_id), { provider: 'cr', scope: `${operation}-${crunchySessionSlot(owner)}` }, response);
 			console.warn(rateLimitNotice('Crunchyroll authentication', response.headers.get('retry-after'), response.headers.get('date'), savedRateWait(observation)));
 			return { ...result, res: response };
 		}
@@ -1402,13 +1401,17 @@ export default class Crunchy implements ServiceClass {
 		const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
 		if (signal.aborted) return { message: 'Unverified (auth check cancelled)' };
 		try {
-			const { ok, res } = await this.authRequest(api.profile, {
-				headers: { ...headers, Authorization: `Bearer ${session.access_token}` },
-				redirect: 'manual',
-				quietDebug: true,
-				skipErrorBody: true,
-				signal
-			});
+			const { ok, res } = await this.authRequest(
+				api.profile,
+				{
+					headers: { ...headers, Authorization: `Bearer ${session.access_token}` },
+					redirect: 'manual',
+					quietDebug: true,
+					skipErrorBody: true,
+					signal
+				},
+				session
+			);
 			if (res?.status === 429) return { message: 'Unverified (profile returned HTTP 429)', rateLimited: true };
 			if (!res || signal.aborted) return { message: 'Unverified (profile request unavailable)' };
 			if (res.status === 401) return { message: 'Rejected access token (HTTP 401)', refresh: true };
@@ -2012,7 +2015,7 @@ export default class Crunchy implements ServiceClass {
 				Authorization: `Bearer ${this.token.access_token}`
 			}
 		};
-		const profileReq = await this.authRequest(api.profile, profileReqOptions);
+		const profileReq = await this.authRequest(api.profile, profileReqOptions, this.token);
 		if (!profileReq.ok || !profileReq.res) {
 			if (quietErrors) onError?.(await deviceErrorDetails(profileReq));
 			else console.error('Get profile failed!');
@@ -2577,7 +2580,7 @@ export default class Crunchy implements ServiceClass {
 				...this.deviceHeaders()
 			}
 		};
-		const cmsTokenReq = await this.authRequest(api.cms_auth, cmsTokenReqOpts);
+		const cmsTokenReq = await this.authRequest(api.cms_auth, cmsTokenReqOpts, this.token);
 		if (!cmsTokenReq.ok || !cmsTokenReq.res) {
 			if (quietErrors) onError?.(await deviceErrorDetails(cmsTokenReq));
 			else console.error('Authentication CMS token failed!');

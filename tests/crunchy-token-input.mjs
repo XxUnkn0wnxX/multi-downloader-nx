@@ -3103,6 +3103,24 @@ try {
 			assert.equal(observations.readRateLimit(dir, 'other-account', scope), undefined);
 		}
 		assert.equal(fs.readdirSync(dir).length, 4);
+		const refused = () => ({ ok: false, res: new Response('', { status: 429, headers: { 'Retry-After': '85' } }) });
+		const { service } = makeService({ profile: refused(), cms: refused() });
+		service.cfg.dir = { config: dir };
+		service.token = {
+			auth_type: 'web',
+			account_id: owner,
+			access_token: 'synthetic-access',
+			expires: Date.now() + 60_000,
+			web_auth_profile: phoneAuth.webAuthProfile('firefox', 'darwin')
+		};
+		assert.equal(await service.getCMStoken(true), false);
+		assert.equal(await service.getProfile(true), false);
+		assert.equal((await service.savedAuthStatus(service.token)).rateLimited, true);
+		for (const scope of ['cms-web', 'profile-web']) {
+			const record = observations.readRateLimit(dir, owner, { provider: 'cr', scope });
+			assert.equal(record.retryAt - record.observed, 85_000);
+			assert.equal(observations.readRateLimit(dir, owner, { provider: 'cr', scope: scope.replace('web', 'androidtv') }), undefined);
+		}
 	});
 	await test('check-auth refreshes saved slots and distinguishes invalid credentials from temporary failures', async () => {
 		const cfg = stubs['./modules/module.cfg-loader'];
