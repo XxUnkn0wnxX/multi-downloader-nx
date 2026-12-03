@@ -526,9 +526,11 @@ export default class Hidive implements ServiceClass {
 		const ids = new Set<string>();
 		for (const item of list.items) {
 			const value = item?.profileId;
-			if (!hasCredential(value) && !Number.isSafeInteger(value)) return fail('the viewing profiles');
+			if (!hasCredential(value) && !Number.isSafeInteger(value)) return fail('a viewing-profile ID');
 			const id = String(value);
-			if (!/^[\w-]{1,128}$/.test(id) || ids.has(id)) return fail('the viewing profiles');
+			// HIDIVE profile IDs can contain pipes and dots. The switch endpoint uses the ID as a path component.
+			if (!/^[\w.|-]{1,128}$/.test(id) || id === '.' || id === '..') return fail('a viewing-profile ID');
+			if (ids.has(id)) return fail('distinct viewing-profile IDs');
 			ids.add(id);
 			const name = item.name ?? item.profileName;
 			profiles.push({ id, name: hasCredential(name) ? name : id, selected: id === initialized.viewing_profile_id });

@@ -28,7 +28,9 @@ const writeStore = (dir, data) => fs.writeFileSync(filename(dir), YAML.stringify
 const note = (msg) => fs.appendFileSync(tracePath, msg + '\n');
 const subject = 'fixture-account';
 const device = 'fixture-phone-device';
-const viewingProfile = 'fixture-viewer';
+const viewingProfile = 'fixture|01.viewer';
+const viewer = { profileId: viewingProfile, name: 'Kids & <family>' };
+const switchPath = '/v1/profile/fixture%7C01.viewer';
 const guest = 'fixture-guest-token';
 const refresh = 'fixture-android-refresh';
 const credentials = { username: 'fixture@example.invalid', password: 'fixture password' };
@@ -91,7 +93,7 @@ if (dir) {
 		} else {
 			assert.equal(login.headers.get('location'), bridge.pathname);
 			const page = await (await globalThis.fetch(bridge)).text();
-			if (['init-failed', 'init-unrecognized', 'init-other-account', 'invalid-account'].includes(mode)) {
+			if (['init-failed', 'init-unrecognized', 'init-other-account', 'init-dot-profile', 'invalid-account'].includes(mode)) {
 				assert.match(page, /Sign-in failed/);
 				process.exit(0);
 			}
@@ -198,15 +200,19 @@ if (dir) {
 					if (mode === 'init-unrecognized') return ok({});
 					if (mode === 'init-account-data') return ok({ userProfiles: { items: [] }, preferences: {} });
 					if (mode === 'init-other-account') return ok({ authentication: { authorisationToken: jwt(null, 'login', false, 'other-account') } });
-					return ok({ authentication: { authorisationToken: jwt(), ...(mode === 'default' && { deviceId: device }) } });
+					return ok({
+						authentication: { authorisationToken: jwt(), ...(mode === 'default' && { deviceId: device }) },
+						...(mode === 'picker' && { userProfiles: { items: [viewer] } }),
+						...(mode === 'init-dot-profile' && { userProfiles: { items: [{ ...viewer, profileId: '..' }] } })
+					});
 				}
 				assert.equal(headers['x-device-id'], mode === 'init-account-data' ? undefined : mode === 'issued-on-renewal' ? saved.sessions.android.android_device_id : device);
 				if (endpoint === '/v1/profile') {
 					assert.equal(options.method, 'GET');
 					assert.equal(headers.Authorization, 'Bearer ' + jwt());
-					return ok({ items: ['default', 'invalid-account', 'cancel-validation'].includes(mode) ? [] : [{ profileId: viewingProfile, name: 'Kids & <family>' }] });
+					return ok({ items: ['default', 'invalid-account', 'cancel-validation'].includes(mode) ? [] : [viewer] });
 				}
-				if (endpoint === '/v1/profile/' + viewingProfile) {
+				if (endpoint === switchPath) {
 					assert.equal(options.method, 'POST');
 					assert.equal(headers.Authorization, 'Bearer ' + jwt());
 					assert.equal(body['profile-id'], viewingProfile);
@@ -307,14 +313,15 @@ if (dir) {
 		assert.match(run('default', signIn).events, /android \/v2\/user\/profile\nsaved before close/);
 		assert.equal(readStore(dir).sessions.android.viewing_profile_id, null);
 		const picked = run('picker', signIn).events;
-		assert.equal((picked.match(/android \/v1\/profile\/fixture-viewer/g) ?? []).length, 2);
+		assert.equal(picked.split('\n').filter((event) => event === 'android ' + switchPath).length, 2);
+		assert(!picked.split('\n').includes('android /v1/profile'));
 		assert.match(picked, /android \/v2\/user\/profile\nsaved before close/);
 		const withAndroid = readStore(dir);
 		assert.equal(withAndroid.sessions.android.viewing_profile_id, viewingProfile);
 
 		writeStore(dir, { ...withAndroid, active: 'web' });
 		const beforeFailure = fs.readFileSync(filename(dir), 'utf8');
-		for (const mode of ['init-failed', 'init-unrecognized', 'init-other-account', 'cancel-profile', 'cancel-validation', 'invalid-account']) {
+		for (const mode of ['init-failed', 'init-unrecognized', 'init-other-account', 'init-dot-profile', 'cancel-profile', 'cancel-validation', 'invalid-account']) {
 			run(mode, signIn, 1);
 			assert.equal(fs.readFileSync(filename(dir), 'utf8'), beforeFailure);
 		}
@@ -338,7 +345,7 @@ if (dir) {
 		const status = run('restart', ['--check-status', '--debug']);
 		assert.match(status.events, /^android \/v2\/token\/refresh\nandroid \/v4\/series\/3926/);
 		assert.match(status.output, /HIDIVE session: android/);
-		assert.match(status.output, /HIDIVE viewing profile: fixture-viewer/);
+		assert(status.output.includes('HIDIVE viewing profile: ' + viewingProfile));
 		assert.match(status.output, /Your Country: NZ/);
 		const renewed = readStore(dir);
 		assert.equal(renewed.active, 'android');
