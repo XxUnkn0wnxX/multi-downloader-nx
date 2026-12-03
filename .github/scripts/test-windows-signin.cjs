@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const extractionNotice = 'Extracting the AniDL sign-in runtime.';
+
 const assert = (condition, message) => {
 	if (!condition) throw new Error(message);
 };
@@ -183,7 +185,7 @@ function main() {
 	const phoneOutput = `${phoneChild.stdout}\n${phoneChild.stderr}`;
 	assert(phoneResult.mode === 'android' && phoneResult.windowCreated, 'Android fixture did not reach BrowserWindow creation.');
 	assert(phoneOutput.includes('could not complete sign-in in the Crunchyroll window'), 'The CLI did not report the rejected Android callback.');
-	assert(phoneOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'First sign-in did not report runtime extraction.');
+	assert(phoneOutput.includes(extractionNotice), 'First sign-in did not report runtime extraction.');
 	assert(phoneEvents.includes('cli.callback-rejected'), 'CLI trace did not confirm callback-state rejection.');
 	assert(!phoneEvents.some((event) => event.startsWith('cli.token-')), 'Rejected callback unexpectedly reached token exchange.');
 	const runtimePath = path.join(root, 'electron-runtime');
@@ -211,7 +213,7 @@ function main() {
 	const webOutput = `${webChild.stdout}\n${webChild.stderr}`;
 	assert(webResult.mode === 'web' && webResult.windowCreated, 'Web fixture did not reach BrowserWindow creation.');
 	assert(webOutput.includes('Crunchyroll web sign-in was cancelled.'), 'Web cancellation did not reach the CLI.');
-	assert(!webOutput.includes('Extracting the Crunchyroll sign-in runtime'), 'Second sign-in unnecessarily extracted Electron again.');
+	assert(!webOutput.includes(extractionNotice), 'Second sign-in unnecessarily extracted Electron again.');
 	assert(webEvents.includes('web.finish') && !webEvents.some((event) => event.startsWith('cli.token-')), 'Web cancellation did not stop before token exchange.');
 	assert(!webEvents.some((event) => ['web.request', 'web.sent', 'web.response'].includes(event)), 'Web fixture unexpectedly made a provider request.');
 	const reused = runtimeIdentity(root);
