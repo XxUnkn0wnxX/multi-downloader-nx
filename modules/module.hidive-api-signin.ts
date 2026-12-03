@@ -66,7 +66,7 @@ const signInForm = (mode: SignInMode, failed: boolean) => `${pageStart(mode)}
 <h1>Hidive (AniDL) ${mode} Login</h1><p>AniDL will save your HIDIVE session on this device.</p>
 ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason before trying again.</p>' : ''}
 <form method="post" autocomplete="off">
-<label for="username">Email or username</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
+<label for="username">Email</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
 <label for="password">Password</label>
 <div class="password-field">
 	<input id="password" name="password" type="password" required spellcheck="false" autocapitalize="none" autocorrect="off">

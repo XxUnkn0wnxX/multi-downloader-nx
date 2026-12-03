@@ -75,7 +75,9 @@ if (dir) {
 		assert.equal(bridge.hostname, '127.0.0.1');
 		const post = (fields) => globalThis.fetch(bridge, { method: 'POST', headers: { Origin: bridge.origin }, body: new URLSearchParams(fields), redirect: 'manual' });
 		const form = await globalThis.fetch(bridge);
-		assert.match(await form.text(), /Hidive \(AniDL\) Android Login/);
+		const html = await form.text();
+		assert.match(html, /Hidive \(AniDL\) Android Login/);
+		assert.match(html, /<label for="username">Email<\/label>/);
 		if (mode === 'cancel-validation') {
 			void post(credentials);
 			while (!fs.readFileSync(tracePath, 'utf8').includes('android /v2/user/profile')) await delay(10);
@@ -84,12 +86,12 @@ if (dir) {
 		const login = await post(credentials);
 		assert.equal(login.status, 303);
 		const complete = '/complete';
-		if (mode === 'default') {
+		if (mode === 'default' || mode === 'init-account-data') {
 			assert(login.headers.get('location').endsWith(complete));
 		} else {
 			assert.equal(login.headers.get('location'), bridge.pathname);
 			const page = await (await globalThis.fetch(bridge)).text();
-			if (mode === 'init-failed' || mode === 'invalid-account') {
+			if (['init-failed', 'init-unrecognized', 'init-other-account', 'invalid-account'].includes(mode)) {
 				assert.match(page, /Sign-in failed/);
 				process.exit(0);
 			}
@@ -107,8 +109,8 @@ if (dir) {
 		}
 		const saved = readStore(dir);
 		assert.equal(saved.active, 'android');
-		assert.equal(saved.sessions.android.viewing_profile_id, mode === 'default' ? null : viewingProfile);
-		assert.equal(saved.sessions.android.android_device_id, device);
+		assert.equal(saved.sessions.android.viewing_profile_id, ['default', 'init-account-data'].includes(mode) ? null : viewingProfile);
+		assert.equal(saved.sessions.android.android_device_id, mode === 'init-account-data' ? undefined : device);
 		assert.deepEqual(saved.sessions.api, apiSession);
 		assert.deepEqual(saved.sessions.web, webSession);
 		note('saved before close');
@@ -183,7 +185,7 @@ if (dir) {
 					}
 					assert.equal(headers.Authorization, 'Bearer ' + guest);
 					assert.deepEqual(body, { id: credentials.username, secret: credentials.password });
-					return ok({ authorisationToken: jwt(), refreshToken: refresh, ...(mode !== 'default' && { deviceId: device }) });
+					return ok({ authorisationToken: jwt(), refreshToken: refresh, ...(!['default', 'init-account-data'].includes(mode) && { deviceId: device }) });
 				}
 				if (endpoint === '/v1/init') {
 					assert.equal(options.method, 'GET');
@@ -191,10 +193,14 @@ if (dir) {
 					assert.equal(options.useProxy, true);
 					assert.equal(url.search, '?menuTargetPlatform=MOBILE');
 					assert.equal(headers.Authorization, `Mixed ${jwt()} ${refresh}`);
-					assert.equal(headers['x-device-id'], mode === 'default' ? undefined : device);
-					return mode === 'init-failed' ? fail(503) : ok({ authentication: { authorisationToken: jwt(), ...(mode === 'default' && { deviceId: device }) } });
+					assert.equal(headers['x-device-id'], ['default', 'init-account-data'].includes(mode) ? undefined : device);
+					if (mode === 'init-failed') return fail(503);
+					if (mode === 'init-unrecognized') return ok({});
+					if (mode === 'init-account-data') return ok({ userProfiles: { items: [] }, preferences: {} });
+					if (mode === 'init-other-account') return ok({ authentication: { authorisationToken: jwt(null, 'login', false, 'other-account') } });
+					return ok({ authentication: { authorisationToken: jwt(), ...(mode === 'default' && { deviceId: device }) } });
 				}
-				assert.equal(headers['x-device-id'], device);
+				assert.equal(headers['x-device-id'], mode === 'init-account-data' ? undefined : mode === 'issued-on-renewal' ? saved.sessions.android.android_device_id : device);
 				if (endpoint === '/v1/profile') {
 					assert.equal(options.method, 'GET');
 					assert.equal(headers.Authorization, 'Bearer ' + jwt());
@@ -216,12 +222,13 @@ if (dir) {
 					assert.deepEqual(body, { refreshToken: refresh });
 					return ok({
 						authorisationToken: jwt(
-							mode === 'wrong-profile' ? 'other-profile' : viewingProfile,
+							mode === 'wrong-profile' ? 'other-profile' : mode === 'issued-on-renewal' ? null : viewingProfile,
 							'renewed',
 							false,
 							mode === 'wrong-account' ? 'other-account' : subject
 						),
-						...(mode === 'wrong-device' && { deviceId: 'other-device' })
+						...(mode === 'wrong-device' && { deviceId: 'other-device' }),
+						...(mode === 'issued-on-renewal' && { deviceId: device })
 					});
 				}
 			} else {
@@ -291,6 +298,12 @@ if (dir) {
 		const signIn = ['--device', 'android'];
 		assert.equal(run('preview', [...signIn, '--dry-run']).events, '');
 		assert.equal(fs.readFileSync(filename(dir), 'utf8'), original);
+		assert.match(run('init-account-data', signIn).events, /android \/v1\/init\nandroid \/v2\/user\/profile\nsaved before close/);
+		const initial = readStore(dir).sessions.android;
+		assert.equal(initial.android_device_id, undefined);
+		assert.equal(initial.authorisationToken, jwt());
+		assert.match(run('issued-on-renewal', ['--check-auth']).output, /Android: Valid \(refreshed\)/);
+		assert.deepEqual(readStore(dir).sessions.android, { ...initial, authorisationToken: jwt(null, 'renewed'), android_device_id: device });
 		assert.match(run('default', signIn).events, /android \/v2\/user\/profile\nsaved before close/);
 		assert.equal(readStore(dir).sessions.android.viewing_profile_id, null);
 		const picked = run('picker', signIn).events;
@@ -301,7 +314,7 @@ if (dir) {
 
 		writeStore(dir, { ...withAndroid, active: 'web' });
 		const beforeFailure = fs.readFileSync(filename(dir), 'utf8');
-		for (const mode of ['init-failed', 'cancel-profile', 'cancel-validation', 'invalid-account']) {
+		for (const mode of ['init-failed', 'init-unrecognized', 'init-other-account', 'cancel-profile', 'cancel-validation', 'invalid-account']) {
 			run(mode, signIn, 1);
 			assert.equal(fs.readFileSync(filename(dir), 'utf8'), beforeFailure);
 		}

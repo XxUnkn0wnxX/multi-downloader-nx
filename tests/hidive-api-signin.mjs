@@ -148,6 +148,7 @@ const form = await globalThis.fetch(flow.page);
 assert.match(form.headers.get('cache-control'), /no-store/);
 const html = await form.text();
 assert.match(html, /<title>Hidive \(AniDL\) API Login<\/title>/);
+assert.match(html, /<label for="username">Email<\/label>/);
 assert.match(
 	html,
 	/<div class="password-field">\s*<input[^>]*name="password" type="password" required[^>]*>\s*<button[^>]*type="button"[^>]*aria-controls="password"[^>]*aria-pressed="false"/

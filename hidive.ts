@@ -501,19 +501,26 @@ export default class Hidive implements ServiceClass {
 		candidate.token = login;
 
 		const init = await candidate.requestRenewal('recovery', signal, false);
-		const initBody = init.ok && (await init.res?.json().catch(() => undefined));
-		const initialized = candidate.androidCredentials(initBody, identity.subject);
-		if (
-			!initialized ||
-			!isHidiveHeaderCredential(initialized.android_device_id) ||
-			(identity.profileId !== null && initialized.viewing_profile_id !== identity.profileId) ||
-			signal.aborted
-		)
-			return fail('the provider device and viewing profile');
+		if (!init.ok || !init.res || signal.aborted) return fail('phone initialization');
+		const initBody = await init.res.json().catch(() => undefined);
+		const initTokens = initBody?.authentication ?? initBody;
+		const preferences = initBody?.preferences;
+		const hasInitData = Array.isArray(initBody?.userProfiles?.items) || (preferences && typeof preferences === 'object' && !Array.isArray(preferences));
+		if (initBody?.error != null || initTokens?.error != null) return fail('phone initialization');
+		// The phone keeps its login token when init returns account data without rotating it.
+		const initialized = candidate.androidCredentials(
+			initTokens?.authorisationToken === undefined && hasInitData ? { ...initTokens, authorisationToken: login.authorisationToken } : initBody,
+			identity.subject
+		);
+		if (!initialized || signal.aborted) return fail('the account credentials returned by phone initialization');
+		if (identity.profileId !== null && initialized.viewing_profile_id !== identity.profileId) return fail('the viewing profile returned by phone initialization');
 		candidate.token = initialized;
 
-		const result = await candidate.apiReqOnce('/v1/profile', '', 'auth', 'GET', undefined, signal, false);
-		const list = result.ok && (await result.res?.json().catch(() => undefined));
+		let list = initBody?.userProfiles;
+		if (!Array.isArray(list?.items)) {
+			const result = await candidate.apiReqOnce('/v1/profile', '', 'auth', 'GET', undefined, signal, false);
+			list = result.ok && (await result.res?.json().catch(() => undefined));
+		}
 		if (!Array.isArray(list?.items) || signal.aborted) return fail('the viewing profiles');
 		const profiles: { id: string; name: string; selected: boolean }[] = [];
 		const ids = new Set<string>();
@@ -557,7 +564,7 @@ export default class Hidive implements ServiceClass {
 		const identity = accountTokenIdentity(access);
 		if (!identity || tokens.guest === true || (subject !== null && subject !== identity.subject)) return;
 		const refresh = tokens.refreshToken === undefined ? this.token.refreshToken : tokens.refreshToken;
-		const device = tokens.deviceId === undefined ? this.token.android_device_id : tokens.deviceId;
+		const device = tokens.deviceId ?? this.token.android_device_id;
 		if (!isHidiveHeaderCredential(refresh)) return;
 		if (device !== undefined && (!isHidiveHeaderCredential(device) || (this.token.android_device_id !== undefined && this.token.android_device_id !== device))) return;
 		return { auth_type: 'android', authorisationToken: access, refreshToken: refresh, android_device_id: device, viewing_profile_id: identity.profileId, guest: false };
@@ -594,7 +601,7 @@ export default class Hidive implements ServiceClass {
 				token.guest !== true &&
 				isHidiveHeaderCredential(token.authorisationToken) &&
 				isHidiveHeaderCredential(token.refreshToken) &&
-				isHidiveHeaderCredential(token.android_device_id) &&
+				(token.android_device_id === undefined || isHidiveHeaderCredential(token.android_device_id)) &&
 				typeof token.android_sign_in_id === 'string' &&
 				(token.viewing_profile_id === null || typeof token.viewing_profile_id === 'string')
 			);
@@ -619,12 +626,12 @@ export default class Hidive implements ServiceClass {
 		for (const [key, type] of [
 			['viewing_profile_id', next.auth_type === 'android' ? 'android' : 'web'],
 			['web_sign_in_id', 'web'],
-			['android_sign_in_id', 'android'],
-			['android_device_id', 'android']
+			['android_sign_in_id', 'android']
 		]) {
 			if (previous && key in previous && next.auth_type === type) next[key] = previous[key];
 			else delete next[key];
 		}
+		if (next.auth_type !== 'android') delete next.android_device_id;
 		if (!yamlCfg.saveNewHDToken(next, previous)) return false;
 		this.token = next;
 		if (!retainPrevious) this.accountClient = Object.freeze({ userAgent: apiUserAgent });
