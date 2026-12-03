@@ -115,7 +115,10 @@ jobs:
     cli-preview:
         name: Build CLI package (manual)
         needs: [tsc, node22, eslint, prettier]
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.cli_target != 'none'
+        if: >-
+            github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') &&
+            inputs.cli_target != 'none' &&
+            (inputs.cli_target == 'windows-x64' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
         runs-on: ${{ endsWith(inputs.cli_target, '-arm64') && 'macos-latest' || 'ubuntu-latest' }}
         timeout-minutes: 30
         env:

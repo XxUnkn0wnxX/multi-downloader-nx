@@ -103,7 +103,7 @@ pnpm run prettier
 
 On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite serially on both Node 22 and Node 24. Node 22 covers the runtime used by the macOS CLI. Node 24 also checks types, lint, formatting and the generated CLI reference. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. A change that also touches application code, dependencies, build configuration or workflows runs the usual checks. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
 
-For a control build, open **Actions → Tests → Run workflow**, select `develop` or `main`, and pick one **Optional CLI package**. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
+For a control build, open **Actions → Tests → Run workflow**, select the branch, and pick one **Optional CLI package**. Choose `windows-x64` on a topic branch to test its package before merging. All package targets are available on `develop` and `main`. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
 
 For Windows x64, the archive is available as soon as the build uploads it. Check the following **Test packaged Windows sign-in** job for the result on Windows. It opens the Android and web sign-in windows on an exFAT volume with synthetic inputs and checks first-use extraction and runtime reuse. Account sign-in and a full episode download require separate verification.
 
@@ -111,10 +111,10 @@ GitHub requires sign-in to download an Actions artifact. For a public run, teste
 
 Leave **Optional CLI package** at `none` for tests only. A passing ordinary run on `main` can trigger [Nightly publication](#publish-a-nightly-release).
 
-To request the Windows x64 package with the GitHub CLI, run this command.
+To request the Windows x64 package for your current branch, push the commit you want to test, then run this command.
 
 ```sh
-gh workflow run test.yml --repo XxUnkn0wnxX/multi-downloader-nx --ref develop -f cli_target=windows-x64
+gh workflow run test.yml --repo XxUnkn0wnxX/multi-downloader-nx --ref "$(git branch --show-current)" -f cli_target=windows-x64
 ```
 
 ### Bundled sign-in settings

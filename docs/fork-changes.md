@@ -300,7 +300,7 @@ Both MKVToolNix and FFmpeg set video-track language metadata to `und`. Preserve 
 
 ### Fork CI and Nightly builds
 
-The fork uses two workflows. Tests checks the CLI on Node 22 and 24, validates the generated CLI reference and skips pushes or pull requests limited to Markdown, `docs/` or `tools/`. A manual Tests run can package one CLI target from `develop` or `main` as a downloadable artifact after all checks pass. Such runs are excluded from Nightly release verification. The upstream Docker and automatic documentation publishing workflows were removed. [Tests workflow](../.github/workflows/test.yml)
+The fork uses two workflows. Tests checks the CLI on Node 22 and 24, validates the generated CLI reference and skips pushes or pull requests limited to Markdown, `docs/` or `tools/`. A manual Tests run can package Windows x64 from any branch, or another CLI target from `develop` or `main`, as a downloadable artifact after all checks pass. Such runs are excluded from Nightly release verification. The upstream Docker and automatic documentation publishing workflows were removed. [Tests workflow](../.github/workflows/test.yml)
 
 Nightly Fork publishes eight CLI archives with SHA-256 files at the fixed `nightly-fork` tag. Publication requires a current `main` target and passing Tests for its source inputs. Release notes distinguish the built commit from the tested commit when an eligible manual run reuses a passing ancestor. The macOS CLI packages use Node 22 for Big Sur. [Nightly Fork workflow](../.github/workflows/release-matrix.yml) · [Release and verification steps](DEVELOPMENT.md#publish-a-nightly-release)
 
