@@ -38,7 +38,7 @@ You’ll open AniDL, sign in to Crunchyroll and download one episode. You can pr
 
 </details>
 
-`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved Crunchyroll sign-ins. Builds from `endpoints-update` add the HIDIVE sign-in check and Crunchyroll's `--offline-lic` option. To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
+`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved Crunchyroll sign-ins. Builds from `endpoints-update` also support HIDIVE API, Web, Android phone and Android TV sign-ins and Crunchyroll’s `--offline-lic` option. See the [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-and-adn). To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
 
 Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -111,7 +111,7 @@ Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. 
 
 **Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio. On Alpine or headless Linux, choose **Android TV only** or **Web only** below. You can enter a TV activation code on another device or import an existing web cookie.
 
-| Your setup | Sign in | Video and audio options **(Crunchyroll only)** |
+| Your setup | Sign in | Crunchyroll video and audio options |
 | --- | --- | --- |
 | Default video and audio | [Android TV](AUTHENTICATION.md#android-tv) and [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | No extra options needed |
 | Android TV only | [Android TV](AUTHENTICATION.md#android-tv) | `--vstream androidtv --astream androidtv` |
@@ -206,7 +206,7 @@ By default, AniDL writes downloads to the `videos` folder beside the application
 
 ### If you signed in with one method
 
-These examples use `--vstream` and `--astream` **(Crunchyroll only)**. Choose the method you signed in with, replace `SEASON_ID` and the episode number, and run **Download** after checking the [download tools](#download-tools). Use **Preview** if you want to inspect the episode and stream choices first. The download goes to `videos/` by default.
+These Crunchyroll examples use `--vstream` and `--astream`. Choose the method you signed in with, replace `SEASON_ID` and the episode number, and run **Download** after checking the [download tools](#download-tools). Use **Preview** if you want to inspect the episode and stream choices first. The download goes to `videos/` by default.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -334,9 +334,9 @@ Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then use the [episode
 
 AniDL chooses video and audio connections separately. With the defaults, it uses **Android TV for video** and **Android phone for audio**. Sign in with both methods on the same account, or use the [single-login commands](#if-you-signed-in-with-one-method).
 
-`--vstream` and `--astream` **(Crunchyroll only)** choose those connections. Choose the login that matches the connection you want to use.
+On Crunchyroll, `--vstream` and `--astream` choose those connections. Choose the login that matches the connection you want to use.
 
-| Connection | Sign-in command **(Crunchyroll only)** |
+| Connection | Crunchyroll sign-in command |
 | --- | --- |
 | `androidtv` | [`--device androidtv`](AUTHENTICATION.md#android-tv) |
 | `android` or `androidtab` | [`--device android`](AUTHENTICATION.md#android-phone-or-tablet) |

@@ -76,9 +76,13 @@ Match the setting named in the warning to the sign-in method.
 | Crunchyroll Android phone | `phone_client_id` and `phone_client_secret` |
 | Crunchyroll Android TV or native client | `basic_auth_token` |
 | Crunchyroll browser cookie | `web_basic_auth_token` |
-| HIDIVE API | `hd_new_apiKey` |
+| HIDIVE API or Web | `hd_new_apiKey` |
+| HIDIVE Android phone | `hd_android_apiKey` |
+| HIDIVE Android TV | `hd_androidtv_apiKey` |
 
 Crunchyroll reports `invalid_client` for a rejected app client. HIDIVE can report `invalid_api_key`. A plain HTTP 401 can also mean an expired login. Report the service, setting names and stage that failed. Keep the values private. [Crunchyroll sign-in maintenance notes](CRUNCHYROLL-AUTH.md)
+
+HIDIVE API bases, app keys, versions and native User-Agents are defined in the [provider settings](../modules/module.api-urls.ts). The [HIDIVE provider](../hidive.ts) appends the request paths. API, phone and TV renew at `POST /api/v2/token/refresh` on their configured host. Web uses `GET /api/v1/init/`. The TV approval page and notification host are defined in the [TV activation client](../modules/module.hidive-tv-auth.ts).
 
 ### Provider endpoint research
 
@@ -147,11 +151,20 @@ Once an ordinary **Tests** run passes on the current `main` revision, **Nightly 
 <details>
 <summary>⭐ TODO: Maintenance tools</summary>
 
-Planned utilities in [`tools/`](../tools/) will help maintain Crunchyroll’s `basic_auth_token` and HIDIVE’s `hd_new_apiKey` / `hd_apikey` by:
+The planned utilities in [`tools/`](../tools/) cover Crunchyroll’s `basic_auth_token` and four HIDIVE app keys. Track each HIDIVE key against its own source.
 
-- Downloading the latest suitable Crunchyroll or HIDIVE Android APK with `--dl`, or reusing one cached APK per service, then decompiling and extracting current app authentication tokens.
-- Keeping ignored work folders and append-only token histories by app version/build, skipping identical entries.
-- Providing `--help`, a shared Python environment, dedicated docs and local-only tests.
+| HIDIVE client | App key | Comparison source |
+| --- | --- | --- |
+| Legacy | `hd_apikey` | Historical client, when available |
+| API/Web | `hd_new_apiKey` | HIDIVE web client |
+| Android phone | `hd_android_apiKey` | HIDIVE Android phone app |
+| Android TV | `hd_androidtv_apiKey` | HIDIVE Android TV app |
+
+The TV client also uses `hd_androidtv_subscribeKey` to listen for PIN approval notifications. Track it separately from the four API keys.
+
+- Download the latest suitable Crunchyroll or HIDIVE Android APK with `--dl`, or reuse one cached APK per service, then decompile it and compare the keys associated with that client.
+- Keep ignored work folders and append-only token histories by app version/build, skipping identical entries.
+- Provide `--help`, a shared Python environment, dedicated docs and local-only tests.
 
 The folder, ignore rules and separation from application checks/builds are prepared; the scripts are not implemented yet.
 

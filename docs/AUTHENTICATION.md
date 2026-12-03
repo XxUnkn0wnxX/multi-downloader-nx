@@ -16,7 +16,7 @@ Already have a [browser cookie](#browser-cookie), or prefer to use only one devi
 
 ### Android TV
 
-Use `--device androidtv` **(Crunchyroll only)** for Android TV video or audio. Leave the terminal open while you enter the activation code in your browser.
+For Crunchyroll Android TV video or audio, use `--service crunchy --device androidtv`. Leave the terminal open while you enter the activation code in your browser.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -46,7 +46,7 @@ Use `--device androidtv` **(Crunchyroll only)** for Android TV video or audio. L
 
 ### Android phone or tablet
 
-Use `--device android` **(Crunchyroll only)** for phone or tablet streams. From Rev9 onward, supported Windows, macOS and glibc Linux desktop builds include the sign-in window. On Alpine or headless Linux, use [Android TV](#android-tv) or [import a browser cookie](#browser-cookie).
+For Crunchyroll phone or tablet streams, use `--service crunchy --device android`. From Rev9 onward, supported Windows, macOS and glibc Linux desktop builds include the sign-in window. On Alpine or headless Linux, use [Android TV](#android-tv) or [import a browser cookie](#browser-cookie).
 
 Keep the versioned Electron ZIP beside AniDL (in `lib/` for a source build). Leave it zipped. The first phone or web sign-in unpacks it into `electron-runtime/` in the same folder. AniDL needs write access for setup and reuses the runtime on later sign-ins.
 
@@ -234,7 +234,7 @@ Select a viewing profile if HIDIVE asks. The window closes automatically once An
 
 ### HIDIVE Android phone sign-in
 
-Run `anidl --service hidive --device android` to open the AniDL sign-in window. Enter your HIDIVE email and password, then choose a viewing profile if prompted. Enter the profile PIN if HIDIVE requires one. AniDL closes the window after verifying and saving the Android session. This sign-in uses the phone client and keeps its provider-issued device ID and viewing profile with the saved session.
+Run `anidl --service hidive --device android` to open the AniDL sign-in window. Enter your HIDIVE email and password, then choose a viewing profile if prompted. Enter the profile PIN if HIDIVE requires one. AniDL closes the window after verifying and saving the Android session. The phone session retains its selected viewing profile and any device ID HIDIVE returns. It renews at `POST https://hidive.api.onvesper.com/api/v2/token/refresh` with the phone app key.
 
 Use `--vstream android` for video or `--astream android` for audio on the V4 playback path. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
 
@@ -245,7 +245,7 @@ anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astrea
 
 ### HIDIVE Android TV activation
 
-Run `anidl --service hidive --device androidtv` to display a TV PIN and open the HIDIVE approval page. If the browser does not open, use the link printed in the terminal. Enter the displayed PIN while the countdown is active. When HIDIVE asks, choose a viewing profile in the terminal. A successful activation replaces the saved TV login and makes it active for status. [HIDIVE TV approval page](https://www.hidive.com/tv-login)
+Run `anidl --service hidive --device androidtv` to display a TV PIN and open the HIDIVE approval page. If the browser does not open, use the link printed in the terminal. Enter the displayed PIN while the countdown is active. When HIDIVE asks, choose a viewing profile in the terminal. A successful activation replaces the saved TV login and makes it active for status. The TV session renews at `POST https://tv.api.onvesper.com/api/v2/token/refresh` with the TV app key. [HIDIVE TV approval page](https://www.hidive.com/tv-login)
 
 `--device androidtv --dry-run` requests and displays a PIN. It skips the browser launch and approval. To preview and then download with the TV session for both tracks, use the same selectors in both commands.
 
@@ -256,7 +256,7 @@ anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astr
 
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. AniDL checks API, Web, Android phone and Android TV. Each saved sign-in renews with its own credentials and must pass an account profile request. Missing slots report `Not present`, and missing or invalid slots include the command to sign in. The check exits 0 when all four pass and 1 otherwise. A live HTTP 429 stops further online checks.
+In an `endpoints-update` build, run `--service hidive --check-auth` to check your saved sessions. Add `--nosess` to see how the command behaves with empty slots. AniDL checks API, Web, Android phone and Android TV. Each saved sign-in renews with its own credentials and must pass an account profile request. Missing slots report `Not present`, and missing or invalid slots include the command to sign in. The check exits 0 when all four pass and 1 otherwise. A live HTTP 429 stops further online checks.
 
 HIDIVE keeps one API, one Web, one Android phone and one Android TV slot. The most recent successful sign-in replaces its own slot and selects it for status. Checking the saved slots preserves that choice. For media, use `--vstream` and `--astream` to choose `api`, `web`, `android` or `androidtv` independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. A preview or download needs the sign-ins for its selected tracks. If one is missing or invalid, AniDL stops and gives the sign-in command. With only a Web, phone or TV login, select that type for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
 
