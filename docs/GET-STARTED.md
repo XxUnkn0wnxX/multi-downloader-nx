@@ -14,7 +14,7 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
    - **Linux** — Choose `linux-x64` or `linux-arm64` to match your processor. For Alpine Linux, choose the matching `alpine` archive.
    - **macOS** — Choose `macos-arm64` for Apple silicon or `macos-x64` for Intel. You can check under **Apple menu → About This Mac**.
 
-   To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux.
+   To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux. Rev10 packages also support `shasum -a 256 -c FILE.7z.sha256` or `sha256sum -c FILE.7z.sha256` beside the archive.
 
 2. Extract the archive into a folder you can find again. Keep the executable, `docs/`, `anidl-data.zip`, and, where included, the Electron ZIP and sign-in helpers together. The first run creates the default data root if it is missing. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
 3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` in an `endpoints-update` build or `cmd-here.bat` in the standard Nightly release to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.

@@ -131,7 +131,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 		stream.on('end', () => resolve(hash.digest('hex')));
 		stream.on('error', reject);
 	});
-	fs.writeFileSync(hashPath, `${checksum} ${path.basename(zipPath)}\n`);
+	fs.writeFileSync(hashPath, `${checksum}  ${path.basename(zipPath)}\n`);
 	console.info(`[Checksum] Checksum created: ${hashPath}`);
 	console.info(`[Checksum] SHA256: ${checksum}`);
 }
