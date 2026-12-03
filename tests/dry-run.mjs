@@ -553,8 +553,18 @@ try {
 	});
 
 	await test('HIDIVE check-auth reports an empty store before loading download binaries', async () => {
+		logs.length = 0;
 		const service = loadHidive(undefined, false, { checkAuth: true });
 		assert.equal(await service.cli(), false);
+		assert.deepEqual(
+			logs.map(([, line]) => line).filter((line) => line.includes(': Not present.')),
+			[
+				'API: Not present. Sign in with `anidl --service hidive --device api`.',
+				'Web: Not present. Sign in with `anidl --service hidive --device web`.',
+				'Android: Not present. Sign in with `anidl --service hidive --device android`.',
+				'Android TV: Not present. Sign in with `anidl --service hidive --device androidtv`.'
+			]
+		);
 		assert.equal(effects.bin, 0);
 	});
 
@@ -902,6 +912,15 @@ try {
 			const options = hidiveOptions({ vstream, astream, dryRun, dubLang: ['fra'], dlsubs: ['fr'], noASSConv: true });
 			const result = vstream === 'web' ? await service.downloadEpisode(episode, options) : await service.downloadSingleEpisode(55, options);
 			assert.equal(!!result.isOk, !fault);
+			if (fault === 'missing slot') {
+				const [role, slot] = vstream === 'api' ? ['Audio', astream] : ['Video', vstream];
+				assert(
+					logs.some(
+						([level, line]) =>
+							level === 'error' && line.includes(`${role} endpoint "${slot}" has no saved sign-in.`) && line.includes(`--service hidive --device ${slot}`)
+					)
+				);
+			}
 			if (fault === 'different account' || fault === 'missing slot') {
 				assert.deepEqual(events, []);
 				continue;

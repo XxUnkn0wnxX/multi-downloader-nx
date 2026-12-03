@@ -145,6 +145,7 @@ if (home) {
 			if (endpoint === '/v2/token/refresh') {
 				assert.equal(options.headers.Authorization, 'Bearer ' + saved.authorisationToken);
 				assert.deepEqual(JSON.parse(options.body), { refreshToken: refresh });
+				if (mode === 'revoked') return fail(401);
 				return ok({ authorisationToken: jwt('renewed', mode === 'drift' ? 'other-profile' : profile) });
 			}
 			if (endpoint === '/v2/user/profile' && !['restart', 'drift', 'phone-and-tv'].includes(mode)) {
@@ -158,7 +159,7 @@ if (home) {
 		}
 		assert.equal(options.headers.Authorization, 'Bearer ' + saved.authorisationToken);
 		if (endpoint === '/v2/user/profile') return ok({ contactEmail: 'fixture@example.invalid' });
-		if (endpoint === '/v3/i18n/country-codes') return ok({ callerCountryCode: 'NZ' });
+		if (endpoint === '/v3/i18n/country-codes') return mode === 'phone-and-tv' && tv ? fail(503) : ok({ callerCountryCode: 'NZ' });
 		if (endpoint === '/v4/series/3926') return ok({ id: 3926, seasons: [] });
 		assert.fail('Unexpected TV fixture route ' + endpoint);
 	};
@@ -285,7 +286,43 @@ if (home) {
 		store(dir, { ...saved, active: 'android' });
 		const check = run('phone-and-tv', ['--check-auth']);
 		assert.match(check.output, /API: Valid[\s\S]*Web: Valid[\s\S]*Android: Valid[\s\S]*Android TV: Valid/);
+		assert.equal(check.output.match(/Your Country: NZ/g)?.length, 3);
 		assert.deepEqual(readStore(dir), { ...saved, active: 'android', sessions: { ...legacy, androidtv: refreshed } });
+
+		const missingAndInvalid = {
+			...saved,
+			active: 'web',
+			sessions: { api: legacy.api, web: legacy.web, androidtv: { ...refreshed, refreshToken: '' } }
+		};
+		store(dir, missingAndInvalid);
+		const missingCheck = run('not-ready', ['--check-auth'], 1);
+		assert.match(missingCheck.output, /Android: Not present\. Sign in with .*--device android`/);
+		assert.match(missingCheck.output, /Android TV: Invalid saved sign-in\. Sign in again with .*--device androidtv`/);
+		assert.doesNotMatch(missingCheck.events, /^android/m);
+		assert.deepEqual(readStore(dir), missingAndInvalid);
+		const download = ['-e', '13', '--vstream', 'androidtv', '--astream', 'android'];
+		for (const flags of [[], ['--dry-run']]) {
+			const blocked = run('not-ready', [...download, ...flags], 1);
+			assert.match(blocked.output, /Video endpoint "androidtv" has an invalid saved sign-in\. Sign in again\.\nRun .*--device androidtv/);
+			assert.match(blocked.output, /Audio endpoint "android" has no saved sign-in\. Sign in first\.\nRun .*--device android\b/);
+			assert.match(blocked.output, /Check your saved sign-ins with --check-auth/);
+			assert.equal(blocked.events, '');
+			assert.deepEqual(readStore(dir), missingAndInvalid);
+		}
+
+		const revoked = { ...expired, active: 'web' };
+		store(dir, revoked);
+		const rejectedCheck = run('revoked', ['--check-auth'], 1);
+		assert.match(rejectedCheck.output, /Android TV: Invalid saved sign-in \(refresh rejected\)\. Sign in again with .*--device androidtv`/);
+		assert.deepEqual(
+			rejectedCheck.events.split('\n').filter((event) => event.startsWith('androidtv ')),
+			['androidtv /v2/token/refresh']
+		);
+		const rejectedDownload = run('revoked', ['-e', '13', '--vstream', 'androidtv', '--astream', 'androidtv'], 1);
+		assert.match(rejectedDownload.output, /HIDIVE still returned 401 after two recovery attempts\. Stopping\./);
+		assert.match(rejectedDownload.output, /HIDIVE Android TV sign-in required\. Run .*--device androidtv/);
+		assert.equal(rejectedDownload.events, 'androidtv /v2/token/refresh\nandroidtv /v2/token/refresh\n');
+		assert.deepEqual(readStore(dir), revoked);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

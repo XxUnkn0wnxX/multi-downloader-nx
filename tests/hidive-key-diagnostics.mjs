@@ -123,7 +123,7 @@ const country = (callerCountryCode) => success({ callerCountryCode, countryCodes
 	);
 	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
 	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'api', sessions: { api, web } });
-	assert.equal(await f.service.cli(), true);
+	assert.equal(await f.service.cli(), false);
 	assert.deepEqual(paths(f), [refresh, '/v2/user/profile', '/v3/i18n/country-codes', init, '/v2/user/profile', '/v3/i18n/country-codes']);
 	assert.deepEqual(
 		f.requests.map(({ headers }) => headers['User-Agent']),
@@ -144,6 +144,8 @@ const country = (callerCountryCode) => success({ callerCountryCode, countryCodes
 	assert(!f.logs.join(' ').includes('Fixture One') && !JSON.stringify(f.saves).includes('Fixture One'));
 	assert.deepEqual(f.logs.slice(f.logs.indexOf('API: Valid (refreshed)') + 1, f.logs.indexOf('Refreshing HIDIVE Web session...') + 1), ['', 'Refreshing HIDIVE Web session...']);
 	assert(f.logs.includes('Web: Valid (refreshed)'));
+	assert(f.logs.includes('Android: Not present. Sign in with `anidl --service hidive --device android`.'));
+	assert(f.logs.includes('Android TV: Not present. Sign in with `anidl --service hidive --device androidtv`.'));
 	assert(!f.logs.some((line) => line.startsWith('HIDIVE session:')));
 	assert(f.logs.includes('USER: two@example.invalid'));
 	assert.deepEqual(
@@ -215,7 +217,7 @@ for (const type of ['api', 'web']) {
 	};
 	Object.assign(f.cliOptions, { checkAuth: true, checkStatus: false });
 	assert.equal(await f.service.cli(), false);
-	assert(f.logs.includes('API: Unverified (cannot read saved sign-ins)') && f.logs.includes('Web: Unverified (cannot read saved sign-ins)'));
+	for (const label of ['API', 'Web', 'Android', 'Android TV']) assert(f.logs.includes(label + ': Unverified (cannot read saved sign-ins)'));
 	assert.equal(f.requests.length, 0);
 }
 for (const stage of ['profile', 'location']) {
@@ -446,7 +448,7 @@ for (const token of [
 	assert.equal((await f.service.apiReq(season, '', 'auth', 'GET')).ok, false);
 	assert.equal(f.requests.length, 0);
 	assert.equal(f.saves.length, 0);
-	assert(f.logs.every((line) => (token.auth_type === 'web' ? line === 'HIDIVE web sign-in required.' : line.includes('--service hidive --auth'))));
+	assert(f.logs.every((line) => line.includes(token.auth_type === 'web' ? '--service hidive --device web' : '--service hidive --auth')));
 }
 {
 	const claim = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');

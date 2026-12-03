@@ -72,7 +72,17 @@ const tvPinIssuePath = '/v3/token/alt/pin';
 const tvPinRedeemPath = '/v2/token/alt/pin';
 type RecoveryResult = 'success' | 'retry' | 'failed' | 'invalid-api-key' | 'sign-in-required';
 
-type HidiveAuthCheck = { message: string; valid?: boolean; rateLimited?: boolean };
+const hidiveSignIns = {
+	api: 'API',
+	web: 'Web',
+	android: 'Android',
+	androidtv: 'Android TV'
+} satisfies Record<yamlCfg.HidiveSessionSlot, string>;
+type HidiveAuthCheck = { message: string; valid?: boolean; invalid?: boolean; rateLimited?: boolean };
+
+function hidiveSignInCommand(slot: yamlCfg.HidiveSessionSlot): string {
+	return `anidl --service hidive --device ${slot}`;
+}
 
 function hasCredential(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
@@ -694,10 +704,9 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private get signInRequired(): string {
-		if (this.token.auth_type === 'web') return 'HIDIVE web sign-in required.';
-		if (isNativeHidive(this.token.auth_type)) {
-			const name = this.token.auth_type === 'androidtv' ? 'Android TV' : 'Android';
-			return `HIDIVE ${name} sign-in required. Run anidl --service hidive --device ${this.token.auth_type}.`;
+		const slot: unknown = this.token.auth_type;
+		if (slot === 'web' || isNativeHidive(slot)) {
+			return `HIDIVE ${hidiveSignIns[slot]} sign-in required. Run ${hidiveSignInCommand(slot)}.`;
 		}
 		return 'HIDIVE account sign-in required. Run anidl --service hidive --auth.';
 	}
@@ -939,32 +948,23 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private async checkSavedSignIns(): Promise<boolean> {
-		const legacySlots = [
-			['api', 'API'],
-			['web', 'Web']
-		] as const;
+		const slots = Object.keys(hidiveSignIns) as yamlCfg.HidiveSessionSlot[];
 		let saved: ReturnType<typeof yamlCfg.loadNewHDSessions>;
 		try {
 			saved = yamlCfg.loadNewHDSessions(true);
 		} catch {
-			for (const [, label] of legacySlots) console.info(`${label}: Unverified (cannot read saved sign-ins)`);
+			for (const slot of slots) console.info(`${hidiveSignIns[slot]}: Unverified (cannot read saved sign-ins)`);
 			return false;
 		}
-		const nativeSlots = [
-			['android', 'Android'],
-			['androidtv', 'Android TV']
-		] as const;
-		const savedNative = nativeSlots.filter(([slot]) => saved.sessions[slot]);
-		const slots = [...legacySlots, ...savedNative];
 		let valid = true;
 		let online = true;
-		for (const [index, [slot, label]] of slots.entries()) {
+		for (const [index, slot] of slots.entries()) {
 			if (index > 0) console.info('');
 			const token = saved.sessions[slot];
-			const status: HidiveAuthCheck = token
-				? await new Hidive(this.debug, true, token).verifySavedAuth(label, online)
-				: { message: slot === 'api' ? 'Not present. Sign in with `anidl --service hidive --device api`.' : 'Not present', valid: savedNative.length > 0 };
-			console.info(`${label}: ${status.message}`);
+			const label = hidiveSignIns[slot];
+			const status: HidiveAuthCheck = token ? await new Hidive(this.debug, true, token).verifySavedAuth(label, online) : { message: 'Not present', invalid: true };
+			const signIn = status.invalid ? `. Sign in${token ? ' again' : ''} with \`${hidiveSignInCommand(slot)}\`.` : '';
+			console.info(`${label}: ${status.message}${signIn}`);
 			valid &&= !!status.valid;
 			online &&= !status.rateLimited;
 		}
@@ -972,7 +972,7 @@ export default class Hidive implements ServiceClass {
 	}
 
 	private async verifySavedAuth(label: string, online: boolean): Promise<HidiveAuthCheck> {
-		if (!this.hasAccountSession()) return { message: 'Invalid saved sign-in' };
+		if (!this.hasAccountSession()) return { message: 'Invalid saved sign-in', invalid: true };
 		if (!online) return { message: 'Unverified (skipped after HTTP 429)' };
 		const previous = this.token.authorisationToken;
 		console.info(`Refreshing HIDIVE ${label} session...`);
@@ -980,11 +980,7 @@ export default class Hidive implements ServiceClass {
 		if (!result.ok) {
 			const status = (result.res ?? result.error?.res)?.status;
 			if (result.appKeyInvalid) return { message: 'Unverified (app key rejected)' };
-			if (status === 401) {
-				const device = isNativeHidive(this.token.auth_type) ? this.token.auth_type : 'api';
-				const hint = this.token.auth_type === 'web' ? '' : `. Sign in again with \`anidl --service hidive --device ${device}\`.`;
-				return { message: 'Invalid saved sign-in (refresh rejected)' + hint };
-			}
+			if (status === 401) return { message: 'Invalid saved sign-in (refresh rejected)', invalid: true };
 			if (result.res?.ok) return { message: 'Unverified (refreshed session could not be saved)' };
 			return { message: status ? `Unverified (refresh returned HTTP ${status})` : 'Unverified (refresh failed)', rateLimited: status === 429 };
 		}
@@ -1407,23 +1403,29 @@ export default class Hidive implements ServiceClass {
 		const active = this.token.auth_type ?? 'api';
 		const video = options.vstream ?? 'api';
 		const audio = options.astream ?? 'api';
-		const primary = options.novids && !options.noaudio ? audio : video;
-		const audioSlot = options.noaudio ? primary : audio;
+		const audioOnly = options.novids && !options.noaudio;
+		const primary = audioOnly ? audio : video;
+		const audioSlot = options.noaudio ? video : audio;
+		const tracks: [role: 'Video' | 'Audio', slot: unknown][] = [];
+		if (!audioOnly) tracks.push(['Video', video]);
+		if (!options.noaudio) tracks.push(['Audio', audio]);
 		const sessions = new Map<string, Hidive>([[active, this]]);
-		for (const slot of [primary, audioSlot]) {
+		let valid = true;
+		for (const [role, slot] of tracks) {
 			if (slot !== 'api' && slot !== 'web' && !isNativeHidive(slot)) {
 				console.error('HIDIVE stream selection requires api, android, androidtv or web.');
 				return;
 			}
-			if (!sessions.has(slot) || isNativeHidive(slot)) {
-				const session = sessions.get(slot) ?? new Hidive(this.debug, true, yamlCfg.loadNewHDToken(slot));
-				if (!session.hasAccountSession() || (session.token.auth_type ?? 'api') !== slot) {
-					console.error('No usable saved HIDIVE ' + slot + ' sign-in.');
-					return;
-				}
-				sessions.set(slot, session);
+			const session = sessions.get(slot) ?? new Hidive(this.debug, true, yamlCfg.loadNewHDToken(slot));
+			sessions.set(slot, session);
+			if (!session.hasAccountSession() || (session.token.auth_type ?? 'api') !== slot) {
+				const missing = Object.keys(session.token).length === 0;
+				const problem = missing ? 'has no saved sign-in. Sign in first.' : 'has an invalid saved sign-in. Sign in again.';
+				console.error(`${role} endpoint "${slot}" ${problem}\nRun ${hidiveSignInCommand(slot)} and retry your download.\nCheck your saved sign-ins with --check-auth.`);
+				valid = false;
 			}
 		}
+		if (!valid) return;
 		const first = sessions.get(primary)!;
 		const second = sessions.get(audioSlot)!;
 		if (first !== second) {

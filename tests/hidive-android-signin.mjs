@@ -308,7 +308,7 @@ if (dir) {
 		const initial = readStore(dir).sessions.android;
 		assert.equal(initial.android_device_id, undefined);
 		assert.equal(initial.authorisationToken, jwt());
-		assert.match(run('issued-on-renewal', ['--check-auth']).output, /Android: Valid \(refreshed\)/);
+		assert.match(run('issued-on-renewal', ['--check-auth'], 1).output, /Android: Valid \(refreshed\)/);
 		assert.deepEqual(readStore(dir).sessions.android, { ...initial, authorisationToken: jwt(null, 'renewed'), android_device_id: device });
 		assert.match(run('default', signIn).events, /android \/v2\/user\/profile\nsaved before close/);
 		assert.equal(readStore(dir).sessions.android.viewing_profile_id, null);
@@ -352,7 +352,7 @@ if (dir) {
 		assert.deepEqual(renewed.sessions.android, { ...expired.sessions.android, authorisationToken: jwt(viewingProfile, 'renewed') });
 		assert.deepEqual(renewed.sessions.api, apiSession);
 		assert.deepEqual(renewed.sessions.web, webSession);
-		const checked = run('no-country', ['--check-auth']);
+		const checked = run('no-country', ['--check-auth'], 1);
 		for (const slot of ['API', 'Web', 'Android']) assert.match(checked.output, new RegExp(slot + ': Valid'));
 		assert(!checked.output.includes('Your Country:'));
 		assert.match(checked.events, /api \/v2\/token\/refresh[\s\S]*web \/v1\/init\/[\s\S]*android \/v2\/token\/refresh/);
@@ -361,7 +361,8 @@ if (dir) {
 		assert.equal(readStore(dir).active, 'api');
 		assert.deepEqual(readStore(dir).sessions.android, renewed.sessions.android);
 		writeStore(dir, { version: 1, active: 'android', sessions: { android: renewed.sessions.android } });
-		assert.match(run('phone-only', ['--check-auth']).output, /Android: Valid/);
+		const phoneOnly = run('phone-only', ['--check-auth'], 1);
+		assert.match(phoneOnly.output, /API: Not present[\s\S]*Web: Not present[\s\S]*Android: Valid[\s\S]*Android TV: Not present/);
 		writeStore(dir, { ...expired, active: 'web' });
 		const trackArgs = ['--srz', '3926', '-e', '13', '--dubLang', 'eng', '--vstream', 'android', '--astream', 'android', '--dry-run'];
 		const preview = run('playback', trackArgs);

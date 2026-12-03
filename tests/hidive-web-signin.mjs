@@ -300,8 +300,9 @@ if (data) {
 			const restart = run('restart', browser, profile, ['--check-status', '--debug']);
 			assert.match(restart.output, new RegExp(browser, 'i'));
 			assert(restart.output.includes(`HIDIVE viewing profile: ${profile ?? 'account default'}`));
-			const auth = run('restart', browser, profile, ['--check-auth']);
+			const auth = run('restart', browser, profile, ['--check-auth'], 1);
 			assert.equal(auth.trace, 'renew API\nrenew\n');
+			assert.match(auth.output, /API: Valid[\s\S]*Web: Valid \(refreshed\)[\s\S]*Android: Not present[\s\S]*Android TV: Not present/);
 			const renewed = readStore(dir);
 			assert.equal(renewed.active, 'web');
 			assert.deepEqual(renewed.sessions.web.web_auth_profile, saved.sessions.web.web_auth_profile);

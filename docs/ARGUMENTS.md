@@ -667,7 +667,7 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by saved Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass when an Android phone or TV session is saved. Without either native session, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -816,7 +816,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by saved Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass when an Android phone or TV session is saved. Without either native session, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
