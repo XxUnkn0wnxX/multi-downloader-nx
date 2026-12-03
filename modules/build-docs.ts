@@ -74,7 +74,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 				];
 				const separator = columns.map(() => '---');
 				const defaultValue =
-					serviceDoc?.defaultLabel ??
+					serviceDoc?.default ??
 					(argument.default === undefined
 						? undefined
 						: typeof argument.default === 'object'
@@ -86,8 +86,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 							: argument.default);
 				let configEntry = '`—`';
 				if (typeof argument.default === 'object' && !Array.isArray(argument.default)) {
-					const key = argument.default.name || argument.name;
-					const keys = argument.alias && argument.alias !== key ? [key, argument.alias] : [key];
+					const keys = [...new Set([argument.default.name, argument.name, argument.alias].filter((key) => key !== undefined))];
 					configEntry = keys.map((key) => `\`${key}: \``).join(' or ');
 				}
 				if (serviceDoc?.configKey) configEntry = '`' + serviceDoc.configKey + ': `';

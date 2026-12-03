@@ -1148,8 +1148,8 @@ export default class Hidive implements ServiceClass {
 
 	public mediaSessions(options: Record<string, any>): MediaSessions | undefined {
 		const active = this.token.auth_type ?? 'api';
-		const video = options.vstream ?? active;
-		const audio = options.astream ?? active;
+		const video = options.vstream ?? 'api';
+		const audio = options.astream ?? 'api';
 		const primary = options.novids && !options.noaudio ? audio : video;
 		const audioSlot = options.noaudio ? primary : audio;
 		const sessions = new Map<string, Hidive>([[active, this]]);

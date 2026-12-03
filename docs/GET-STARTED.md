@@ -309,7 +309,7 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 Edit `config/cli-defaults.yml` to save options for later commands. If `config/cli-defaults.user.yml` exists, AniDL reads that file instead. The [CLI reference](ARGUMENTS.md) lists the settings and their defaults. This example selects the Android audio endpoint and requests Japanese and English dubs on Crunchyroll.
 
 ```yaml
-astream: "android"
+cr-astream: "android"
 dubLang: ["jpn", "eng"]
 ```
 

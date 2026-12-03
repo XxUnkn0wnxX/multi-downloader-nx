@@ -35,7 +35,7 @@ class HidiveHandler extends Base implements MessageHandler {
 	}
 
 	public async handleDefault(name: string) {
-		return getDefault(name, this.hidive.cfg.cli);
+		return getDefault(name, this.hidive.cfg.cli, 'hidive');
 	}
 
 	public async availableDubCodes(): Promise<string[]> {
@@ -112,8 +112,8 @@ class HidiveHandler extends Base implements MessageHandler {
 		const _default = yargs.appArgv(this.hidive.cfg.cli, true);
 		const options = {
 			..._default,
-			vstream: this.hidive.cfg.cli.hidiveVstream,
-			astream: this.hidive.cfg.cli.hidiveAstream,
+			vstream: getDefault('vstream', this.hidive.cfg.cli, 'hidive'),
+			astream: getDefault('astream', this.hidive.cfg.cli, 'hidive'),
 			callbackMaker: this.makeProgressHandler.bind(this),
 			dubLang: data.dubLang,
 			dlsubs: data.dlsubs,

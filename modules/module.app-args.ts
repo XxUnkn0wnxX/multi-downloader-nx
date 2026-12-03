@@ -500,7 +500,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			...a,
 			demandOption: !isGUI && a.demandOption,
 			group: groups[a.group],
-			default: scoped?.configKey ? cfg[scoped.configKey] : configuredDefault(a, cfg),
+			default: configuredDefault(a, cfg, service),
 			choices: scoped?.choices ?? a.choices,
 			// A setting for another service can be present in the same YAML file.
 			transformer: !service || acceptsServiceOption(a, service) ? a.transformer : undefined

@@ -772,7 +772,7 @@ for (const authenticated of [false, true]) {
 			['status', (s) => s.cli(), []],
 			['series', async (s) => (await s.getSeries(12)).isOk, []],
 			['season-401', async (s) => (await s.getSeason(23)).isOk, ['/v4/season/23?rpp=20']],
-			['download', async (s) => (await s.downloadEpisode({ id: 34 }, {})).isOk, []]
+			['download', async (s, type) => (await s.downloadEpisode({ id: 34 }, { vstream: type, astream: type })).isOk, []]
 		]) {
 			for (const [type, route, scope] of [
 				['api', refresh, 'refresh'],
@@ -786,7 +786,7 @@ for (const authenticated of [false, true]) {
 					authorisationToken: jwt(identity, firstRoutes.length ? now + 600 : now - 10)
 				};
 				const runFixture = fixture(key, [...firstRoutes.map(() => failure(401)), throttled('75')], token, workingDir);
-				assert.equal(await run(runFixture.service), false, name);
+				assert.equal(await run(runFixture.service, type), false, name);
 				assert.deepEqual(paths(runFixture), [...firstRoutes, route], name);
 				assert.equal(runFixture.saves.length, 0);
 				const observation = JSON.parse(fs.readFileSync(path.join(config, `hd_rate_limit-${type}-${scope}.json`), 'utf8'));

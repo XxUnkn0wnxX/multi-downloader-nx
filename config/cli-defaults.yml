@@ -27,9 +27,10 @@ dlsubs: ['all']
 CC: true
 # What language Audio to set as default
 defaultAudio: 'jpn'
-# Video Playback Endpoint (Crunchyroll)
-vstream: 'androidtv'
-# Audio Playback Endpoint (Crunchyroll)
-astream: 'android'
+# Playback endpoints by service. Crunchyroll also accepts legacy vstream and astream settings.
+cr-vstream: 'androidtv'
+cr-astream: 'android'
+hd-vstream: 'api'
+hd-astream: 'api'
 # Total Session Death (Could kill active streaming sessions from watching users if account shared, use with caution) (Crunchyroll)
 tsd: false

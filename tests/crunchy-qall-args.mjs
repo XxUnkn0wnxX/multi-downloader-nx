@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import output from 'node:console';
 import process from 'node:process';
 import path from 'node:path';
@@ -551,10 +552,49 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	assert.deepEqual([mixed.vstream, mixed.astream], ['web', 'api']);
 	const inverted = hd(['--vs', 'api', '--as', 'web']);
 	assert.deepEqual([inverted.vstream, inverted.astream], ['api', 'web']);
-	const inherited = hd([], { vs: 'android', astream: 'web' });
-	assert.deepEqual([inherited.vstream, inherited.astream], [undefined, undefined]);
-	const configured = hd(['--astream', 'web'], { hidiveVstream: 'api', hidiveAstream: 'api' });
-	assert.deepEqual([configured.vstream, configured.astream], ['api', 'web']);
+	const tracks = (opts) => [opts.vstream, opts.astream];
+	const legacy = { vstream: 'web', astream: 'androidtv' };
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-stream-defaults-'));
+	let config;
+	try {
+		const configDir = path.join(dir, 'config');
+		fs.mkdirSync(configDir);
+		fs.writeFileSync(
+			path.join(configDir, 'cli-defaults.yml'),
+			YAML.stringify({ ...legacy, 'cr-vstream': 'android', 'cr-astream': 'web', 'hd-vstream': 'web', 'hd-astream': 'web' })
+		);
+		const { loadCliCfg } = compile('modules/module.cfg-loader.ts', {
+			'./module.working-dir': { workingDir: dir },
+			'./log': { console: output },
+			'./module.log-mask': {},
+			'./module.crunchy-session-store': {}
+		});
+		config = loadCliCfg();
+		assert.deepEqual(tracks(parse([], config)), ['android', 'web']);
+		assert.deepEqual(tracks(hd([], config)), ['web', 'web']);
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'web', 'hd-astream': 'api' }));
+		assert.deepEqual(tracks(hd([], loadCliCfg())), ['web', 'api']);
+		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+	assert.deepEqual(tracks(parse([], {})), ['androidtv', 'android']);
+	assert.deepEqual(tracks(parse([], legacy)), ['web', 'androidtv']);
+	assert.deepEqual(tracks(parse([], { ...legacy, 'cr-vstream': null })), ['web', 'androidtv']);
+	assert.deepEqual(tracks(hd([], legacy)), ['api', 'api']);
+	assert.deepEqual(tracks(parse(['--vstream', 'androidtv'], config)), ['androidtv', 'web']);
+	assert.deepEqual(tracks(hd(['--astream', 'api'], config)), ['web', 'api']);
+	assert.deepEqual(tracks(parse([], { ...legacy, 'cr-astream': 'android' })), ['web', 'android']);
+	assert.deepEqual(tracks(hd([], { 'hd-astream': 'web', 'cr-vstream': 'androidtv' })), ['api', 'web']);
+	assert.deepEqual(tracks(parse([], yamlConfig)), ['androidtv', 'android']);
+	assert.deepEqual(tracks(hd([], yamlConfig)), ['api', 'api']);
+	for (const key of ['hd-vstream', 'hd-astream', 'cr-vstream', 'cr-astream']) {
+		const cmd = parser
+			.getCommander({}, false)
+			.configureOutput({ writeOut() {}, writeErr() {} })
+			.exitOverride();
+		assert.throws(() => cmd.parse(['node', 'aniDL', '--' + key, 'web']), /unknown option/);
+	}
 	assert.match(
 		throwsCliError(() => hd(['--vstream', 'androidtv']), /exit 1/),
 		/Allowed: web, api/
@@ -757,8 +797,9 @@ assert.match(section('--check-auth'), /`—`/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
 assert.match(section('--device', 'hidive'), /same API login as `--auth` in the terminal/);
 assert.match(section('--check-auth', 'hidive'), /`--service hidive --check-auth`/);
-assert.match(section('--vstream'), /`vstream: ` or `vs: `/);
-assert.match(section('--astream'), /`astream: ` or `as: `/);
+assert.match(section('--vstream'), /`cr-vstream: ` or `vstream: ` or `vs: `/);
+assert.match(section('--astream'), /`cr-astream: ` or `astream: ` or `as: `/);
+assert(providerReferences.hidive.includes('`hd-vstream: `') && providerReferences.hidive.includes('`hd-astream: `'));
 
 const serverOption = args.find((argument) => argument.name === 'x');
 serverOption.default.name = 'server';

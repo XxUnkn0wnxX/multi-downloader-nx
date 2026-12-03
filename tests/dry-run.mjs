@@ -9,6 +9,7 @@ import process from 'node:process';
 import vm from 'node:vm';
 import { fileURLToPath, URL } from 'node:url';
 import ts from 'typescript';
+import { require as requireTs } from 'tsx/cjs/api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-dry-run-'));
@@ -694,7 +695,17 @@ try {
 					return textResponse('WEBVTT');
 				}
 			};
-			const options = hidiveOptions({ dryRun: false, dubLang: ['fra'], dlsubs: ['fr'], noASSConv: true, skipmux: true, partsize: 1, fsRetryTime: 0 });
+			const options = hidiveOptions({
+				vstream: 'web',
+				astream: 'web',
+				dryRun: false,
+				dubLang: ['fra'],
+				dlsubs: ['fr'],
+				noASSConv: true,
+				skipmux: true,
+				partsize: 1,
+				fsRetryTime: 0
+			});
 			const selected = selectedHidiveEpisode();
 			const originalTicket = selected.jwtToken;
 			const result = browser === 'firefox' ? await service.downloadEpisode(selected, options) : await service.downloadSingleEpisode(55, options);
@@ -935,7 +946,7 @@ try {
 
 	await test('HIDIVE queued downloads retain the selected sessions and stop the queue on transfer failure', async () => {
 		const events = [];
-		const config = { hidiveVstream: 'web', hidiveAstream: 'api' };
+		const config = { 'hd-vstream': 'web', 'hd-astream': 'api', 'cr-vstream': 'androidtv', astream: 'android' };
 		const sessions = {
 			primary: {
 				selectSeries: async (id, episode, but, all, bound) => {
@@ -982,7 +993,8 @@ try {
 			if (id === '../../../hidive') return Service;
 			if (id.endsWith('/log')) return { console: fakeConsole };
 			if (id.endsWith('/module.app-args')) return { appArgv: () => ({ vstream: 'androidtv', astream: 'android' }) };
-			if (id.endsWith('/module.args') || id.endsWith('/module.langsData')) return {};
+			if (id.endsWith('/module.args')) return requireTs('../modules/module.args.ts', import.meta.url);
+			if (id.endsWith('/module.langsData')) return {};
 			throw new Error('Unexpected GUI dependency ' + id);
 		}).default;
 		await new Handler().downloadItem({ id: '1', e: '1' });
@@ -1011,7 +1023,11 @@ try {
 					}
 				}
 			});
-			for (const options of [{}, { vstream: active, astream: other, noaudio: true }, { vstream: other, astream: active, novids: true }]) {
+			for (const options of [
+				{ vstream: active, astream: active },
+				{ vstream: active, astream: other, noaudio: true },
+				{ vstream: other, astream: active, novids: true }
+			]) {
 				const selected = service.mediaSessions(options);
 				assert.equal(selected.primary, service);
 				assert.equal(selected.audio, service);
@@ -1020,6 +1036,8 @@ try {
 			assert.equal(lookups, 0);
 			assert.equal(service.mediaSessions({ vstream: other }), undefined);
 			assert.equal(lookups, 1);
+			assert.equal(service.mediaSessions({})?.primary, active === 'api' ? service : undefined);
+			assert.equal(lookups, active === 'api' ? 1 : 2);
 		}
 	});
 

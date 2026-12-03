@@ -503,16 +503,16 @@ If selected, it will prefer to keep the original Font Size defined by the servic
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `vstream: ` or `vs: ` |
+| Crunchyroll | `--service crunchy --vstream ${device}` | `string` | `No` | `--vs` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `androidtv` | `cr-vstream: ` or `vstream: ` or `vs: ` |
 
-Select the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the video endpoint. Set `cr-vstream` in config. Existing `vstream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--astream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `astream: ` or `as: ` |
+| Crunchyroll | `--service crunchy --astream ${device}` | `string` | `No` | `--as` | [`androidtv`, `android`, `androidtab`, `web`, `none`] | `android` | `cr-astream: ` or `astream: ` or `as: ` |
 
-Select the audio endpoint independently of the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
+Select the audio endpoint independently of the video endpoint. Set `cr-astream` in config. Existing `astream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).
 #### `--tsd`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -745,16 +745,16 @@ If selected, it will prefer to keep the original Font Size defined by the servic
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`] | `active sign-in` | `hidiveVstream: ` |
+| HIDIVE | `--service hidive --vstream ${type}` | `string` | `No` | `--vs` | [`web`, `api`] | `api` | `hd-vstream: ` |
 
-Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
+Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--astream`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`] | `active sign-in` | `hidiveAstream: ` |
+| HIDIVE | `--service hidive --astream ${type}` | `string` | `No` | `--as` | [`web`, `api`] | `api` | `hd-astream: ` |
 
-Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
+Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.
 #### `--noASSConv`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

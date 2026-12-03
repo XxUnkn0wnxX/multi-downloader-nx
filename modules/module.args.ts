@@ -33,7 +33,7 @@ export type TAppArg<T extends boolean | string | number | unknown[], K = any> = 
 	alias?: string;
 	describe: string;
 	sharedHelp?: string;
-	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; configKey?: string; defaultLabel?: string }>>;
+	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; configKey?: string; default?: string }>>;
 	docDescribe: true | string; // true means use describe for the docs
 	defaultLabel?: string;
 	default?:
@@ -367,24 +367,25 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'vs',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE video sign-in (web or api). Defaults to the active sign-in.',
+		sharedHelp: 'Select the HIDIVE video sign-in (web or api). Defaults to api.',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
 				choices: ['web', 'api'],
-				configKey: 'hidiveVstream',
-				defaultLabel: 'active sign-in',
+				configKey: 'hd-vstream',
+				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
 		describe:
 			'Select a specific Crunchyroll video playback endpoint by device. Use web for the browser profile saved at sign-in. Availability and quality depend on the service.',
 		docDescribe:
-			'Select the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the video endpoint. Set `cr-vstream` in config. Existing `vstream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyVideoPlayStreams), 'none'],
 		default: {
+			name: 'cr-vstream',
 			default: 'androidtv'
 		},
 		usage: '${device}'
@@ -394,24 +395,25 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'as',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE audio sign-in (web or api). Defaults to the active sign-in.',
+		sharedHelp: 'Select the HIDIVE audio sign-in (web or api). Defaults to api.',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
 				choices: ['web', 'api'],
-				configKey: 'hidiveAstream',
-				defaultLabel: 'active sign-in',
+				configKey: 'hd-astream',
+				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. Omit the flag to use the active sign-in. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
 		describe:
 			'Select a specific Crunchyroll audio playback endpoint by device. Use web for the browser profile saved at sign-in. Available renditions and bitrate depend on the service, account, and episode.',
 		docDescribe:
-			'Select the audio endpoint independently of the video endpoint. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
+			'Select the audio endpoint independently of the video endpoint. Set `cr-astream` in config. Existing `astream` settings still work as a fallback. Use `web` for the Firefox or Chrome profile saved at sign-in. A single Crunchyroll command can use multiple saved sessions from the same account. For example, `--vstream androidtv --astream android` uses the Android TV session for video and the Android phone session for audio. See [stream endpoint sign-in requirements](GET-STARTED.md#crunchyroll-streams-and-quality).',
 		choices: [...Object.keys(CrunchyAudioPlayStreams), 'none'],
 		default: {
+			name: 'cr-astream',
 			default: 'android'
 		},
 		usage: '${device}'
@@ -1253,33 +1255,36 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 export const optionAppliesToService = (option: Pick<(typeof args)[number], 'service'>, service?: string) =>
 	option.service.includes('all') || option.service.some((name) => name === service);
 
-const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>): unknown => {
-	if (['cstream', 'vstream', 'astream'].includes(option.name)) {
-		for (const key of [option.name, option.alias]) {
-			if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return normalizeLegacyStream(option.name, cfg[key]);
-		}
-	}
-	if (typeof option.default !== 'object' || option.default === null || Array.isArray(option.default)) return option.default;
-	for (const key of [(option.default as { name?: string }).name ?? option.name, option.alias]) {
+const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>, service?: string): unknown => {
+	const scoped = service === 'hidive' ? option.serviceDocs?.hidive : undefined;
+	if (scoped?.configKey) return cfg[scoped.configKey] ?? scoped.default;
+
+	const defaults = typeof option.default === 'object' && !Array.isArray(option.default) ? option.default : undefined;
+	if (!defaults && option.name !== 'cstream') return option.default;
+	if (defaults?.name && cfg[defaults.name] != null) return normalizeLegacyStream(option.name, cfg[defaults.name]);
+	for (const key of [option.name, option.alias]) {
 		if (key !== undefined && Object.prototype.hasOwnProperty.call(cfg, key)) return normalizeLegacyStream(option.name, cfg[key]);
 	}
-	return (option.default as { default: unknown }).default;
+	return defaults?.default;
 };
 
 export const normalizeLegacyStream = (name: string, value: unknown): unknown =>
 	['cstream', 'vstream', 'astream'].includes(name) && (value === 'chrome' || value === 'firefox') ? 'web' : value;
 
-const getDefault = <T extends boolean | string | number | unknown[]>(name: string, cfg: Record<string, T>): T => {
+const getDefault = <T extends boolean | string | number | unknown[]>(name: string, cfg: Record<string, T>, service?: string): T => {
 	const option = args.find((item) => item.name === name || item.alias === name);
 	if (!option) throw new Error(`Unable to find option ${name}`);
 	if (option.default === undefined) throw new Error(`Option ${name} has no default`);
-	return configuredDefault(option, cfg) as T;
+	return configuredDefault(option, cfg, service) as T;
 };
 
 const buildDefault = () => {
 	const data: Record<string, unknown> = {};
 	const defaultArgs = args.filter((a) => a.default);
 	defaultArgs.forEach((item) => {
+		for (const scoped of Object.values(item.serviceDocs ?? {})) {
+			if (scoped.configKey) data[scoped.configKey] = scoped.default;
+		}
 		if (typeof item.default === 'object') {
 			if (Array.isArray(item.default)) {
 				data[item.name] = item.default;
