@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 // package program
 import packageJson from './package.json';
 import { displayVersion } from './modules/module.fork-display';
+import { printAccountDetails } from './modules/module.account-display';
 
 // plugins
 import { console } from './modules/log';
@@ -109,13 +110,15 @@ export default class Hidive implements ServiceClass {
 	private token: Record<string, any>;
 	private accountClient: HidiveClient;
 	private req: reqModule.Req;
+	private reportedAccount?: HidiveClient;
 
 	constructor(
 		private debug = false,
-		readOnly = false
+		readOnly = false,
+		savedToken?: Record<string, any>
 	) {
 		this.cfg = yamlCfg.loadCfg(readOnly);
-		this.token = yamlCfg.loadNewHDToken();
+		this.token = savedToken ?? yamlCfg.loadNewHDToken();
 		this.accountClient = Object.freeze({ userAgent: this.token.auth_type === 'web' ? this.token.web_auth_profile?.userAgent : apiUserAgent });
 		this.req = new reqModule.Req(readOnly);
 	}
@@ -124,7 +127,7 @@ export default class Hidive implements ServiceClass {
 		console.info(`\n=== Multi Downloader NX ${displayVersion(packageJson)} ===\n`);
 		const argv = yargs.appArgv(this.cfg.cli);
 		if (argv.debug) this.debug = true;
-		if (argv.checkAuth) return this.checkAuth();
+		if (argv.checkAuth) return this.checkSavedSignIns();
 		if (argv.checkStatus) return this.checkStatus();
 		if (argv.crunchyAuthExplicit && argv.device === 'api') {
 			if (argv.dryRun) {
@@ -135,7 +138,8 @@ export default class Hidive implements ServiceClass {
 			console.info('Sign in through the AniDL window to save your HIDIVE API session.');
 			try {
 				const saved = await openHidiveApiSignIn(async (data, signal) => (await this.doAuth(data, signal)).isOk);
-				if (!saved) console.info('HIDIVE API sign-in ended without saving.');
+				if (saved) await this.showAccount(this.accountClient);
+				else console.info('HIDIVE API sign-in ended without saving.');
 				return saved;
 			} catch (error) {
 				console.error(error instanceof Error ? error.message : 'Unable to open HIDIVE sign-in.');
@@ -159,7 +163,7 @@ export default class Hidive implements ServiceClass {
 			const username = argv.username ?? (await Helper.question('[Q] LOGIN/EMAIL: '));
 			const password = argv.password ?? (await Helper.password('[Q] PASSWORD: '));
 			if (password === undefined) return false;
-			return (await this.doAuth({ username, password })).isOk;
+			return (await this.signIn({ username, password })).isOk;
 		} else if (argv.search && argv.search.length > 2) {
 			await this.doSearch({ ...argv, search: argv.search as string });
 		} else if (argv.s && !isNaN(parseInt(argv.s, 10)) && parseInt(argv.s, 10) > 0) {
@@ -314,11 +318,17 @@ export default class Hidive implements ServiceClass {
 		const apiReq = await this.req.getData(options.url, apiReqOpts);
 		if (!apiReq.ok || !apiReq.res) {
 			const response = apiReq.res ?? apiReq.error?.res;
+			if ((endpoint === '/v2/user/profile' || endpoint === '/v2/user/address') && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (response?.status === 429) {
 				const scope = !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
 				const record =
 					scope && yamlCfg.workingDir
-						? observeRateLimit(path.join(yamlCfg.workingDir, 'config'), this.statusIdentity(requestToken), { provider: 'hd', scope }, response)
+						? observeRateLimit(
+								path.join(yamlCfg.workingDir, 'config'),
+								this.statusIdentity(requestToken),
+								{ provider: 'hd', scope, slot: requestToken.auth_type === 'web' ? 'web' : 'api' },
+								response
+							)
 						: undefined;
 				const stage = scope ?? (endpoint === '/v2/login' ? 'password sign-in' : endpoint === '/v2/login/guest/checkin' ? 'guest sign-in' : 'API');
 				console.warn(rateLimitNotice(`HIDIVE ${stage}`, response.headers.get('retry-after'), response.headers.get('date'), savedRateWait(record)));
@@ -332,6 +342,12 @@ export default class Hidive implements ServiceClass {
 			return { ok: false, res: apiReq.res, error: apiReq.error, appKeyInvalid };
 		}
 		return { ok: true, res: apiReq.res };
+	}
+
+	public async signIn(data: AuthData): Promise<AuthResponse> {
+		const result = await this.doAuth(data);
+		if (result.isOk) await this.showAccount(this.accountClient);
+		return result;
 	}
 
 	public async doAuth(data: AuthData, signal?: AbortSignal): Promise<AuthResponse> {
@@ -388,6 +404,8 @@ export default class Hidive implements ServiceClass {
 		}
 		const next: Record<string, unknown> = { ...previous, ...tokens, auth_type: previous?.auth_type ?? 'api', guest: false };
 		// Acquisition and browser identity are local session metadata, independent of the API response.
+		if (previous?.account_info) next.account_info = previous.account_info;
+		else delete next.account_info;
 		if (previous?.web_auth_profile && next.auth_type === 'web') next.web_auth_profile = previous.web_auth_profile;
 		else delete next.web_auth_profile;
 		if (!yamlCfg.saveNewHDToken(next, previous)) return false;
@@ -421,6 +439,7 @@ export default class Hidive implements ServiceClass {
 			console.error(signInRequired);
 			return false;
 		}
+		if (this.token.account_info) await this.showAccount(this.accountClient);
 		const expired = accessTokenExpired(this.token.authorisationToken);
 		const expiry = tokenClaims(this.token.authorisationToken)?.exp;
 		const expiresAt = typeof expiry === 'number' ? new Date(expiry * 1000) : undefined;
@@ -432,7 +451,9 @@ export default class Hidive implements ServiceClass {
 
 		const directory = path.join(yamlCfg.workingDir, 'config');
 		const identity = this.statusIdentity();
-		const saved = new Map(hidiveRateScopes.map((scope) => [scope, readRateLimit(directory, identity, { provider: 'hd', scope })]));
+		const saved = new Map(
+			hidiveRateScopes.map((scope) => [scope, readRateLimit(directory, identity, { provider: 'hd', scope, slot: this.token.auth_type === 'web' ? 'web' : 'api' })])
+		);
 		let liveLimit = false;
 		const reportSaved = () => {
 			let observed = liveLimit;
@@ -477,7 +498,8 @@ export default class Hidive implements ServiceClass {
 			// Use a known series to check catalog access without creating a playback session.
 			if (owner !== this.accountClient) return false;
 			const id = 3926;
-			const result = await this.apiReqOnce(seriesPath(id), '', 'auth', 'GET', undefined, deadline());
+			const catalogDeadline = deadline();
+			const result = await this.apiReqOnce(seriesPath(id), '', 'auth', 'GET', undefined, catalogDeadline);
 			if (!result.ok || !result.res) {
 				if ((result.res ?? result.error?.res)?.status === 429) {
 					saved.delete('series');
@@ -491,6 +513,7 @@ export default class Hidive implements ServiceClass {
 				console.error('HIDIVE catalog returned unexpected series data.');
 				return false;
 			}
+			if (!(await this.showAccount(owner, catalogDeadline))) return false;
 			console.info(`HIDIVE catalog access confirmed (HTTP ${result.res.status}).`);
 			return true;
 		} finally {
@@ -499,6 +522,81 @@ export default class Hidive implements ServiceClass {
 			indicator.stop();
 			reportSaved();
 		}
+	}
+
+	private printAccount() {
+		const display = (value: unknown) =>
+			typeof value === 'string'
+				? value
+						.replace(/[\p{C}]/gu, '')
+						.trim()
+						.slice(0, 254)
+				: '';
+		const info = this.token.account_info;
+		const email = display(info?.email);
+		const profile = this.token.web_auth_profile;
+		const type = this.token.auth_type === 'web' ? ['web', display(profile?.deviceType) || display(profile?.browser)].filter(Boolean).join(' · ') : 'api';
+		console.info(`HIDIVE session: ${type}`);
+		const country = typeof info?.country === 'string' && /^[A-Z]{2}$/.test(info.country) ? info.country : undefined;
+		printAccountDetails(console, { ...(email && { user: email }), ...(country && { country }) });
+	}
+
+	private async readAccountInfo(parentSignal?: AbortSignal) {
+		const previous = this.token;
+		const timeout = AbortSignal.timeout(10_000);
+		const signal = parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout;
+		if (signal.aborted) return;
+		const profileResult = await this.apiReqOnce('/v2/user/profile', '', 'auth', 'GET', undefined, signal);
+		if (previous !== this.token) return;
+		const profile = profileResult.ok ? await profileResult.res?.json().catch(() => undefined) : undefined;
+		if (previous !== this.token) return;
+		const cached = previous.account_info;
+		const email = profile && typeof profile === 'object' ? (typeof profile.contactEmail === 'string' ? profile.contactEmail.trim() : undefined) : cached?.email;
+		let country = cached?.country;
+		const profileStatus = (profileResult.res ?? profileResult.error?.res)?.status;
+		if (profileStatus !== 401 && profileStatus !== 403 && profileStatus !== 429 && !signal.aborted) {
+			const addressResult = await this.apiReqOnce('/v2/user/address', '', 'auth', 'GET', undefined, signal);
+			const addresses = addressResult.ok ? await addressResult.res?.json().catch(() => undefined) : undefined;
+			if (previous !== this.token) return;
+			if (Array.isArray(addresses)) {
+				const address = addresses.find((entry) => entry?.default === true) ?? (addresses.length === 1 ? addresses[0] : undefined);
+				country = typeof address?.countryCode === 'string' && /^[A-Z]{2}$/i.test(address.countryCode) ? address.countryCode.toUpperCase() : undefined;
+			}
+		}
+		if (!email && !country && !cached) return;
+		const account_info = { ...(email && { email }), ...(country && { country }) };
+		if (cached && Object.keys(cached).length === Object.keys(account_info).length && cached.email === email && cached.country === country) return;
+		const next = { ...previous, account_info };
+		// A metadata update must not invalidate a renewal already using this credential generation.
+		if (yamlCfg.saveNewHDToken(next, previous)) previous.account_info = account_info;
+	}
+
+	private async showAccount(owner: HidiveClient, signal?: AbortSignal) {
+		if (owner !== this.accountClient) return false;
+		if (this.reportedAccount !== owner) {
+			if (!this.token.account_info) await this.readAccountInfo(signal);
+			if (owner !== this.accountClient) return false;
+			this.printAccount();
+			this.reportedAccount = owner;
+		}
+		return true;
+	}
+
+	private async checkSavedSignIns(): Promise<boolean> {
+		const { sessions, active } = yamlCfg.loadNewHDSessions();
+		if (!active) {
+			console.error(signInRequired);
+			return false;
+		}
+		let valid = true;
+		for (const token of Object.values(sessions)) {
+			const service = new Hidive(this.debug, true, token);
+			const ok = await service.checkAuth();
+			if (ok) await service.readAccountInfo();
+			service.printAccount();
+			if (!ok) valid = false;
+		}
+		return valid;
 	}
 
 	public async checkAuth(signal?: AbortSignal): Promise<boolean> {
@@ -558,6 +656,8 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async doSearch(data: SearchData): Promise<SearchResponse> {
+		const owner = this.accountClient;
+		if (this.hasAccountSession() && !(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
 		const searchReq = await this.req.getData(
 			'https://h99xldr8mj-dsn.algolia.net/1/indexes/*/queries?x-algolia-agent=Algolia%20for%20JavaScript%20(3.35.1)%3B%20Browser&x-algolia-application-id=H99XLDR8MJ&x-algolia-api-key=e55ccb3db0399eabe2bfc37a0314c346',
 			{
@@ -690,6 +790,7 @@ export default class Hidive implements ServiceClass {
 			console.error('Failed to list series data: Failed to get series');
 			return { isOk: false };
 		}
+		if (!(await this.showAccount(owner))) return { isOk: false };
 		console.info(`[Z.${series.value.id}] ${series.value.title} (${series.value.seasons.length} Seasons)`);
 		if (series.value.seasons.length === 0) {
 			console.info('  No Seasons found!');
@@ -760,6 +861,7 @@ export default class Hidive implements ServiceClass {
 			console.error('Failed to list series data: Failed to get season ' + id);
 			return { isOk: false };
 		}
+		if (!(await this.showAccount(owner))) return { isOk: false };
 		console.info(`  [S.${season.value.id}] ${season.value.title} (${season.value.episodeCount} Episodes)`);
 		while (season.value.paging.moreDataAvailable) {
 			const seasonPage = await this.getSeason(id, season.value.paging.lastSeen, owner);
@@ -931,6 +1033,7 @@ export default class Hidive implements ServiceClass {
 			console.error('Playback Request Failed');
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
+		if (!(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
 		//Get actual MPD
 		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url, { headers: clientHeaders(owner) });
@@ -1005,6 +1108,7 @@ export default class Hidive implements ServiceClass {
 			console.error('Playback Request Failed');
 			return { isOk: false, reason: new Error('Playback request failed') };
 		}
+		if (!(await this.showAccount(owner))) return { isOk: false, reason: new Error('HIDIVE sign-in changed') };
 		//Get actual MPD
 		if (options.dryRun) console.info('DASH manifest URL:', playbackData.dash[0].url);
 		const mpdRequest = await this.req.getData(playbackData.dash[0].url, { headers: clientHeaders(owner) });

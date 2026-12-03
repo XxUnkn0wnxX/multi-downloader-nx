@@ -5,6 +5,7 @@ import { require as requireTs } from 'tsx/cjs/api';
 import path from 'node:path';
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
+import { format } from 'node:util';
 import output from 'node:console';
 import { fileURLToPath, URL } from 'node:url';
 import vm from 'node:vm';
@@ -31,10 +32,17 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 	const saves = [];
 	const waits = [];
 	const fakeConsole = Object.fromEntries(
-		['info', 'warn', 'error', 'debug'].map((name) => [name, (...args) => logs.push(args.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' '))])
+		['info', 'warn', 'error', 'debug'].map((name) => [
+			name,
+			(...args) =>
+				logs.push(
+					typeof args[0] === 'string' && args[0].includes('%s') ? format(...args) : args.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')
+				)
+		])
 	);
 	const cliOptions = { checkStatus: true };
 	const stubs = {
+		'./modules/module.account-display': requireTs('../modules/module.account-display.ts', import.meta.url),
 		'./modules/module.fork-display': { displayVersion: () => 'fixture' },
 		'node:timers/promises': { setTimeout: async (milliseconds) => waits.push([milliseconds, requests.length]) },
 		'./modules/log': { console: fakeConsole },
@@ -48,7 +56,13 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 				stop() {}
 			}
 		},
-		'./modules/module.cfg-loader': { workingDir, loadCfg: () => ({ cli: {} }), loadNewHDToken: () => token, saveNewHDToken: (value) => saves.push(value) },
+		'./modules/module.cfg-loader': {
+			workingDir,
+			loadCfg: () => ({ cli: {} }),
+			loadNewHDToken: () => token,
+			loadNewHDSessions: () => ({ active: token.auth_type ?? 'api', sessions: { [token.auth_type ?? 'api']: token } }),
+			saveNewHDToken: (value) => saves.push(value)
+		},
 		'./modules/module.api-urls': { api: { hd_new_api: apiBase, hd_new_apiKey: apiKey, hd_new_version: 'test' } },
 		'./modules/module.fetch': {
 			Req: class {
@@ -85,6 +99,84 @@ const guest = '/v2/login/guest/checkin';
 const init = '/v1/init/';
 const season = '/v4/example';
 
+{
+	const api = { auth_type: 'api', authorisationToken: 'fixture-api-start', refreshToken: 'fixture-api-refresh' };
+	const web = {
+		auth_type: 'web',
+		authorisationToken: 'fixture-web-start',
+		refreshToken: 'fixture-web-refresh',
+		web_auth_profile: { deviceType: 'Firefox on Linux', userAgent: 'fixture-firefox' }
+	};
+	const f = fixture(
+		key,
+		[
+			success({ authorisationToken: 'fixture-new-api' }),
+			success({ name: { fullName: 'Fixture One' }, contactEmail: 'one@example.invalid' }),
+			success([
+				{ default: false, countryCode: 'GB' },
+				{ default: true, countryCode: 'AU', postalCode: 'fixture-private' }
+			]),
+			success({ authentication: { authorisationToken: 'fixture-new-web' } }),
+			success({ contactEmail: 'two@example.invalid' }),
+			success([])
+		],
+		api
+	);
+	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
+	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'api', sessions: { api, web } });
+	assert.equal(await f.service.cli(), true);
+	assert.deepEqual(paths(f), [refresh, '/v2/user/profile', '/v2/user/address', init, '/v2/user/profile', '/v2/user/address']);
+	assert.deepEqual(
+		f.requests.map(({ headers }) => headers['User-Agent']),
+		['undici', 'undici', 'undici', 'fixture-firefox', 'fixture-firefox', 'fixture-firefox']
+	);
+	assert.equal(f.requests[1].headers.Authorization, 'Bearer fixture-new-api');
+	assert.equal(f.requests[4].headers.Authorization, 'Bearer fixture-new-web');
+	assert(f.logs.includes('HIDIVE session: api'));
+	assert(f.logs.includes('USER: one@example.invalid'));
+	assert(!f.logs.join(' ').includes('Fixture One') && !JSON.stringify(f.saves).includes('Fixture One'));
+	assert(f.logs.includes('HIDIVE session: web · Firefox on Linux'));
+	assert(f.logs.includes('USER: two@example.invalid'));
+	assert.deepEqual(
+		f.logs.filter((line) => line.includes('Your Country:')),
+		['Your Country: AU']
+	);
+	assert(!JSON.stringify(f.saves).includes('fixture-private'));
+	assert(!f.logs.some((line) => line.includes('****')));
+}
+{
+	const token = { auth_type: 'api', authorisationToken: 'fixture-mask-1234', refreshToken: 'fixture-ref' };
+	const f = fixture(key, [success({}), success([])], token);
+	assert(await f.service.showAccount(f.service.accountClient));
+	assert(await f.service.showAccount(f.service.accountClient));
+	assert.deepEqual(paths(f), ['/v2/user/profile', '/v2/user/address']);
+	assert(!f.logs.some((line) => line.includes('USER:') || line.includes('1234')));
+	assert(!f.logs.join(' ').includes(token.authorisationToken));
+}
+{
+	const api = { auth_type: 'api', authorisationToken: 'fixture-api-abv4', refreshToken: 'fixture-ref' };
+	const web = { ...api, auth_type: 'web', web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on macOS' } };
+	const f = fixture(
+		key,
+		[failure(429), success({ authentication: { authorisationToken: 'fixture-renewed-web' } }), success({}), success([{ default: true, countryCode: 'gb' }])],
+		api
+	);
+	Object.assign(f.cliOptions, { checkStatus: false, checkAuth: true });
+	f.stubs['./modules/module.cfg-loader'].loadNewHDSessions = () => ({ active: 'web', sessions: { api, web } });
+	assert.equal(await f.service.cli(), false);
+	assert.deepEqual(paths(f), [refresh, init, '/v2/user/profile', '/v2/user/address']);
+	assert(f.logs.includes('Your Country: GB'));
+	assert(!f.logs.some((line) => line.includes('abv4') || line.includes('USER:')));
+}
+{
+	const account_info = { email: 'cached@example.invalid', country: 'AU' };
+	const f = fixture(key, [success({ contactEmail: 'new@example.invalid' }), failure(503)], { authorisationToken: 'fixture-user', refreshToken: 'fixture-refresh', account_info });
+	await f.service.readAccountInfo();
+	f.service.printAccount();
+	assert(f.logs.includes('USER: new@example.invalid'));
+	assert(f.logs.includes('Your Country: AU'));
+	assert.deepEqual(Object.keys(f.saves[0].account_info).sort(), ['country', 'email']);
+}
 for (const missing of [undefined, '', '  ']) {
 	const f = fixture(missing, []);
 	assert.equal((await f.service.apiReq('/v2/login', { password: 'synthetic-password' })).ok, false);
@@ -321,14 +413,14 @@ for (const stage of ['guest', 'password']) {
 	assert(f.logs.some((message) => message.includes('sign-in window skipped')));
 }
 {
-	const f = fixture(key, [success({ authorisationToken: 'synthetic-guest' }), renewed(201), renewed()]);
+	const f = fixture(key, [success({ authorisationToken: 'synthetic-guest' }), renewed(201), success({ contactEmail: 'fixture@example.invalid' }), success([]), renewed()]);
 	Object.assign(f.cliOptions, { checkStatus: false, crunchyAuthExplicit: true, device: 'api' });
 	const controller = new globalThis.AbortController();
 	f.stubs['./modules/module.hidive-api-signin'] = { openHidiveApiSignIn: (submit) => submit({ username: 'fixture-user', password: 'synthetic-password' }, controller.signal) };
 	assert.equal(await f.service.cli(), true);
 	assert.equal(f.saves[0].auth_type, 'api');
 	assert.equal(await f.service.refreshToken(), true);
-	assert.deepEqual(paths(f), [guest, '/v2/login', refresh]);
+	assert.deepEqual(paths(f), [guest, '/v2/login', '/v2/user/profile', '/v2/user/address', refresh]);
 	assert(f.requests.every(({ headers }) => headers['User-Agent'] === 'undici'));
 	assert(f.requests.slice(0, 2).every(({ signal }) => signal === controller.signal));
 	assert(!f.logs.join(' ').includes('synthetic-password'));
@@ -401,7 +493,7 @@ for (const authenticated of [false, true]) {
 	fs.mkdirSync(config);
 	const jwt = (sub, exp) => 'fixture.' + Buffer.from(JSON.stringify({ sub, exp })).toString('base64url') + '.signature';
 	const now = Math.floor(Date.now() / 1000);
-	const account = { authorisationToken: jwt('fixture-account', now + 600), refreshToken: 'fixture-refresh' };
+	const account = { authorisationToken: jwt('fixture-account', now + 600), refreshToken: 'fixture-refresh', account_info: { email: 'api@example.invalid', country: 'AU' } };
 	const expiredAccount = { ...account, authorisationToken: jwt('fixture-account', now - 10) };
 	const catalog = '/v4/series/3926?rpp=20';
 	const series = () => success({ id: 3926, seasons: [] });
@@ -495,8 +587,14 @@ for (const authenticated of [false, true]) {
 			assert.equal(await rejected.service.cli(), false);
 			assert.deepEqual(paths(rejected), [catalog]);
 		}
-		const opaque = fixture(key, [series()], undefined, workingDir);
+		const opaque = fixture(key, [series(), success({ contactEmail: 'first@example.invalid' }), success([{ default: true, countryCode: 'NZ' }])], undefined, workingDir);
 		assert.equal(await opaque.service.cli(), true);
+		assert.deepEqual(paths(opaque), [catalog, '/v2/user/profile', '/v2/user/address']);
+		assert(
+			opaque.logs.indexOf('USER: first@example.invalid') >= 0 &&
+				opaque.logs.includes('Your Country: NZ') &&
+				opaque.logs.indexOf('Your Country: NZ') < opaque.logs.indexOf('HIDIVE catalog access confirmed (HTTP 200).')
+		);
 		assert(opaque.logs.includes('Saved access token expiry: unknown.'));
 		const missing = fixture(key, [], {}, workingDir);
 		assert.equal(await missing.service.cli(), false);
@@ -524,21 +622,38 @@ for (const authenticated of [false, true]) {
 			const shorter = fixture(key, [throttled(hint)], account, workingDir);
 			assert.equal((await shorter.service.getSeries(3926)).isOk, false);
 		}
-		const record = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-series.json'), 'utf8'));
+		const record = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-api-series.json'), 'utf8'));
 		assert.equal(record.retryAt - record.observed, 1000);
 		assert(record.blockedUntil > Date.now() + 55_000);
+		const webAccount = {
+			...account,
+			auth_type: 'web',
+			web_auth_profile: { deviceType: 'Chrome on Windows', userAgent: 'fixture-chrome' },
+			account_info: { email: 'web@example.invalid', country: 'AU' }
+		};
+		const webStatus = fixture(key, [series()], webAccount, workingDir);
+		assert.equal(await webStatus.service.cli(), true);
+		assert(webStatus.logs.includes('USER: web@example.invalid'));
+		assert(webStatus.logs.includes('Your Country: AU'));
+		assert.deepEqual(paths(webStatus), [catalog]);
+		const legacyFile = path.join(config, 'hd_rate_limit-series.json');
+		fs.copyFileSync(path.join(config, 'hd_rate_limit-api-series.json'), legacyFile);
+		const legacyStatus = fixture(key, [], webAccount, workingDir);
+		assert.equal(await legacyStatus.service.cli(), false);
+		assert.equal(legacyStatus.requests.length, 0);
+		fs.unlinkSync(legacyFile);
 		const blocked = fixture(key, [], account, workingDir);
 		assert.equal(await blocked.service.cli(), false);
 		assert.equal(blocked.requests.length, 0);
 		const previous = { ...record, observed: Date.now() - 120_000, retryAt: Date.now() - 60_000 };
 		delete previous.retryObserved;
 		delete previous.blockedUntil;
-		fs.writeFileSync(path.join(config, 'hd_rate_limit-series.json'), JSON.stringify(previous));
+		fs.writeFileSync(path.join(config, 'hd_rate_limit-api-series.json'), JSON.stringify(previous));
 		const withoutHint = fixture(key, [throttled()], account, workingDir);
 		assert.equal(await withoutHint.service.cli(), false);
 		assert(withoutHint.logs.some((s) => s.includes('Possible rate limit (saved retry time elapsed)')));
 		assert(!withoutHint.logs.some((s) => s.includes('Retry-After unknown')));
-		const retained = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-series.json')));
+		const retained = JSON.parse(fs.readFileSync(path.join(config, 'hd_rate_limit-api-series.json')));
 		assert.equal(retained.retryAt, previous.retryAt);
 		assert.equal(retained.retryObserved, previous.observed);
 		assert(retained.observed > previous.observed);
@@ -567,7 +682,7 @@ for (const authenticated of [false, true]) {
 				assert.equal(await run(runFixture.service), false, name);
 				assert.deepEqual(paths(runFixture), [...firstRoutes, route], name);
 				assert.equal(runFixture.saves.length, 0);
-				const observation = JSON.parse(fs.readFileSync(path.join(config, `hd_rate_limit-${scope}.json`), 'utf8'));
+				const observation = JSON.parse(fs.readFileSync(path.join(config, `hd_rate_limit-${type}-${scope}.json`), 'utf8'));
 				assert.equal(observation.retryAt - observation.observed, 75000, name);
 				const deferred = fixture(key, [], { ...token, authorisationToken: jwt(identity, now - 10) }, workingDir);
 				assert.equal(await deferred.service.cli(), false);

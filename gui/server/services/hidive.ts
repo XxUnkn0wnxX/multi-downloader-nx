@@ -17,7 +17,7 @@ class HidiveHandler extends Base implements MessageHandler {
 	}
 
 	public async auth(data: AuthData) {
-		return this.hidive.doAuth(data);
+		return this.hidive.signIn(data);
 	}
 
 	public async checkToken(): Promise<CheckTokenResponse> {

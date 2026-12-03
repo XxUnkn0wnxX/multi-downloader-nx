@@ -38,7 +38,7 @@ Print the application version. Put the service selector first, for example `aniD
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
-Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both save and renew the same account session. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
+Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both replace the API sign-in only. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
 
 ### Fonts
 #### `--fontName`
@@ -667,14 +667,14 @@ Set the label appended to closed-caption tracks and filenames; this does not sel
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` for the saved HIDIVE account. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to renew each saved HIDIVE sign-in and show its account email and country when available. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 #### `--raw`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -710,7 +710,7 @@ Use `--service hidive` before these options. For the full help on your computer,
 | --- | --- | --- | --- | --- | --- |
 | HIDIVE | `--service hidive --device api` | `string` | `No` | `—` | `—` |
 
-Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both save and renew the same account session. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
+Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both replace the API sign-in only. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -802,14 +802,14 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` for the saved HIDIVE account. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to renew each saved HIDIVE sign-in and show its account email and country when available. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run alone with optional `--debug`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 
 </details>
 

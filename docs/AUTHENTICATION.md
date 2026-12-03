@@ -178,7 +178,7 @@ Exit status 0 means all three sessions passed. Status 1 means at least one is mi
 
 ## HIDIVE and ADN
 
-HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL will ask for your username or email, then your password. On HIDIVE, `--auth` (terminal) and `--device api` (AniDL window) use the same API login. Choose either one. Both save and renew the same account session, and the window closes after a successful save.
+HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL will ask for your username or email, then your password. On HIDIVE, `--auth` (terminal) and `--device api` (AniDL window) use the same API login. Choose either one. Both save to the API slot, and the window closes after a successful save.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -218,7 +218,11 @@ Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PAS
 
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. A successful check saves the refreshed account session and exits with status 0. If HIDIVE rejects the saved sign-in, run `--service hidive --auth` again. A missing, rejected or unverified session exits with status 1.
+In an `endpoints-update` build, run the check by itself. AniDL renews each saved sign-in with its own credentials. It exits with status 0 when every saved sign-in succeeds, or 1 if none are saved or any check fails. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
+
+HIDIVE keeps one API and one web slot. The most recent sign-in selects the active slot for status and media commands. Checking both slots leaves that selection intact. Existing token files migrate on the next successful save.
+
+The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the two-letter country from the account’s default address. The session line identifies the sign-in type and any saved web browser profile. Status uses cached details when available. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>

@@ -40,6 +40,7 @@ function compile(file, requireFn, extra = {}) {
 	return module.exports;
 }
 
+const accountDisplay = compile(path.join(root, 'modules/module.account-display.ts'));
 const forkDisplay = compile(path.join(root, 'modules/module.fork-display.ts'), () => {
 	throw new Error('Unexpected fork display helper dependency');
 });
@@ -63,6 +64,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 	const stubs = {
 		'node:timers/promises': { setTimeout: () => assert.fail('Unexpected HIDIVE recovery delay in the dry-run fixture') },
 		'./package.json': { version: 'test' },
+		'./modules/module.account-display': accountDisplay,
 		'./modules/module.fork-display': forkDisplay,
 		'./modules/module.download-log': downloadLog,
 		'./modules/log': { console: fakeConsole },
@@ -76,7 +78,8 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'./modules/module.langsData': { languages, dubLanguageCodes: ['fra', 'deu', 'pol'], fixAndFindCrLC: (a) => a, fixLanguageTag: (a) => a },
 		'./modules/module.cfg-loader': {
 			loadCfg: () => ({ cli: {}, bin: {}, dir: { content: tmp } }),
-			loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh' }),
+			loadNewHDToken: () => ({ authorisationToken: 'auth', refreshToken: 'refresh', account_info: { email: 'fixture@example.invalid' } }),
+			loadNewHDSessions: () => ({ sessions: {} }),
 			loadBinCfg: async () => sideEffect('bin')()
 		},
 		'./modules/module.app-args': { appArgv: () => cliArgv },
@@ -192,6 +195,7 @@ const adnManifests = {
 function loadAdn(allowOutputPath = false, archive = sideEffect('archive')) {
 	const stubs = {
 		'./package.json': { version: 'test' },
+		'./modules/module.account-display': accountDisplay,
 		'./modules/module.fork-display': forkDisplay,
 		'./modules/log': { console: fakeConsole },
 		'./modules/hls-download': {
@@ -380,6 +384,9 @@ try {
 		const result = await hd.downloadEpisode(selectedHidiveEpisode(), hidiveOptions({ dlsubs: ['all'], fontName: 'Fixture Sans', partsize: 4 }));
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
+		const userLine = logs.findIndex(([, line]) => line === 'USER: fixture@example.invalid');
+		const manifestLine = logs.findIndex(([, line]) => line.startsWith('DASH manifest URL:'));
+		assert(userLine >= 0 && userLine < manifestLine);
 		assert(logs.some(([, line]) => line.includes('1280x720 (3200 kb/s)')));
 		assert(logs.some(([, line]) => line.includes('Video Stream URL: https://video.example/720/init.mp4?token=full-video-720')));
 		assert(logs.some(([, line]) => line.includes('Audio Stream URL (French): https://audio.example/fra/init.mp4?token=full-audio-fra')));
@@ -421,6 +428,7 @@ try {
 	await test('HIDIVE single-episode route returns preview before mux and archive', async () => {
 		hd.getSeason = async () => ({ isOk: true, value: { title: 'Season', series: { title: 'Series' } } });
 		const result = await hd.downloadSingleEpisode(55, hidiveOptions());
+		assert(!logs.some(([, line]) => line.startsWith('USER:')), 'the same session was already reported');
 		assert.equal(result.isOk, true);
 		assert.equal(result.dryRun, true);
 		assert(logs.some(([, line]) => line === 'Total parts in video stream: 1'));
@@ -518,12 +526,9 @@ try {
 		assert.equal(await service.downloadMPD({ cdn: { video: [], audio: [] } }, [], selectedHidiveEpisode(), hidiveOptions()), undefined);
 	});
 
-	await test('HIDIVE check-auth returns the standalone account check result', async () => {
+	await test('HIDIVE check-auth reports an empty store before loading download binaries', async () => {
 		const service = loadHidive(undefined, false, { checkAuth: true });
-		for (const result of [true, false]) {
-			service.checkAuth = async () => result;
-			assert.equal(await service.cli(), result);
-		}
+		assert.equal(await service.cli(), false);
 		assert.equal(effects.bin, 0);
 	});
 
@@ -613,7 +618,7 @@ try {
 			const service = loadHidive(manifest, true, {}, () => {}, {
 				'./modules/module.cfg-loader': {
 					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', [decryptor]: 'fixture' }, dir: { content: tmp } }),
-					loadNewHDToken: () => account
+					loadNewHDToken: () => ({ ...account, account_info: { email: 'fixture@example.invalid' } })
 				},
 				'./modules/module.transform-mpd': {
 					parse: async (_body, _lang, _base, options) => {

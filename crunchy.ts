@@ -6,6 +6,7 @@ import { spawnSync } from 'child_process';
 // package program
 import packageJson from './package.json';
 import { displayVersion } from './modules/module.fork-display';
+import { printAccountDetails } from './modules/module.account-display';
 
 // plugins
 import { console } from './modules/log';
@@ -1321,7 +1322,7 @@ export default class Crunchy implements ServiceClass {
 		Object.assign(api.crunchyAuthHeader, loginHeaders);
 		this.token = token;
 		if (issuedOwner) await this.getProfile();
-		console.info('Your Country: %s', this.token.country);
+		printAccountDetails(console, { country: this.token.country });
 		return { isOk: true, value: undefined };
 	}
 
@@ -1421,7 +1422,7 @@ export default class Crunchy implements ServiceClass {
 			if (session.account_id && accountId && session.account_id !== accountId) return { message: 'Invalid (profile account does not match)', failure: 'account' };
 			const hasIdentity = [profile?.username, profile?.email].some((value) => typeof value === 'string' && value.trim());
 			if ((!accountId && !hasIdentity) || signal.aborted) return { message: 'Unverified (unexpected profile response)' };
-			if (showProfile) console.info('USER: %s (%s)', profile.username, profile.email);
+			if (showProfile) printAccountDetails(console, { user: profile.username, email: profile.email });
 			return { message: 'Valid', session, accountId };
 		} catch (error) {
 			const transport = authTransportNotice(error);
@@ -2023,7 +2024,7 @@ export default class Crunchy implements ServiceClass {
 		}
 		const profile = await profileReq.res.json();
 		if (!silent) {
-			console.info('USER: %s (%s)', profile.username, profile.email);
+			printAccountDetails(console, { user: profile.username, email: profile.email });
 		}
 		return true;
 	}
@@ -2526,7 +2527,7 @@ export default class Crunchy implements ServiceClass {
 				if (!(await this.doAnonymousAuth())) return false;
 				if (this.token.refresh_token) {
 					if (!(await this.getProfile(silent))) return false;
-				} else console.info('USER: Anonymous');
+				} else printAccountDetails(console, { user: 'Anonymous' });
 			} else {
 				if (ifNeeded && this.sessionIsCurrent(this.token)) return await this.getCMStoken(true);
 				let signInPending = false;
@@ -2589,7 +2590,7 @@ export default class Crunchy implements ServiceClass {
 		const { cms_web } = (await cmsTokenReq.res.json()) as { cms_web?: Record<string, string> };
 		// The CDN policy and bucket must both come from the www CMS entry.
 		this.signedCms = cms_web?.bucket && cms_web.policy && cms_web.signature && cms_web.key_pair_id ? cms_web : undefined;
-		console.info('Your Country: %s\n', this.signedCms?.bucket.split('/')[1]);
+		printAccountDetails(console, { country: this.signedCms?.bucket.split('/')[1] }, true);
 		const valid = this.checkToken();
 		if (!valid && quietErrors) onError?.('CMS response did not include a valid web policy');
 		return valid;

@@ -495,6 +495,7 @@ function dubFamily(family, bandwidth, server, sourceUrl) {
 const audioMap = { 'audio.example.test': { video: [], audio: [originalAudio] } };
 currentMap['current.example.test'].audio = [originalAudio];
 const deps = {
+	'./modules/module.account-display': compile('modules/module.account-display.ts', {}),
 	'./modules/module.fork-display': forkDisplay,
 	'./modules/module.crunchy-session-store': compile('modules/module.crunchy-session-store.ts', {}),
 	'./modules/module.crunchy-phone-auth': webProfiles,

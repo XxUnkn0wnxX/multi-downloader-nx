@@ -1328,6 +1328,7 @@ const mediaDeps = {
 	}),
 	'./modules/module.crunchy-session-store': compile('modules/module.crunchy-session-store.ts'),
 	'./package.json': packageMetadata,
+	'./modules/module.account-display': compile('modules/module.account-display.ts'),
 	'./modules/module.fork-display': compile('modules/module.fork-display.ts'),
 	child_process: {
 		spawnSync(binary, args, options) {

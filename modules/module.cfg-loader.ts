@@ -336,13 +336,59 @@ const loadHDProfile = () => {
 const registerHDLogCredentials = (token: Record<string, unknown>) =>
 	registerLogCredentials(token.auth_type === 'web' ? 'hd:web' : 'hd:api', token, ['authorisationToken', 'refreshToken']);
 
-const loadNewHDToken = () => {
-	let token = loadYamlCfgFile(tokenFile.hdNew, true);
-	if (typeof token !== 'object' || token === null || Array.isArray(token)) {
-		token = {};
+export type HidiveSessionSlot = 'api' | 'web';
+type HidiveToken = Record<string, any>;
+type HidiveStore = { active?: HidiveSessionSlot; sessions: Partial<Record<HidiveSessionSlot, HidiveToken>> };
+const hidiveSlots: HidiveSessionSlot[] = ['api', 'web'];
+function hidiveSlot(token: HidiveToken): HidiveSessionSlot {
+	if (token.auth_type === 'web') return 'web';
+	if (token.auth_type === undefined || token.auth_type === 'api') return 'api';
+	throw new Error('Unsupported HIDIVE sign-in type.');
+}
+
+function loadNewHDSessions(strict = false): HidiveStore {
+	const store: HidiveStore = { sessions: {} };
+	try {
+		const data = yaml.parse(fs.readFileSync(`${tokenFile.hdNew}.yml`, 'utf8'));
+		if (data == null) return store;
+		if (typeof data !== 'object' || Array.isArray(data)) throw new Error();
+		if (!('sessions' in data) && (!('version' in data) || 'authorisationToken' in data || 'refreshToken' in data)) {
+			if (!Object.keys(data).length) return store;
+			store.active = hidiveSlot(data);
+			store.sessions[store.active] = data;
+		} else {
+			if (
+				data.version !== 1 ||
+				!data.sessions ||
+				typeof data.sessions !== 'object' ||
+				Array.isArray(data.sessions) ||
+				Object.keys(data.sessions).some((key) => !hidiveSlots.includes(key as HidiveSessionSlot))
+			)
+				throw new Error();
+			for (const slot of hidiveSlots) {
+				const token = data.sessions[slot];
+				if (token === undefined) continue;
+				if (!token || typeof token !== 'object' || Array.isArray(token) || hidiveSlot(token) !== slot) throw new Error();
+				store.sessions[slot] = token;
+			}
+			if (!hidiveSlots.includes(data.active) || !store.sessions[data.active as HidiveSessionSlot]) throw new Error();
+			store.active = data.active;
+		}
+		for (const token of Object.values(store.sessions)) registerHDLogCredentials(token);
+		return store;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+			if (strict) throw error;
+			console.error('Unable to read the HIDIVE session file.');
+		}
+		return { sessions: {} };
 	}
-	registerHDLogCredentials(token);
-	return token;
+}
+
+const loadNewHDToken = (slot?: HidiveSessionSlot): HidiveToken => {
+	const store = loadNewHDSessions();
+	const selected = slot ?? store.active;
+	return selected ? (store.sessions[selected] ?? {}) : {};
 };
 
 const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string, any>): boolean => {
@@ -355,9 +401,13 @@ const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string,
 	}
 	const staged = `${file}.${randomUUID()}.tmp`;
 	try {
+		const store = loadNewHDSessions(true);
+		const slot = hidiveSlot(data);
 		if (expected) {
-			const current = loadNewHDToken();
+			const current = store.sessions[slot];
 			if (
+				!current ||
+				hidiveSlot(expected) !== slot ||
 				current.authorisationToken !== expected.authorisationToken ||
 				current.refreshToken !== expected.refreshToken ||
 				current.auth_type !== expected.auth_type ||
@@ -367,7 +417,9 @@ const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string,
 				return false;
 			}
 		}
-		fs.writeFileSync(staged, yaml.stringify(data), { flag: 'wx', mode: 0o600 });
+		store.sessions[slot] = data;
+		if (!expected) store.active = slot;
+		fs.writeFileSync(staged, yaml.stringify({ version: 1, ...store }), { flag: 'wx', mode: 0o600 });
 		fs.renameSync(staged, file);
 		registerHDLogCredentials(data);
 		return true;
@@ -431,6 +483,7 @@ export {
 	loadHDToken,
 	saveNewHDToken,
 	loadNewHDToken,
+	loadNewHDSessions,
 	saveHDProfile,
 	loadHDProfile,
 	getState,

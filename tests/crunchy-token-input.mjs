@@ -101,6 +101,7 @@ try {
 		WEB_PROFILE_INVALID: phoneAuth.WEB_PROFILE_INVALID,
 		WEB_WINDOW_FAILED: phoneAuth.WEB_WINDOW_FAILED
 	};
+	const accountDisplay = compile(path.join(root, 'modules/module.account-display.ts'), (id) => require(id));
 	const forkDisplay = compile(path.join(root, 'modules/module.fork-display.ts'), (id) => require(id));
 	const same = (actual, expected) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
 	const sourceError = (input, source, fragment) => {
@@ -212,6 +213,7 @@ try {
 		'./modules/module.crunchy-session-store': sessionStore,
 		'./modules/module.crunchy-phone-auth': crunchyPhoneAuth,
 		'./@types/enums': compile(path.join(root, '@types/enums.ts'), (id) => require(id)),
+		'./modules/module.account-display': accountDisplay,
 		'./modules/module.fork-display': forkDisplay,
 		'./modules/module.working-indicator': {
 			WorkingIndicator: class {
@@ -4349,6 +4351,7 @@ try {
 					if (id === './modules/module.service-instance') return { claimServiceInstance: () => {} };
 					if (id === './modules/log') return { console: fakeConsole };
 					if (id === './package.json') return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+					if (id === './modules/module.account-display') return accountDisplay;
 					if (id === './modules/module.fork-display') return forkDisplay;
 					if (id === './modules/module.args') return { cliServices: ['crunchy', 'hidive', 'adn'] };
 					if (id === './modules/module.app-args')

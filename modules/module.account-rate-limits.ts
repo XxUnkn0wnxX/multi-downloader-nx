@@ -8,7 +8,7 @@ type HidiveScope = (typeof hidiveRateScopes)[number];
 const loginSlots = ['web', 'android', 'androidtv', 'legacy'] as const;
 export const crunchyRateScopes = ['account', 'benefits', 'sessions', ...loginSlots.flatMap((slot) => [`refresh-${slot}`, `profile-${slot}`, `cms-${slot}`] as const)] as const;
 type CrunchyScope = (typeof crunchyRateScopes)[number];
-type RateRoute = { provider: 'hd'; scope: HidiveScope } | { provider: 'cr'; scope: CrunchyScope };
+type RateRoute = { provider: 'hd'; scope: HidiveScope; slot?: 'api' | 'web' } | { provider: 'cr'; scope: CrunchyScope };
 type RateObservation = { binding: string; observed: number; retryAt: number | null; retryObserved?: number; blockedUntil?: number };
 
 export function remainingRateWait(record?: RateObservation): number {
@@ -29,7 +29,8 @@ export function hidiveRateScope(endpoint: string): HidiveScope | undefined {
 	if (endpoint.startsWith('/v4/vod/')) return 'episode';
 }
 
-const filename = (directory: string, route: RateRoute) => path.join(directory, `${route.provider}_rate_limit-${route.scope}.json`);
+const filename = (directory: string, route: RateRoute) =>
+	path.join(directory, `${route.provider}_rate_limit-${route.provider === 'hd' && route.slot ? route.slot + '-' : ''}${route.scope}.json`);
 const binding = (identity: string) => createHash('sha256').update(identity).digest('hex');
 const validTime = (time: number) => Number.isSafeInteger(time) && time >= 0 && time <= 8640000000000000;
 
@@ -47,7 +48,9 @@ export function readRateLimit(directory: string, identity: string | undefined, r
 			(value.retryAt === null || (validTime(value.retryAt) && value.retryAt >= hintTime))
 		)
 			return value;
-	} catch {
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT' && route.provider === 'hd' && route.slot)
+			return readRateLimit(directory, identity, { provider: 'hd', scope: route.scope });
 		// A rate-limit observation is optional.
 	}
 }
