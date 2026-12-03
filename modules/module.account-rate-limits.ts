@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { retryAfterMs } from './module.http-rate-limit';
+import type { HidiveSessionSlot } from './module.cfg-loader';
 
 export const hidiveRateScopes = ['refresh', 'recovery', 'series', 'season', 'episode'] as const;
 type HidiveScope = (typeof hidiveRateScopes)[number];
 const loginSlots = ['web', 'android', 'androidtv', 'legacy'] as const;
 export const crunchyRateScopes = ['account', 'benefits', 'sessions', ...loginSlots.flatMap((slot) => [`refresh-${slot}`, `profile-${slot}`, `cms-${slot}`] as const)] as const;
 type CrunchyScope = (typeof crunchyRateScopes)[number];
-type RateRoute = { provider: 'hd'; scope: HidiveScope; slot?: 'api' | 'web' } | { provider: 'cr'; scope: CrunchyScope };
+type RateRoute = { provider: 'hd'; scope: HidiveScope; slot?: HidiveSessionSlot } | { provider: 'cr'; scope: CrunchyScope };
 type RateObservation = { binding: string; observed: number; retryAt: number | null; retryObserved?: number; blockedUntil?: number };
 
 export function remainingRateWait(record?: RateObservation): number {
@@ -23,7 +24,7 @@ export function savedRateWait(record?: RateObservation): string | undefined {
 
 export function hidiveRateScope(endpoint: string): HidiveScope | undefined {
 	if (endpoint === '/v2/token/refresh') return 'refresh';
-	if (endpoint === '/v1/init/') return 'recovery';
+	if (endpoint === '/v1/init/' || endpoint.startsWith('/v1/init?')) return 'recovery';
 	if (endpoint.startsWith('/v4/series/')) return 'series';
 	if (endpoint.startsWith('/v4/season/')) return 'season';
 	if (endpoint.startsWith('/v4/vod/')) return 'episode';
@@ -49,7 +50,7 @@ export function readRateLimit(directory: string, identity: string | undefined, r
 		)
 			return value;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === 'ENOENT' && route.provider === 'hd' && route.slot)
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT' && route.provider === 'hd' && (route.slot === 'api' || route.slot === 'web'))
 			return readRateLimit(directory, identity, { provider: 'hd', scope: route.scope });
 		// A rate-limit observation is optional.
 	}

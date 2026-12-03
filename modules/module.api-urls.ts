@@ -64,6 +64,10 @@ export type APIType = {
 	// Current API
 	hd_new_api: string;
 	hd_new_apiKey: string;
+	hd_android_api: string;
+	hd_android_apiKey: string;
+	hd_android_version: string;
+	hd_android_userAgent: string;
 	hd_new_version: string;
 };
 
@@ -121,6 +125,11 @@ const api: APIType = {
 	// Current API
 	hd_new_api: `${domain.hd_new}/api`,
 	hd_new_apiKey: '857a1e5d-e35e-4fdf-805b-a87b6f8364bf',
+	// HIDIVE Android phone 12.6.0, build 2000870. Platform-specific app key and OkHttp identity.
+	hd_android_api: 'https://hidive.api.onvesper.com/api',
+	hd_android_apiKey: '4dc1e8df-5869-41ea-95c2-6f04c67459ed',
+	hd_android_version: '12.6.0',
+	hd_android_userAgent: 'okhttp/4.12.0',
 	hd_new_version: '6.60.0.2ec815d'
 };
 

@@ -353,11 +353,14 @@ assert.equal(apiArgs.crunchyAuthExplicit, true);
 assert.equal(apiArgs.dryRun, true);
 assert.equal(apiArgs.token, undefined);
 assert.equal(apiArgs.password, undefined);
-for (const deviceArgs of [['api'], ['web'], ['web', 'chrome']]) {
+const phoneArgs = parse(['--device', 'android', '--dry-run'], {}, undefined, false, false, 'hidive');
+assert.equal(phoneArgs.device, 'android');
+assert.equal(phoneArgs.crunchyAuthExplicit, true);
+for (const deviceArgs of [['api'], ['android'], ['web'], ['web', 'chrome']]) {
 	for (const other of [['--auth'], ['--username', 'fixture-user'], ['-s', '1234']]) {
 		assert.match(
 			throwsCliError(() => parse(['--device', ...deviceArgs, ...other], {}, undefined, false, false, 'hidive'), /exit 1/),
-			/HIDIVE --device api or --device web \[firefox\|chrome\]/
+			/HIDIVE --device api, --device android or --device web \[firefox\|chrome\]/
 		);
 	}
 }
@@ -552,6 +555,8 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	assert.deepEqual([mixed.vstream, mixed.astream], ['web', 'api']);
 	const inverted = hd(['--vs', 'api', '--as', 'web']);
 	assert.deepEqual([inverted.vstream, inverted.astream], ['api', 'web']);
+	const phone = hd(['--srz', '3926', '-e', '13', '--dubLang', 'eng', '--vstream', 'android', '--astream', 'android', '--dry-run']);
+	assert.deepEqual([phone.srz, phone.e, [...phone.dubLang], phone.vstream, phone.astream, phone.dryRun], ['3926', '13', ['eng'], 'android', 'android', true]);
 	const tracks = (opts) => [opts.vstream, opts.astream];
 	const legacy = { vstream: 'web', astream: 'androidtv' };
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-stream-defaults-'));
@@ -575,6 +580,11 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'web', 'hd-astream': 'api' }));
 		assert.deepEqual(tracks(hd([], loadCliCfg())), ['web', 'api']);
 		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
+		fs.writeFileSync(path.join(configDir, 'cli-defaults.user.yml'), YAML.stringify({ 'hd-vstream': 'android', 'hd-astream': 'android' }));
+		assert.deepEqual(tracks(hd([], loadCliCfg())), ['android', 'android']);
+		assert.deepEqual(tracks(hd(['--vstream', 'web'], loadCliCfg())), ['web', 'android']);
+		assert.deepEqual(tracks(hd(['--astream', 'api'], loadCliCfg())), ['android', 'api']);
+		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
@@ -597,7 +607,7 @@ for (const old of ['--forcevideo', '--forcevid']) {
 	}
 	assert.match(
 		throwsCliError(() => hd(['--vstream', 'androidtv']), /exit 1/),
-		/Allowed: web, api/
+		/Allowed: web, api, android/
 	);
 	assert.match(
 		throwsCliError(() => parse(['--astream', 'api']), /exit 1/),
@@ -702,6 +712,7 @@ const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device api opens a window for the same API login as --auth/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /HIDIVE --auth prompts in the terminal/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device web for website sign-in/);
+assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device android for phone sign-in/);
 assert(!hidiveServiceHelp.includes('--device chrome'));
 assert(!hidiveServiceHelp.includes('--device androidtv'));
 assert(!crunchyServiceHelp.includes('--device api'));
@@ -796,6 +807,7 @@ assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
 assert.match(section('--device', 'hidive'), /same API login as `--auth` in the terminal/);
+assert.match(section('--device', 'hidive'), /`--device android` for the Android phone login/);
 assert.match(section('--check-auth', 'hidive'), /`--service hidive --check-auth`/);
 assert.match(section('--vstream'), /`cr-vstream: ` or `vstream: ` or `vs: `/);
 assert.match(section('--astream'), /`cr-astream: ` or `astream: ` or `as: `/);

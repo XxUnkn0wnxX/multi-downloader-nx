@@ -52,7 +52,8 @@ export function crunchyCliAuthDecision(argv: CrunchyCliAuth): CrunchyCliAuthDeci
 	const present = (value: unknown) => value !== undefined && value !== false;
 	if (argv.webProfile !== undefined && (argv.device !== 'web' || !isWebBrowser(argv.webProfile))) return { kind: 'error', message: WEB_BROWSER_INVALID };
 	if (argv.service === 'hidive' && argv.crunchyAuthExplicit && present(argv.device)) {
-		if (argv.device !== 'api' && argv.device !== 'web') return { kind: 'error', message: 'For HIDIVE window sign-in, use --device api or --device web [firefox|chrome].' };
+		if (argv.device !== 'api' && argv.device !== 'web' && argv.device !== 'android')
+			return { kind: 'error', message: 'For HIDIVE window sign-in, use --device api, --device android or --device web [firefox|chrome].' };
 		if (present(argv.token) || argv.auth || argv.silentAuth || argv.username !== undefined || argv.password !== undefined)
 			return { kind: 'error', message: 'Use the HIDIVE --device sign-in on its own and enter your credentials in the sign-in window.' };
 		return { kind: 'continue' };

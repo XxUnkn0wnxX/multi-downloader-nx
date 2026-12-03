@@ -46,6 +46,37 @@ try {
 	const next = { ...rotated, authorisationToken: 'fixture-different-api-account' };
 	assert(cfg.saveNewHDToken(next));
 	assert.deepEqual(cfg.loadNewHDSessions(), { active: 'api', sessions: { api: next, web: chrome } });
+	const android = {
+		auth_type: 'android',
+		authorisationToken: 'fixture-android-access',
+		refreshToken: 'fixture-android-refresh',
+		viewing_profile_id: 'fixture-android-viewer',
+		android_device_id: 'fixture-provider-device',
+		android_sign_in_id: 'fixture-android-sign-in'
+	};
+	assert(cfg.saveNewHDToken(android));
+	assert.deepEqual(cfg.loadNewHDSessions(), { active: 'android', sessions: { api: next, web: chrome, android } });
+	const androidReplacement = { ...android, android_sign_in_id: 'fixture-android-replacement' };
+	assert(cfg.saveNewHDToken(androidReplacement));
+	const renewedAndroid = { ...androidReplacement, authorisationToken: 'fixture-renewed-access' };
+	assert(!cfg.saveNewHDToken(renewedAndroid, android), 'the older Android acquisition cannot overwrite its replacement');
+	assert(!cfg.saveNewHDToken(renewedAndroid, { ...androidReplacement, android_device_id: 'fixture-different-device' }));
+	assert(cfg.saveNewHDToken(next));
+	assert(cfg.saveNewHDToken(renewedAndroid, androidReplacement));
+	assert.deepEqual(cfg.loadNewHDSessions(), { active: 'api', sessions: { api: next, web: chrome, android: renewedAndroid } });
+	const androidtv = { auth_type: 'androidtv', authorisationToken: 'fixture-tv-access', refreshToken: 'fixture-tv-refresh' };
+	assert(cfg.saveNewHDToken(androidtv));
+	assert.deepEqual(cfg.loadNewHDToken(), androidtv);
+	const sessions = { api: next, web: chrome, android: renewedAndroid, androidtv };
+	assert.deepEqual(cfg.loadNewHDSessions(), { active: 'androidtv', sessions });
+	for (const [slot, saved] of Object.entries(sessions)) {
+		const rotated = { ...saved, authorisationToken: `fixture-renewed-${slot}` };
+		assert(cfg.saveNewHDToken(rotated, saved));
+		sessions[slot] = rotated;
+		assert.deepEqual(cfg.loadNewHDSessions(), { active: 'androidtv', sessions });
+	}
+	assert(cfg.saveNewHDToken(android));
+	assert.deepEqual(cfg.loadNewHDSessions(), { active: 'android', sessions: { ...sessions, android } });
 	assert.equal(YAML.parse(fs.readFileSync(file, 'utf8')).version, 1);
 	fs.writeFileSync(file, YAML.stringify(web));
 	assert.deepEqual(cfg.loadNewHDToken('web'), web);

@@ -334,14 +334,14 @@ const loadHDProfile = () => {
 };
 
 const registerHDLogCredentials = (token: Record<string, unknown>) =>
-	registerLogCredentials(token.auth_type === 'web' ? 'hd:web' : 'hd:api', token, ['authorisationToken', 'refreshToken']);
+	registerLogCredentials(`hd:${hidiveSlot(token)}`, token, ['authorisationToken', 'refreshToken', 'android_device_id']);
 
-export type HidiveSessionSlot = 'api' | 'web';
+const hidiveSlots = ['api', 'web', 'android', 'androidtv'] as const;
+export type HidiveSessionSlot = (typeof hidiveSlots)[number];
 type HidiveToken = Record<string, any>;
 type HidiveStore = { active?: HidiveSessionSlot; sessions: Partial<Record<HidiveSessionSlot, HidiveToken>> };
-const hidiveSlots: HidiveSessionSlot[] = ['api', 'web'];
 function hidiveSlot(token: HidiveToken): HidiveSessionSlot {
-	if (token.auth_type === 'web') return 'web';
+	if (token.auth_type === 'web' || token.auth_type === 'android' || token.auth_type === 'androidtv') return token.auth_type;
 	if (token.auth_type === undefined || token.auth_type === 'api') return 'api';
 	throw new Error('Unsupported HIDIVE sign-in type.');
 }
@@ -413,7 +413,9 @@ const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string,
 				current.auth_type !== expected.auth_type ||
 				current.web_auth_profile?.userAgent !== expected.web_auth_profile?.userAgent ||
 				current.viewing_profile_id !== expected.viewing_profile_id ||
-				current.web_sign_in_id !== expected.web_sign_in_id
+				current.web_sign_in_id !== expected.web_sign_in_id ||
+				current.android_sign_in_id !== expected.android_sign_in_id ||
+				current.android_device_id !== expected.android_device_id
 			) {
 				console.warn('Saved HIDIVE sign-in changed during renewal.');
 				return false;

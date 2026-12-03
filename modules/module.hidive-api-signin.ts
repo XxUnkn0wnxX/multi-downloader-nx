@@ -25,9 +25,18 @@ toggle.hidden = false;
 // Allow only the shipped visibility control to run inside the form.
 const scriptHash = createHash('sha256').update(visibilityScript).digest('base64');
 
-const signInForm = (failed: boolean) => `<!doctype html>
+type SignInMode = 'API' | 'Android';
+type ProfileSelection = {
+	profiles: { id: string; name: string; selected: boolean }[];
+	choose: (id: string, pin: string | undefined, signal: AbortSignal) => Promise<boolean>;
+};
+export type HidivePasswordSignInResult = boolean | ProfileSelection;
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+
+const pageStart = (mode: SignInMode) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hidive (AniDL) API Login</title>
+<title>Hidive (AniDL) ${mode} Login</title>
 <style>
 :root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #f5f5f5; background: #000; --field-bg: #3b3b3d; --field-border: #909094; }
 * { box-sizing: border-box; }
@@ -37,8 +46,8 @@ h1 { margin: 0 0 .45rem; font-size: 1.6rem; line-height: 1.2; }
 p { color: #bdc6d0; margin: 0 0 1.75rem; }
 [role=alert] { color: #ffb8b2; margin-bottom: 1rem; }
 label { display: block; font-weight: 600; margin: 1.15rem 0 .4rem; }
-input, button { font: inherit; }
-input { width: 100%; height: 3.25rem; padding: 0 .95rem; border: 1px solid var(--field-border); border-radius: .2rem; color: #fff; background: var(--field-bg); }
+input, select, button { font: inherit; }
+input, select { width: 100%; height: 3.25rem; padding: 0 .95rem; border: 1px solid var(--field-border); border-radius: .2rem; color: #fff; background: var(--field-bg); }
 :focus-visible { outline: 2px solid #ddd; outline-offset: -2px; }
 .password-field { display: flex; align-items: stretch; background: var(--field-bg); border: 1px solid var(--field-border); border-radius: .2rem; }
 #password { flex: 1; min-width: 0; height: calc(3.25rem - 2px); border: 0; border-radius: .15rem 0 0 .15rem; background: transparent; }
@@ -51,7 +60,10 @@ button { cursor: pointer; }
 [aria-pressed=true] .eye-slash { display: inline; }
 .submit { width: 100%; margin-top: 1.5rem; padding: .7rem; border: 0; border-radius: .4rem; background: #54c9ef; color: #101820; font-weight: 700; }
 .submit:hover { background: #82dcf8; }
-</style></head><body><main><h1>Hidive (AniDL) API Login</h1><p>AniDL will save your HIDIVE session on this device.</p>
+</style></head><body><main>`;
+
+const signInForm = (mode: SignInMode, failed: boolean) => `${pageStart(mode)}
+<h1>Hidive (AniDL) ${mode} Login</h1><p>AniDL will save your HIDIVE session on this device.</p>
 ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason before trying again.</p>' : ''}
 <form method="post" autocomplete="off">
 <label for="username">Email or username</label><input id="username" name="username" required autofocus spellcheck="false" autocapitalize="none">
@@ -67,7 +79,18 @@ ${failed ? '<p role="alert">Sign-in failed. Check the terminal for the reason be
 <button type="submit" class="submit">Sign in</button></form></main>
 <script>${visibilityScript}</script></body></html>`;
 
-export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+const profileForm = (mode: SignInMode, { profiles }: ProfileSelection, failed: boolean) => `${pageStart(mode)}
+<h1>Choose a HIDIVE viewing profile</h1>
+${failed ? '<p role="alert">Unable to verify this profile. Check the profile and PIN before trying again.</p>' : ''}
+<form method="post" autocomplete="off">
+<label for="profile">Viewing profile</label><select id="profile" name="profile" required autofocus>
+<option value="" disabled${profiles.some((profile) => profile.selected) ? '' : ' selected'}>Select a profile</option>
+${profiles.map(({ id, name, selected }) => `<option value="${escapeHtml(id)}"${selected ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+</select>
+<label for="pin">Profile PIN (if required)</label><input id="pin" name="pin" type="password" inputmode="numeric">
+<button type="submit" class="submit">Continue</button></form></main></body></html>`;
+
+export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal: AbortSignal) => Promise<HidivePasswordSignInResult>, mode: SignInMode = 'API'): Promise<boolean> {
 	const executable = await resolvePhoneRuntime('hidive');
 	const directory = await mkdtemp(join(tmpdir(), 'anidl-hidive-signin-'));
 	const path = '/' + randomBytes(32).toString('hex');
@@ -76,6 +99,7 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 	let failed = false;
 	let busy = false;
 	let saved = false;
+	let pendingProfile: ProfileSelection | undefined;
 	let closeTimeout: NodeJS.Timeout | undefined;
 
 	// Only the isolated window receives this address. A POST also has to originate from the form itself.
@@ -90,7 +114,8 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 		if ('http://' + req.headers.host !== origin) return res.writeHead(404).end();
 		if (saved && req.method === 'GET' && req.url === path + '/complete') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('Sign-in complete.');
 		if (req.url !== path) return res.writeHead(404).end();
-		if (req.method === 'GET') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(signInForm(failed));
+		if (req.method === 'GET')
+			return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pendingProfile ? profileForm(mode, pendingProfile, failed) : signInForm(mode, failed));
 		if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded')
 			return res.writeHead(403).end();
 		if (busy || saved || controller.signal.aborted) return res.writeHead(409).end();
@@ -108,15 +133,29 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 				chunks.push(chunk);
 			}
 			const form = new URLSearchParams(Buffer.concat(chunks).toString());
-			const username = form.get('username');
-			const password = form.get('password');
-			if (!username || !password) return res.writeHead(400).end();
-			if (!signal.aborted) saved = await authenticate({ username, password }, signal);
+			if (signal.aborted) return;
+			if (pendingProfile) {
+				const id = form.get('profile');
+				if (!id || !pendingProfile.profiles.some((profile) => profile.id === id)) return res.writeHead(400).end();
+				saved = await pendingProfile.choose(id, form.get('pin') || undefined, signal);
+				failed = !saved;
+			} else {
+				const username = form.get('username');
+				const password = form.get('password');
+				if (!username || !password) return res.writeHead(400).end();
+				const result = await authenticate({ username, password }, signal);
+				if (typeof result === 'boolean') {
+					saved = result;
+					failed = !saved;
+				} else {
+					pendingProfile = result;
+					failed = false;
+				}
+			}
 			if (saved) {
 				res.writeHead(303, { Location: path + '/complete' }).end();
 				closeTimeout = setTimeout(() => controller.abort(), 3000);
 			} else {
-				failed = true;
 				res.writeHead(303, { Location: path }).end();
 			}
 		} catch {
@@ -144,12 +183,16 @@ export async function openHidiveApiSignIn(authenticate: (data: AuthData, signal:
 			if (['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE'].includes(name.toUpperCase())) delete env[name];
 		}
 		env.ANIDL_HIDIVE_SIGNIN = origin + path;
+		env.ANIDL_HIDIVE_SIGNIN_MODE = mode;
 		const child = spawn(executable, [phoneWindowPath('hidive'), directory], { stdio: 'ignore', env, windowsHide: false });
 		const close = () => child.kill();
 		controller.signal.addEventListener('abort', close, { once: true });
 		try {
 			const [code] = await once(child, 'close');
-			if (code && !controller.signal.aborted) throw new Error('Unable to open the HIDIVE sign-in window. Use --auth to sign in at the terminal.');
+			if (code && !controller.signal.aborted)
+				throw new Error(
+					mode === 'Android' ? 'Unable to open the HIDIVE Android sign-in window.' : 'Unable to open the HIDIVE sign-in window. Use --auth to sign in at the terminal.'
+				);
 			return saved;
 		} finally {
 			controller.signal.removeEventListener('abort', close);

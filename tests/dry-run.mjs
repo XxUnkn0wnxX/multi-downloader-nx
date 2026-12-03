@@ -101,7 +101,17 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'./modules/module.working-indicator': {},
 		'./modules/module.account-rate-limits': {},
 		'./modules/module.http-rate-limit': {},
-		'./modules/module.api-urls': { api: { hd_new_api: 'https://api.hidive.test', hd_new_apiKey: 'k', hd_new_version: 'v' } },
+		'./modules/module.api-urls': {
+			api: {
+				hd_new_api: 'https://api.hidive.test',
+				hd_new_apiKey: 'k',
+				hd_new_version: 'v',
+				hd_android_api: 'https://api.hidive.test',
+				hd_android_apiKey: 'fixture-phone-key',
+				hd_android_version: 'fixture-phone-version',
+				hd_android_userAgent: 'fixture-phone'
+			}
+		},
 		'./modules/module.fetch': { Req: class {} },
 		'./modules/module.filename': { default: () => sideEffect('path')(), __esModule: true },
 		'./modules/module.downloadArchive': { downloaded: archive },
@@ -723,6 +733,14 @@ try {
 			['api', 'api', true],
 			['web', 'api', true],
 			['api', 'web', true],
+			['android', 'android', true],
+			['android', 'android', false],
+			['android', 'api', true],
+			['android', 'api', false],
+			['web', 'android', true],
+			['web', 'android', false],
+			['android', 'web', true, 'different account'],
+			['android', 'api', true, 'missing slot'],
 			['api', 'web', true, 'different account'],
 			['api', 'web', false, 'missing slot'],
 			['web', 'api', false, 'wrong episode'],
@@ -732,33 +750,37 @@ try {
 			const events = [];
 			const jwt = (sub, slot) => 'fixture.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.' + slot;
 			const saved = Object.fromEntries(
-				['api', 'web'].map((slot) => [
+				['api', 'web', 'android'].map((slot) => [
 					slot,
 					{
 						auth_type: slot,
 						authorisationToken: jwt(fault === 'different account' && slot === 'web' ? 'other' : 'same', slot),
 						refreshToken: 'fixture-refresh-' + slot,
 						account_info: { email: 'viewer@example.invalid', country: 'AU' },
-						...(slot === 'web' && { web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on Linux' } })
+						...(slot === 'web' && { web_auth_profile: { userAgent: 'fixture-firefox', deviceType: 'Firefox on Linux' } }),
+						...(slot === 'android' && { viewing_profile_id: 'fixture-profile', android_device_id: 'fixture-device', android_sign_in_id: 'fixture-generation' })
 					}
 				])
 			);
-			const ua = (slot) => (slot === 'web' ? 'fixture-firefox' : 'undici');
+			const ua = (slot) => ({ web: 'fixture-firefox', api: 'undici', android: 'fixture-phone' })[slot];
 			const cdn = (slot) => 'https://' + slot + '.example.invalid';
 			const episode = selectedHidiveEpisode();
 			episode.episodeInformation.season = 10;
 			const service = loadHidive(undefined, true, {}, () => events.push('archive'), {
 				'./modules/module.cfg-loader': {
 					loadCfg: () => ({ cli: {}, bin: { ffmpeg: 'fixture', shaka: 'fixture' }, dir: { content: tmp } }),
-					loadNewHDToken: (slot = 'api') => (fault === 'missing slot' && slot === 'web' ? {} : saved[slot])
+					loadNewHDToken: (slot = 'api') => (fault === 'missing slot' && slot !== 'api' ? {} : saved[slot])
 				},
 				'./modules/module.fetch': {
 					Req: class {
 						async getData(url, { headers }) {
-							const slot = headers['User-Agent'] === 'undici' ? 'api' : 'web';
+							const slot = ['api', 'web', 'android'].find((slot) => headers['User-Agent'] === ua(slot));
+							assert(slot);
 							assert.equal(headers['User-Agent'], ua(slot));
 							if (url.startsWith('https://api.hidive.test/')) {
 								assert.equal(headers.Authorization, 'Bearer ' + saved[slot].authorisationToken);
+								assert.equal(headers['x-device-id'], slot === 'android' ? 'fixture-device' : undefined);
+								if (slot === 'android') assert.equal(headers['X-Api-Key'], 'fixture-phone-key');
 								if (url.endsWith('/v3/i18n/country-codes')) {
 									assert.equal(slot, vstream);
 									events.push('country ' + slot);
@@ -817,6 +839,7 @@ try {
 						assert.equal(slot, role === 'video' ? vstream : astream);
 						assert.equal(headers['User-Agent'], ua(slot));
 						assert.equal(headers.Authorization, 'Bearer fixture-ticket-' + slot);
+						assert.deepEqual(Object.keys(headers).sort(), ['Authorization', 'User-Agent', 'X-Drm-Info']);
 						events.push('license ' + slot);
 						return [{ kid: 'fixture-id', key: 'fixture-key-' + slot }];
 					}
@@ -828,6 +851,7 @@ try {
 							this.role = options.output.endsWith('video.enc.m4s') ? 'video' : 'audio';
 							const slot = this.role === 'video' ? vstream : astream;
 							assert.equal(options.userAgent, ua(slot));
+							assert.equal(options.headers, undefined);
 							assert(options.m3u8json.segments[0].uri.startsWith(cdn(slot) + '/' + this.role + '/'));
 							events.push(this.role + ' ' + slot);
 						}
@@ -896,11 +920,11 @@ try {
 			} else if (fault) {
 				assert(!events.includes('mux') && !events.includes('archive'));
 			} else
-				assert.deepEqual(streamEvents.slice(4), [
+				assert.deepEqual(streamEvents.slice(slots.length * 2), [
 					'license ' + vstream,
 					'video ' + vstream,
 					'decrypt video',
-					'license ' + astream,
+					...(vstream !== astream ? ['license ' + astream] : []),
 					'audio ' + astream,
 					'decrypt audio',
 					'sub ' + astream,

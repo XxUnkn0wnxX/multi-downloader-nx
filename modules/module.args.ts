@@ -74,12 +74,12 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'device',
 		sharedHelp:
-			'HIDIVE --auth prompts in the terminal. --device api opens a window for the same API login as --auth. Use --device web for website sign-in. Add --dry-run to preview.',
+			'HIDIVE --auth prompts in the terminal. --device api opens a window for the same API login as --auth. Use --device android for phone sign-in or --device web for website sign-in. Add --dry-run to preview.',
 		serviceDocs: {
 			hidive: {
-				usage: '[api|web] [browser]',
+				usage: '[api|android|web] [browser]',
 				description:
-					'Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).'
+					'Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. API, Android and Web each have a saved slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).'
 			}
 		},
 		describe: 'Crunchyroll sign-in: --device androidtv, --device android or --device web. Use --dry-run to preview.',
@@ -367,15 +367,15 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'vs',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE video sign-in (web or api). Defaults to api.',
+		sharedHelp: 'Select the HIDIVE video sign-in (api, android or web). Defaults to api.',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
-				choices: ['web', 'api'],
+				choices: ['web', 'api', 'android'],
 				configKey: 'hd-vstream',
 				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for video. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for video. All three types use the same V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
@@ -395,15 +395,15 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'as',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE audio sign-in (web or api). Defaults to api.',
+		sharedHelp: 'Select the HIDIVE audio sign-in (api, android or web). Defaults to api.',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
-				choices: ['web', 'api'],
+				choices: ['web', 'api', 'android'],
 				configKey: 'hd-astream',
 				default: 'api',
 				description:
-					'Use the selected saved HIDIVE sign-in for audio. Both types use the same playback backend. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
+					'Use the selected saved HIDIVE sign-in for audio. All three types use the same V4 playback path. The default is `api`. For example, `--vstream web --astream api` selects web video and API audio. Mixed selection requires both saved sessions to identify the same account.'
 			}
 		},
 		type: 'string',
@@ -883,7 +883,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'check-auth',
 		describe: 'Refresh and check the saved sign-ins for this service',
 		docDescribe:
-			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web in order. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. A missing type reports `Not present` and exits 1. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
+			'Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API and Web, followed by a saved Android sign-in. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. On HIDIVE, all saved slots must pass if Android is saved. Without Android, both API and Web are required. A live HTTP 429 stops further online checks. Exit status is 0 when the selected service confirms its saved sign-ins and 1 otherwise.',
 		group: 'util',
 		service: ['crunchy', 'hidive'],
 		type: 'boolean',

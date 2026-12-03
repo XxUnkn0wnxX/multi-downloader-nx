@@ -228,15 +228,26 @@ Run one of these commands to sign in on the HIDIVE website in an AniDL window.
 | Firefox (explicit) | `anidl --service hidive --device web firefox` |
 | Chrome | `anidl --service hidive --device web chrome` |
 
-Select a viewing profile if HIDIVE asks. The window closes automatically once AniDL verifies and saves the Web session, including when HIDIVE takes you straight to home. Both browsers use the same Web slot. A successful Web sign-in activates it and preserves the API slot. Cancelling or failing to sign in leaves both slots and the active selection intact.
+Select a viewing profile if HIDIVE asks. The window closes automatically once AniDL verifies and saves the Web session, including when HIDIVE takes you straight to home. Both browsers use the same Web slot. A successful Web sign-in activates it and preserves the other slots. Cancelling or failing to sign in preserves all saved sessions and the active selection.
+
+### HIDIVE Android phone sign-in
+
+Run `anidl --service hidive --device android` to open the AniDL sign-in window. Enter your HIDIVE email and password, then choose a viewing profile if prompted. Enter the profile PIN if HIDIVE requires one. AniDL closes the window after verifying and saving the Android session. This sign-in uses the phone client and keeps its provider-issued device ID and viewing profile with the saved session.
+
+Use `--vstream android` for video or `--astream android` for audio on the V4 playback path. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
+
+```sh
+anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android --dry-run
+anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android
+```
 
 ### Check your saved HIDIVE sign-in
 
-In an `endpoints-update` build, run the check by itself. AniDL checks API and Web in that order, with a separate result for each. A saved sign-in renews with its own credentials and must pass an account profile request to be marked valid. A missing type reports `Not present`. The check exits 0 only when both are valid. A live HTTP 429 stops further online checks. Status and downloads still work with a single valid sign-in. Use `--service hidive --auth` or `--service hidive --device api` to replace an API sign-in.
+In an `endpoints-update` build, run the check by itself. AniDL checks API and Web, followed by Android when saved. Each saved sign-in renews with its own credentials and must pass an account profile request. A missing API or Web login reports `Not present`. If Android is saved, the command succeeds when every saved login passes. With the API and Web setup, both are required for the check to succeed. A live HTTP 429 stops further online checks. Status and downloads can use a single valid sign-in.
 
-HIDIVE keeps one API and one web slot. The most recent sign-in selects the active slot for status. Checking both slots leaves that selection intact. For media, use `--vstream web|api` and `--astream web|api` to select either track independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. For a Web-only login, select `web` for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
+HIDIVE keeps one API, one Web and one Android slot. The most recent successful sign-in replaces its own slot and selects it for status. Checking the saved slots preserves that choice. For media, use `--vstream` and `--astream` to choose `api`, `web` or `android` independently. Each omitted flag uses its HIDIVE config setting (`hd-vstream` or `hd-astream`), defaulting to `api`. If you used `hidiveVstream` or `hidiveAstream` in an earlier build, rename those keys to `hd-vstream` and `hd-astream`. With a Web-only or Android-only login, select that type for both tracks. Mixed selections require matching account identities in the two saved sessions. Existing token files migrate on the next successful save.
 
-The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the country HIDIVE reports for the current connection. A country lookup failure leaves this line out and does not invalidate a verified sign-in. Use `--debug` on status or playback to see the saved sign-in type and web browser profile. Status can reuse cached email. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
+The account line shows the account email, for example `USER: viewer@example.com`. When available, `Your Country` shows the country HIDIVE reports for the current connection. A country lookup failure leaves this line out and does not invalidate a verified sign-in. Use `--debug` on status or playback to see the saved sign-in type, Web browser or saved viewing profile where available. Status can reuse cached email. After a successful catalog check on an older login, it can fetch missing account details within the catalog request deadline. If email is unavailable, AniDL omits the `USER` line.
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
