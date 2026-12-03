@@ -105,7 +105,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					'',
 					`| ${columns.join(' | ')} |`,
 					`| ${separator.join(' | ')} |`,
-					`| ${cells.join(' | ')} |`,
+					`| ${cells.map((cell) => cell.replace(/\|/g, '\\|')).join(' | ')} |`,
 					'',
 					serviceDoc?.description ?? (argument.docDescribe === true ? argument.describe : argument.docDescribe)
 				].join('\n');

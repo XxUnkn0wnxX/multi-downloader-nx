@@ -41,7 +41,7 @@ Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `
 
 Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 
-For offline license routing and HIDIVE session recovery, use the matching local fixtures. [Crunchyroll offline license tests](../tests/crunchy-offline-license.mjs) · [HIDIVE sign-in tests](../tests/hidive-key-diagnostics.mjs) · [Provider preview tests](../tests/dry-run.mjs)
+For HIDIVE playback changes, run `node tests/dry-run.mjs`. It covers V5 streaming, same-session V4 fallback, mixed video and audio sessions, and Android phone offline preview and transfer. Session recovery and Crunchyroll offline licensing have separate fixtures. [Provider playback tests](../tests/dry-run.mjs) · [HIDIVE session recovery tests](../tests/hidive-key-diagnostics.mjs) · [Crunchyroll offline license tests](../tests/crunchy-offline-license.mjs)
 
 To check types, lint and formatting locally, run the same commands as CI.
 

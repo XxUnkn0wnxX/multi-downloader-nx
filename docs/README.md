@@ -22,7 +22,7 @@ Start with **Getting Started** to open a terminal, sign in and download a Crunch
 
 ### Crunchyroll
 
-Use `--service crunchy --device {type}` **(Crunchyroll only)** to sign in. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. On `endpoints-update`, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
+Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. On `endpoints-update`, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
 
 <details>
 <summary><strong>Bitrate Q&amp;A</strong></summary>
@@ -57,7 +57,7 @@ Replace `SEASON_ID` with your season ID to download episode 6 with English audio
 
 ### HIDIVE
 
-Use `--service hidive --auth` and enter your username or email and password when prompted. Search for a show, select episodes from a series or season, or use an episode ID. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn)
+Use `--service hidive --auth` to sign in at the terminal. On `endpoints-update`, you can also sign in through an API window, a Web window (Firefox or Chrome), Android phone or Android TV. Streaming uses the API sign-in for both tracks by default. Android phone sign-in also supports offline downloads for eligible episodes. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [Find and download a HIDIVE episode](GET-STARTED.md#hidive-streaming) · [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
 
 ### AnimationDigitalNetwork (ADN)
 

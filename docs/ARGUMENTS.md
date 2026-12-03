@@ -88,7 +88,7 @@ For special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `-q ${qualityLevel}` | `number` | `No` | `—` | `0` | `q: ` |
 
-Use the listed quality number. The default is 0 for the maximum quality. Set q in cli-defaults.yml to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality.
+Use the listed quality number. The default is 0 for the maximum quality. Set q in cli-defaults.yml to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.
 #### `-x`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **cli-default Entry** |
@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll and HIDIVE CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Streaming previews show available qualities and selected stream URLs. With HIDIVE `--offline-lic`, the preview reports eligibility, quality tier and selected languages, then stops before acquisition or media URL lookup. For streaming, Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll and HIDIVE CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -594,9 +594,9 @@ Bypass video/audio timing checks for selected dubs and all-language --qall disco
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
+| Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
-CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream` and `--astream`. Crunchyroll also overrides `--cstream`, scans the selected dubs with the compact quality list and ignores `--qall`. HIDIVE uses LOW, MEDIUM and HIGH for `-q 1`, `-q 2` and `-q 3`, with `-q 0` selecting HIGH. HIDIVE preview checks eligibility and languages without starting an offline acquisition. See [Crunchyroll downloads](GET-STARTED.md#experimental-android-phone-downloads) or [HIDIVE downloads](GET-STARTED.md#hidive-offline-downloads).
+CLI-only. Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Scans the selected dubs with the compact quality list and ignores `--qall`. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -676,14 +676,14 @@ CLI-only diagnostic option. Ignore saved sign-ins for this invocation, including
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Both commands accept `--nosess` and `--skipUpdate`. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service crunchy --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run with optional `--debug` or `--nosess`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run with optional `--debug`, `--nosess` or `--skipUpdate`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 #### `--raw`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -717,9 +717,9 @@ Use `--service hidive` before these options. For the full help on your computer,
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --device [api|android|androidtv|web] [browser]` | `string` | `No` | `—` | `—` |
+| HIDIVE | `--service hidive --device [api\|android\|androidtv\|web] [browser]` | `string` | `No` | `—` | `—` |
 
-Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. Use `--device androidtv` to request a TV PIN and open the HIDIVE approval page. API, Android phone, Android TV and Web each have a saved slot. The password and Web windows close after AniDL verifies and saves the sign-in. `--dry-run` previews the window routes offline. The Android TV preview requests a PIN and skips browser launch and approval. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).
+Use `--service hidive --device api` to open the AniDL window for the same API login as `--auth` in the terminal. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` for Chrome. Both browsers share one Web slot. Use `--device android` for the Android phone login in the AniDL window. Use `--device androidtv` to request a TV PIN and open the HIDIVE approval page. API, Android phone, Android TV and Web each have a saved slot. The password and Web windows close after AniDL verifies and saves the sign-in. `--dry-run` previews the window routes offline. The Android TV preview requests a PIN and skips browser launch and approval. Add `--nosess` for a temporary sign-in or `--skipUpdate` to skip the startup update check. [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-android-phone-sign-in).
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
@@ -775,9 +775,9 @@ Disables VTT conversion to ASS.
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, HIDIVE | `--service hidive --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
+| HIDIVE | `--service hidive --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
-CLI-only opt-in. Use the saved Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream` and `--astream`. Crunchyroll also overrides `--cstream`, scans the selected dubs with the compact quality list and ignores `--qall`. HIDIVE uses LOW, MEDIUM and HIGH for `-q 1`, `-q 2` and `-q 3`, with `-q 0` selecting HIGH. HIDIVE preview checks eligibility and languages without starting an offline acquisition. See [Crunchyroll downloads](GET-STARTED.md#experimental-android-phone-downloads) or [HIDIVE downloads](GET-STARTED.md#hidive-offline-downloads).
+CLI-only. Use the saved HIDIVE Android phone sign-in for both tracks, overriding `--vstream`, `--astream` and their configured defaults. The episode must allow offline viewing. Select LOW with `-q 1`, MEDIUM with `-q 2`, or HIGH with `-q 3` or `-q 0`. The preview checks eligibility, quality tier and languages before acquisition. Explicit dubs keep their requested order. `--allDubs` uses the offline language list. Combining dubs with video requires compatible video across the selected dubs. Use regular streaming for subtitles alone. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -841,14 +841,14 @@ CLI-only diagnostic option. Ignore saved sign-ins for this invocation, including
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-auth` | `boolean` | `No` | `—` | `—` |
 
-Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
+Standalone CLI action. Use `--service crunchy --check-auth` for Android TV, Android phone and web sign-ins, or `--service hidive --check-auth` to check API, Web, Android phone and Android TV sign-ins. Both commands accept `--nosess` and `--skipUpdate`. Each saved login renews with its own credentials and must pass a profile check. When available, the country reflects the current connection for that login. Missing or invalid slots include the sign-in command. A live HTTP 429 stops further online checks. Exit status is 0 when all slots for the selected service pass and 1 otherwise.
 #### `--check-status`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, HIDIVE | `--service hidive --check-status` | `boolean` | `No` | `—` | `—` |
 
-Run with optional `--debug` or `--nosess`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
+Run with optional `--debug`, `--nosess` or `--skipUpdate`. Crunchyroll reports playback capacity and its last observed playback wait. Both services show a live HTTP 429 retry time when available, otherwise the saved observation for the same account and route. HIDIVE checks the most recently signed-in type and reports saved access-token expiry and the result of one catalog series request with a 15-second deadline. An expired HIDIVE access token is renewed once before the catalog check. A matching recorded Retry-After defers the request. Neither service starts playback.
 
 </details>
 

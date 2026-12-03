@@ -2,7 +2,7 @@
 
 [🏠 README](README.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [CLI reference](ARGUMENTS.md)
 
-You’ll open AniDL, sign in to Crunchyroll and download one episode. You can preview the stream selection with `--dry-run`.
+Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, or jump to the instructions for your HIDIVE build. Both services let you preview a selection with `--dry-run`. [HIDIVE streaming](#hidive-streaming) · [HIDIVE offline downloads](#hidive-offline-downloads)
 
 [💻 Open AniDL](#open-anidl) · [🧰 Download tools](#download-tools) · [🔑 Choose your sign-in](#choose-your-sign-in) · [📥 Find and download an episode](#find-and-download-one-episode) · [🛠️ Troubleshooting](#troubleshooting)
 
@@ -38,7 +38,7 @@ You’ll open AniDL, sign in to Crunchyroll and download one episode. You can pr
 
 </details>
 
-`--device web` opens a Crunchyroll sign-in window. `--check-auth` checks saved Crunchyroll sign-ins. Builds from `endpoints-update` also support HIDIVE API, Web, Android phone and Android TV sign-ins and Crunchyroll’s `--offline-lic` option. See the [HIDIVE sign-in guide](AUTHENTICATION.md#hidive-and-adn). To check your installed revision, look for the number after `Rev` in the startup banner, or run `.\aniDL.exe --debug` on Windows or `./aniDL --debug` on Linux and macOS.
+Use `--help` for shared options. Add `--service crunchy` or `--service hidive` to see the options for that service. To check your installed revision, look for the number after `Rev` in the startup banner.
 
 Keep this terminal open for the commands below. Run one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -326,6 +326,31 @@ From Rev8 onward, keep the bundled `fonts/` folder beside AniDL. It contains the
 
 Use `skipUpdate: true` in the defaults or `--skipUpdate` on a command to disable its [startup update notice check](README.md#fork-update-notices). Save changes before running AniDL again.
 
+## HIDIVE streaming
+
+In an `endpoints-update` build, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
+
+Search by title, then use the number after `Z.` in a series result with `--srz`. Replace `SERIES_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
+
+```sh
+./aniDL --service hidive --search "SHOW TITLE"
+./aniDL --service hidive --srz SERIES_ID -e 1 --dubLang eng --dry-run
+./aniDL --service hidive --srz SERIES_ID -e 1 --dubLang eng
+```
+
+For an episode result marked `E.`, pass its numeric ID directly with `-e`. If you already have a season ID, use `-s SEASON_ID -e 1` for the first episode of that season.
+
+## HIDIVE offline downloads
+
+In an `endpoints-update` build, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
+
+```sh
+./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run
+./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng
+```
+
+The preview checks offline eligibility and requested languages before any acquisition. Use `-q 1` for LOW, `-q 2` for MEDIUM, and `-q 3` or `-q 0` for HIGH. AniDL preserves `--dubLang` order and uses the episode’s offline languages for `--allDubs`. Each dub has its own acquisition and license. If AniDL cannot verify that the requested dubs share compatible video, choose one dub or use the regular HIDIVE download.
+
 ## Crunchyroll CLI
 
 Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then use the [episode download commands](#download-the-episode) with the stream or language options below.
@@ -367,17 +392,6 @@ Replace `SEASON_ID` and the episode number, then run the download command. The o
 Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list. If `--qall` is enabled, AniDL prints a notice and continues with the selected dubs because the wider scan makes too many requests.
 
 A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
-
-### HIDIVE offline downloads
-
-Use `--offline-lic` with the saved HIDIVE Android phone sign-in. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for the command. The episode must allow offline viewing. Downloads require Widevine.
-
-```sh
-anidl --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run
-anidl --service hidive -e EPISODE_ID --offline-lic --dubLang eng
-```
-
-The preview checks offline eligibility and requested languages before any acquisition. Use `-q 1` for LOW, `-q 2` for MEDIUM, and `-q 3` or `-q 0` for HIGH. AniDL preserves `--dubLang` order and uses the episode’s offline languages for `--allDubs`. Each dub has its own acquisition and license. If AniDL cannot verify that the requested dubs share compatible video, choose one dub or use the regular HIDIVE download.
 
 ### Choose audio and quality
 

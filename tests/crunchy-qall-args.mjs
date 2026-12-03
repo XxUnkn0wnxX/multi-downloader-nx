@@ -848,6 +848,15 @@ assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
+const hidiveDeviceRow = section('--device', 'hidive')
+	.split('\n')
+	.find((line) => line.startsWith('| HIDIVE |'));
+assert(hidiveDeviceRow.includes('[api\\|android\\|androidtv\\|web] [browser]'));
+assert.match(section('--offline-lic', 'hidive'), /saved HIDIVE Android phone sign-in/);
+assert.match(section('--offline-lic', 'hidive'), /HIGH with `-q 3` or `-q 0`/);
+assert(!section('--offline-lic', 'hidive').includes('--cstream'));
+assert.match(section('--offline-lic', 'crunchy'), /--cstream/);
+for (const flag of ['--device', '--check-auth', '--check-status']) assert(section(flag, 'hidive').includes('--skipUpdate'));
 assert.match(section('--device', 'hidive'), /same API login as `--auth` in the terminal/);
 assert.match(section('--device', 'hidive'), /`--device android` for the Android phone login/);
 assert.match(section('--check-auth', 'hidive'), /`--service hidive --check-auth`/);
