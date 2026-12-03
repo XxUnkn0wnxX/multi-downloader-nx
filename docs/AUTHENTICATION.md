@@ -79,7 +79,7 @@ On Windows, this setup requires Windows PowerShell 5.0 or newer, which comes wit
 
 ### Browser sign-in or cookie import
 
-From Rev9 onward, use `--service crunchy --device web` **(Crunchyroll only)** to sign in through the Crunchyroll window and save a web session. A successful sign-in shows your account and ends with “Session saved.”
+From Rev9 onward, use `--service crunchy --device web` to sign in through the Crunchyroll window and save a web session. A successful sign-in shows your account and ends with “Session saved.”
 
 On `endpoints-update`, `--device web` and `--device web firefox` sign in with Firefox. Use `--device web chrome` to sign in with Chrome. Cookie imports through `--token` also use Chrome. Each successful sign-in or import replaces the same saved web session. You can copy it to another host and select it for either track with `--vstream web` or `--astream web`. If your saved session uses Safari, sign in again with Firefox or Chrome for web playback. AniDL cannot download FairPlay HLS.
 
@@ -215,6 +215,19 @@ HIDIVE and ADN still use `--auth`. Run the command for **one** service. AniDL wi
 </details>
 
 Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PASSWORD:`. Press **Enter** after each.
+
+### HIDIVE Web sign-in
+
+Run one of these commands to sign in on the HIDIVE website in an AniDL window.
+
+| Browser identity | Command |
+| --- | --- |
+| Firefox (default) | `anidl --service hidive --device web` |
+| Firefox (explicit) | `anidl --service hidive --device web firefox` |
+| Chrome | `anidl --service hidive --device web chrome` |
+| Chrome (shorthand) | `anidl --service hidive --device chrome` |
+
+Select a viewing profile if HIDIVE asks. The window closes automatically once AniDL verifies and saves the Web session, including when HIDIVE takes you straight to home. Both browsers use the same Web slot. A successful Web sign-in activates it and preserves the API slot. Cancelling or failing to sign in leaves both slots and the active selection intact.
 
 ### Check your saved HIDIVE sign-in
 

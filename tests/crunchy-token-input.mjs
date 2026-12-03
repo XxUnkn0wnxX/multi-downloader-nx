@@ -921,7 +921,7 @@ try {
 			[{ service: 'crunchy', auth: true, device: 'androidtv', crunchyAuthExplicit: true }, 'error', /Choose only one/],
 			[{ service: 'hidive', auth: true }, 'continue', undefined],
 			[{ service: 'hidive', device: 'api', crunchyAuthExplicit: true }, 'continue', undefined],
-			[{ service: 'hidive', device: 'web', crunchyAuthExplicit: true }, 'error', /--device api/],
+			[{ service: 'hidive', device: 'web', crunchyAuthExplicit: true }, 'continue', undefined],
 			[{ service: 'crunchy', device: 'api', crunchyAuthExplicit: true }, 'error', /device/],
 			[{ service: 'adn', auth: true }, 'continue', undefined],
 			[{ service: 'hidive', device: true, crunchyAuthExplicit: true }, 'error', /For HIDIVE window sign-in, use --device api/]

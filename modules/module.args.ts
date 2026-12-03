@@ -73,12 +73,12 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'device',
-		sharedHelp: 'HIDIVE: --device api opens a window for the same API login as --auth. Use --dry-run to preview.',
+		sharedHelp: 'HIDIVE sign-in: --device api or --device web [firefox|chrome]. --device chrome is shorthand. Use --dry-run to preview.',
 		serviceDocs: {
 			hidive: {
-				usage: 'api',
+				usage: '[api|web|chrome] [browser]',
 				description:
-					'Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both replace the API sign-in only. Add `--dry-run` to preview without opening the window or contacting HIDIVE.'
+					'Use `--device api` for the same API login as `--auth` in an AniDL window. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).'
 			}
 		},
 		describe: 'Crunchyroll sign-in: --device androidtv, --device android or --device web. Use --dry-run to preview.',
@@ -600,7 +600,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'boolean',
 		describe: 'Print available qualities and stream URLs without downloading files.',
 		docDescribe:
-			'Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll CLI device commands and HIDIVE `--device api`. This option is CLI or programmatic only and cannot be enabled through cli-defaults.',
+			'Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll and HIDIVE CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.',
 		default: false,
 		usage: ''
 	},

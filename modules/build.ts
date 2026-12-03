@@ -96,7 +96,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
 	copyReleaseDocs('.', buildDir);
 	if (!gui) {
-		for (const helper of ['crunchyroll-phone-signin.cjs', 'hidive-api-signin.cjs']) fs.copyFileSync(helper, `${buildDir}/${helper}`);
+		for (const helper of ['crunchyroll-phone-signin.cjs', 'hidive-api-signin.cjs', 'hidive-web-signin.cjs']) fs.copyFileSync(helper, `${buildDir}/${helper}`);
 	}
 	if (gui) {
 		fs.cpSync('./gui', `${buildDir}/gui`, { recursive: true });

@@ -33,6 +33,8 @@ import parseFileName, { Variable } from './modules/module.filename';
 import { downloaded } from './modules/module.downloadArchive';
 import parseSelect from './modules/module.parseSelect';
 import { AvailableFilenameVars } from './modules/module.args';
+import type { HidiveWebCredentials } from './modules/module.hidive-web-signin';
+import type { WebAuthProfile } from './modules/module.web-profile';
 import { AuthData, AuthResponse, SearchData, SearchResponse, SearchResponseItem } from './@types/messageHandler';
 import { ServiceClass } from './@types/serviceClassInterface';
 import { sxItem } from './crunchy';
@@ -69,11 +71,15 @@ function hasCredential(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isHidiveWebCredential(value: unknown): value is string {
+	return typeof value === 'string' && /^[!-~]{1,16384}$/.test(value);
+}
+
 function clientHeaders(client: HidiveClient): Record<string, string> {
 	return client.userAgent ? { 'User-Agent': client.userAgent } : {};
 }
 
-function tokenClaims(token: string): { sub?: unknown; exp?: unknown } | undefined {
+function tokenClaims(token: string): { sub?: unknown; exp?: unknown; gue?: unknown; pro?: { id?: unknown } | null } | undefined {
 	const parts = token.split('.');
 	if (parts.length !== 3) return;
 	try {
@@ -81,6 +87,22 @@ function tokenClaims(token: string): { sub?: unknown; exp?: unknown } | undefine
 	} catch {
 		return undefined;
 	}
+}
+
+function webTokenIdentity(token: unknown) {
+	if (!isHidiveWebCredential(token)) return;
+	const claims = tokenClaims(token);
+	if (
+		!hasCredential(claims?.sub) ||
+		(claims.gue !== undefined && claims.gue !== false) ||
+		typeof claims.exp !== 'number' ||
+		!Number.isFinite(claims.exp) ||
+		claims.exp <= Date.now() / 1000
+	)
+		return;
+	const profileId = claims.pro?.id;
+	if (claims.pro != null && !hasCredential(profileId) && !Number.isSafeInteger(profileId)) return;
+	return { subject: claims.sub, profileId: profileId == null ? null : String(profileId) };
 }
 
 function accessTokenExpired(token: string): boolean {
@@ -131,6 +153,25 @@ export default class Hidive implements ServiceClass {
 		if (argv.debug) this.debug = true;
 		if (argv.checkAuth) return this.checkSavedSignIns();
 		if (argv.checkStatus) return this.checkStatus();
+		if (argv.crunchyAuthExplicit && argv.device === 'web') {
+			try {
+				const { webAuthProfile } = await import('./modules/module.web-profile');
+				const profile = webAuthProfile(argv.webProfile);
+				if (argv.dryRun) {
+					console.info(`[Dry-Run] HIDIVE Web sign-in window skipped (${profile.deviceType}).`);
+					return true;
+				}
+				const { openHidiveWebSignIn } = await import('./modules/module.hidive-web-signin');
+				console.info(`Sign in on the HIDIVE website in the window (${profile.deviceType}).`);
+				const saved = await openHidiveWebSignIn(profile, (credentials, signal) => this.validateWebSignIn(credentials, profile, signal));
+				if (saved) await this.showAccount(this.accountClient);
+				else console.info('HIDIVE Web sign-in ended without saving.');
+				return saved;
+			} catch (error) {
+				console.error(error instanceof Error ? error.message : 'Unable to open HIDIVE Web sign-in.');
+				return false;
+			}
+		}
 		if (argv.crunchyAuthExplicit && argv.device === 'api') {
 			if (argv.dryRun) {
 				console.info('[Dry-Run] HIDIVE API sign-in window skipped.');
@@ -269,7 +310,8 @@ export default class Hidive implements ServiceClass {
 		authType: HidiveAuthType,
 		method: 'GET' | 'POST',
 		authHeader?: string,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		recordRateLimit = true
 	): Promise<HidiveApiResult> {
 		if (typeof api.hd_new_apiKey !== 'string' || !api.hd_new_apiKey.trim()) {
 			console.error('An AniDL maintainer needs to update hd_new_apiKey.');
@@ -328,7 +370,7 @@ export default class Hidive implements ServiceClass {
 			const response = apiReq.res ?? apiReq.error?.res;
 			if ((endpoint === '/v2/user/profile' || endpoint === '/v2/user/address') && response?.status !== 429) return { ok: false, res: apiReq.res, error: apiReq.error };
 			if (response?.status === 429) {
-				const scope = !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
+				const scope = recordRateLimit && !authHeader && this.hasAccountSession(requestToken) ? hidiveRateScope(endpoint) : undefined;
 				const record =
 					scope && yamlCfg.workingDir
 						? observeRateLimit(
@@ -356,6 +398,35 @@ export default class Hidive implements ServiceClass {
 		const result = await this.doAuth(data);
 		if (result.isOk) await this.showAccount(this.accountClient);
 		return result;
+	}
+
+	private async validateWebSignIn(credentials: HidiveWebCredentials, profile: WebAuthProfile, signal: AbortSignal) {
+		const captured = webTokenIdentity(credentials.authorisationToken);
+		if (!captured || !isHidiveWebCredential(credentials.refreshToken) || signal.aborted) return;
+		const session = { ...credentials, auth_type: 'web', guest: false, web_auth_profile: profile };
+		const candidate = new Hidive(this.debug, true, session);
+		const result = await candidate.requestRenewal('recovery', signal, false);
+		if (!result.ok || !result.res || signal.aborted) return;
+		const tokens = (await result.res.json().catch(() => undefined))?.authentication;
+		const verified = webTokenIdentity(tokens?.authorisationToken);
+		if (!verified || tokens.guest === true || verified.subject !== captured.subject || (captured.profileId !== null && verified.profileId !== captured.profileId)) return;
+		const refreshToken = tokens.refreshToken === undefined ? credentials.refreshToken : tokens.refreshToken;
+		if (!isHidiveWebCredential(refreshToken) || signal.aborted) return;
+		const { randomUUID } = await import('node:crypto');
+		const next = {
+			...session,
+			authorisationToken: tokens.authorisationToken,
+			refreshToken,
+			viewing_profile_id: verified.profileId,
+			web_sign_in_id: randomUUID()
+		};
+		return () => {
+			if (!yamlCfg.saveNewHDToken(next)) return false;
+			this.token = next;
+			this.accountClient = Object.freeze({ userAgent: profile.userAgent });
+			console.info('Auth complete!');
+			return true;
+		};
 	}
 
 	public async doAuth(data: AuthData, signal?: AbortSignal): Promise<AuthResponse> {
@@ -420,6 +491,10 @@ export default class Hidive implements ServiceClass {
 		else delete next.account_info;
 		if (previous?.web_auth_profile && next.auth_type === 'web') next.web_auth_profile = previous.web_auth_profile;
 		else delete next.web_auth_profile;
+		for (const key of ['viewing_profile_id', 'web_sign_in_id']) {
+			if (previous && key in previous && next.auth_type === 'web') next[key] = previous[key];
+			else delete next[key];
+		}
 		if (!yamlCfg.saveNewHDToken(next, previous)) return false;
 		this.token = next;
 		if (!retainPrevious) this.accountClient = Object.freeze({ userAgent: apiUserAgent });
@@ -430,15 +505,21 @@ export default class Hidive implements ServiceClass {
 		return this.token.auth_type === 'web' ? 'recovery' : 'refresh';
 	}
 
-	private requestRenewal(scope: RenewalScope, signal?: AbortSignal) {
-		if (scope === 'recovery') return this.apiReqOnce('/v1/init/', '', 'both', 'GET', undefined, signal);
+	private requestRenewal(scope: RenewalScope, signal?: AbortSignal, recordRateLimit = true) {
+		if (scope === 'recovery') return this.apiReqOnce('/v1/init/', '', 'both', 'GET', undefined, signal, recordRateLimit);
 		return this.apiReqOnce('/v2/token/refresh', { refreshToken: this.token.refreshToken }, 'auth', 'POST', undefined, signal);
 	}
 
 	private async saveRenewal(scope: RenewalScope, response: Response, owner: typeof this.token) {
 		const data = await response.json().catch(() => undefined);
 		const tokens = scope === 'recovery' ? data?.authentication : data;
-		return this.token === owner && hasCredential(tokens?.authorisationToken) && !accessTokenExpired(tokens.authorisationToken) && this.saveSession(tokens);
+		if (this.token !== owner || !hasCredential(tokens?.authorisationToken) || accessTokenExpired(tokens.authorisationToken)) return false;
+		if (owner.auth_type === 'web' && owner.viewing_profile_id !== undefined) {
+			const next = webTokenIdentity(tokens.authorisationToken);
+			if (!next || next.subject !== tokenClaims(owner.authorisationToken)?.sub || next.profileId !== owner.viewing_profile_id) return false;
+			if (tokens.refreshToken !== undefined && !isHidiveWebCredential(tokens.refreshToken)) return false;
+		}
+		return this.saveSession(tokens);
 	}
 
 	private statusIdentity(token = this.token): string {
@@ -550,6 +631,8 @@ export default class Hidive implements ServiceClass {
 			const profile = this.token.web_auth_profile;
 			const type = this.token.auth_type === 'web' ? ['web', display(profile?.deviceType) || display(profile?.browser)].filter(Boolean).join(' · ') : 'api';
 			console.debug(`[DEBUG] HIDIVE session: ${type}`);
+			if (this.token.auth_type === 'web' && this.token.viewing_profile_id !== undefined)
+				console.debug(`[DEBUG] HIDIVE viewing profile: ${display(this.token.viewing_profile_id) || 'account default'}`);
 		}
 		const country = typeof info?.country === 'string' && /^[A-Z]{2}$/.test(info.country) ? info.country : undefined;
 		printAccountDetails(console, { ...(email && { user: email }), ...(country && { country }) });

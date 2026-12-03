@@ -117,7 +117,7 @@ Skips muxing when a subtitle download fails.
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--dry-run` | `boolean` | `No` | `--dryRun` | `false` | `—` |
 
-Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll CLI device commands and HIDIVE `--device api`. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
+Show available qualities and selected stream URLs. Crunchyroll and HIDIVE also print the initialization and first media segment URLs when available, selected subtitle URLs and the configured font for VTT conversion. For each selected download, these two providers print the usual download message followed by [Dry-Run] Download Skipped. Crunchyroll includes selected captions and signs, and reads selected HLS media playlists. No segments, subtitle files, fonts or licenses are fetched. Decryption, muxing and completed-download archive writes are skipped. Download simulations can still authenticate and refresh saved sessions. Sign-in previews apply to Crunchyroll and HIDIVE CLI device commands. This option is CLI or programmatic only and cannot be enabled through cli-defaults.
 #### `--novids`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
@@ -708,9 +708,9 @@ Use `--service hidive` before these options. For the full help on your computer,
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **cli-default Entry** |
 | --- | --- | --- | --- | --- | --- |
-| HIDIVE | `--service hidive --device api` | `string` | `No` | `—` | `—` |
+| HIDIVE | `--service hidive --device [api|web|chrome] [browser]` | `string` | `No` | `—` | `—` |
 
-Use `--device api` to enter your HIDIVE email or username and password in an AniDL window. The eye button in the password field shows or hides what you entered. The window closes after the API session is saved. This is the same API login as `--auth` in the terminal. Both replace the API sign-in only. Add `--dry-run` to preview without opening the window or contacting HIDIVE.
+Use `--device api` for the same API login as `--auth` in an AniDL window. Use `--device web` or `--device web firefox` to sign in on the HIDIVE website with the Firefox browser identity. Use `--device web chrome` or `--device chrome` for Chrome. Both browsers share one Web slot alongside the API slot. The window closes after AniDL verifies and saves the sign-in. Add `--dry-run` to preview without opening the window or contacting HIDIVE. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in).
 #### `--username`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **cli-default Entry** |

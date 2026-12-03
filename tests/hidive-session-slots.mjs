@@ -35,6 +35,11 @@ try {
 	const chrome = { ...web, authorisationToken: 'fixture-new-web-account', web_auth_profile: { browser: 'chrome', deviceType: 'Chrome on Windows', userAgent: 'fixture-chrome' } };
 	assert(cfg.saveNewHDToken(chrome));
 	assert(!cfg.saveNewHDToken(web, web));
+	const replacement = { ...chrome, viewing_profile_id: 'fixture-selected-profile', web_sign_in_id: 'fixture-explicit-sign-in' };
+	assert(cfg.saveNewHDToken(replacement));
+	assert(!cfg.saveNewHDToken(chrome, chrome), 'an explicit replacement can reuse the same token values');
+	assert.deepEqual(cfg.loadNewHDToken(), replacement);
+	assert(cfg.saveNewHDToken(chrome));
 	assert.deepEqual(cfg.loadNewHDToken('api'), rotated);
 	assert.deepEqual(cfg.loadNewHDToken(), chrome);
 	assert(!cfg.saveNewHDToken(chrome, rotated));

@@ -263,7 +263,7 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 	if (!isGUI && parsed.service === 'hidive' && explicit('device')) {
 		const allowed = ['service', 'device', 'debug', 'dryRun', 'help', 'version'];
 		if (program.options.some((option) => explicit(option.attributeName()) && !allowed.includes(option.attributeName())))
-			program.error('Use --service hidive --device api with optional --debug or --dry-run.');
+			program.error('Use HIDIVE --device api or --device web [firefox|chrome] with optional --debug or --dry-run.');
 		for (const name of ['token', 'username', 'password', 'silentAuth', 'auth']) delete parsed[name];
 	}
 	if (!isGUI && parsed.service === 'crunchy' && (parsed.crunchyAuthExplicit || explicit('auth') || explicit('silentAuth'))) {
@@ -353,6 +353,10 @@ const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
 };
 
 const validateWebProfile = (program: Command, parsed: ArgvType, profile?: string) => {
+	if (parsed.service === 'hidive' && parsed.device === 'chrome' && profile === undefined && program.getOptionValueSource('device') === 'cli') {
+		parsed.device = 'web';
+		parsed.webProfile = 'chrome';
+	}
 	if (profile === undefined) return;
 	if (parsed.device !== 'web' || !isWebBrowser(profile)) {
 		console.error(WEB_BROWSER_INVALID);

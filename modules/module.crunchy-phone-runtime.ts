@@ -42,9 +42,11 @@ async function executableExists(file: string): Promise<boolean> {
 	}
 }
 
-export function phoneWindowPath(service: 'crunchy' | 'hidive' = 'crunchy'): string {
+type SignInWindow = 'crunchy' | 'hidive' | 'hidive-web';
+
+export function phoneWindowPath(service: SignInWindow = 'crunchy'): string {
 	const dirnameForBuild = 'pkg' in process ? dirname(process.execPath) : join(__dirname, '..');
-	return join(dirnameForBuild, service === 'hidive' ? 'hidive-api-signin.cjs' : 'crunchyroll-phone-signin.cjs');
+	return join(dirnameForBuild, { crunchy: 'crunchyroll-phone-signin.cjs', hidive: 'hidive-api-signin.cjs', 'hidive-web': 'hidive-web-signin.cjs' }[service]);
 }
 
 function findAsset(version: string, platform: string, arch: string): RuntimeAsset | undefined {
@@ -196,7 +198,7 @@ async function installationState(directory: string, executable: string, digest: 
 	return marker === digest && (await executableExists(executable)) ? 'ready' : 'replace';
 }
 
-export async function resolvePhoneRuntime(service: 'crunchy' | 'hidive' = 'crunchy'): Promise<string> {
+export async function resolvePhoneRuntime(service: SignInWindow = 'crunchy'): Promise<string> {
 	const helperExists = await stat(phoneWindowPath(service)).then(
 		(entry) => entry.isFile(),
 		() => false
@@ -210,7 +212,7 @@ export async function resolvePhoneRuntime(service: 'crunchy' | 'hidive' = 'crunc
 	const asset = runtimeAsset();
 	const linux = process.platform === 'linux';
 	if (!asset || (await isAlpineLinux()) || (linux && !launchEnv.DISPLAY && !launchEnv.WAYLAND_DISPLAY)) {
-		if (service === 'hidive') throw runtimeError('HIDIVE window sign-in needs a supported desktop session. Use --auth to sign in at the terminal.');
+		if (service !== 'crunchy') throw runtimeError('HIDIVE window sign-in needs a supported desktop session. Use --auth for an API login at the terminal.');
 		throw runtimeError('The Crunchyroll sign-in window needs a supported desktop session. Use --device androidtv or import a browser cookie with --token.');
 	}
 	const mac = process.platform === 'darwin';

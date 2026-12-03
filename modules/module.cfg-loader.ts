@@ -411,7 +411,9 @@ const saveNewHDToken = (data: Record<string, unknown>, expected?: Record<string,
 				current.authorisationToken !== expected.authorisationToken ||
 				current.refreshToken !== expected.refreshToken ||
 				current.auth_type !== expected.auth_type ||
-				current.web_auth_profile?.userAgent !== expected.web_auth_profile?.userAgent
+				current.web_auth_profile?.userAgent !== expected.web_auth_profile?.userAgent ||
+				current.viewing_profile_id !== expected.viewing_profile_id ||
+				current.web_sign_in_id !== expected.web_sign_in_id
 			) {
 				console.warn('Saved HIDIVE sign-in changed during renewal.');
 				return false;
