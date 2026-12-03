@@ -709,7 +709,7 @@ try {
 				authorisationToken: 'fixture-account-token',
 				refreshToken: 'fixture-refresh'
 			};
-			const fixture = structuredClone(hidiveManifest);
+			const fixture = globalThis.structuredClone(hidiveManifest);
 			const video = fixture.cdn.video[1];
 			const kid = '11111111-1111-1111-1111-111111111111';
 			fixture.cdn.video = [video];
@@ -733,7 +733,7 @@ try {
 				'./modules/module.transform-mpd': {
 					parse: async (_body, _lang, _base, opts) => {
 						if (scenario !== 'incompatible dubs' || !opts.manifestUrl.endsWith('/deu/fixture.mpd')) return fixture;
-						const other = structuredClone(fixture);
+						const other = globalThis.structuredClone(fixture);
 						other.cdn.video[0].segments[0] = { uri: `${firstVideo}.different`, map: { uri: `${firstVideo}.different` } };
 						return other;
 					}
