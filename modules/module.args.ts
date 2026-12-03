@@ -1130,11 +1130,10 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: '${title}'
 	},
 	{
-		name: 'configdir',
-		alias: 'config',
-		describe: 'Use a different settings folder for this CLI command.',
+		name: 'dir',
+		describe: 'Use this folder as the AniDL data root (config, widevine, playready, fonts and more).',
 		docDescribe:
-			'CLI only. Use this folder for settings, saved sign-ins and the download archive. Relative folders start from the current directory. Quote paths containing spaces. The folder can have any name. Paths can include environment variables such as $HOME or %APPDATA%. The option takes precedence over the per-user default and the contentDirectory environment override. See [the setup guide](GET-STARTED.md#configuration-folder).',
+			'CLI only. Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The folder can have any name. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).',
 		group: 'util',
 		service: ['all'],
 		type: 'string',

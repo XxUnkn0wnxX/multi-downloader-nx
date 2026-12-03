@@ -420,32 +420,41 @@ const fixtureLicenseRequest = async (url, { method, body, headers }) => {
 	return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
 };
 // Exercise the production POST and response handling, with in-memory devices and transport.
-const fixtureCdm = compile(
-	'modules/cdm.ts',
-	{
-		fs: {
-			existsSync: () => true,
-			readdirSync: (dir) => (dir.endsWith('widevine') ? ['fixture.wvd'] : ['fixture.prd']),
-			statSync: () => ({ size: 12, isFile: () => true }),
-			readFileSync: (_file, encoding) => (encoding ? 'WVD-fixture' : Buffer.from('WVD-fixture'))
-		},
-		'./module.cfg-loader': { workingDir: '/synthetic' },
-		'./log': { console: log },
-		widevine: {
-			LicenseType: { STREAMING: 1 },
-			Widevine: { initWVD: () => ({ createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) }) }
-		},
-		'node-playready': { initPRD: () => ({ generateChallenge: () => 'fixture-playready-challenge', parseLicense: parseFixtureLicense }) },
-		'./module.fetch': {
-			Req: class {
-				async getData(url, { method, body, headers }) {
-					return fixtureLicenseRequest(url, { method, body, headers });
+const loadFixtureCdm = (devices) =>
+	compile(
+		'modules/cdm.ts',
+		{
+			fs: {
+				existsSync: (dir) => {
+					assert([path.join('/synthetic', 'widevine'), path.join('/synthetic', 'playready')].includes(dir));
+					return devices.includes(path.basename(dir));
+				},
+				readdirSync: (dir) => (dir.endsWith('widevine') ? ['fixture.wvd'] : ['fixture.prd']),
+				statSync: () => ({ size: 12, isFile: () => true }),
+				readFileSync: (_file, encoding) => (encoding ? 'WVD-fixture' : Buffer.from('WVD-fixture'))
+			},
+			'./module.cfg-loader': { workingDir: '/synthetic' },
+			'./log': { console: log },
+			widevine: {
+				LicenseType: { STREAMING: 1 },
+				Widevine: { initWVD: () => ({ createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) }) }
+			},
+			'node-playready': { initPRD: () => ({ generateChallenge: () => 'fixture-playready-challenge', parseLicense: parseFixtureLicense }) },
+			'./module.fetch': {
+				Req: class {
+					async getData(url, { method, body, headers }) {
+						return fixtureLicenseRequest(url, { method, body, headers });
+					}
 				}
 			}
-		}
-	},
-	{ TextDecoder: globalThis.TextDecoder }
-);
+		},
+		{ TextDecoder: globalThis.TextDecoder }
+	);
+const fixtureCdm = loadFixtureCdm(['widevine', 'playready']);
+assert.equal(fixtureCdm.cdm, 'widevine', 'prefer Widevine when both devices initialize');
+assert.equal(loadFixtureCdm(['playready']).cdm, 'playready');
+assert.equal(loadFixtureCdm(['widevine']).cdm, 'widevine');
+assert.equal(loadFixtureCdm([]).canDecrypt, false);
 let allowTransfer = false;
 let parseError = false;
 let decrypterCalls = [];

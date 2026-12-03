@@ -14,7 +14,7 @@ const script = fileURLToPath(import.meta.url);
 const [directory, service, sharedData, ...cliArgs] = process.argv.slice(2);
 if (directory) {
 	// Keep the real account's AniDL state out of the fixture.
-	os.userInfo = () => ({ homedir: directory });
+	os.homedir = () => directory;
 	if (process.platform === 'win32') process.env.APPDATA = directory;
 	if (sharedData) {
 		process.env.contentDirectory = sharedData;
@@ -22,6 +22,7 @@ if (directory) {
 		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
 		await import('../index.ts');
 	} else {
+		delete process.env.contentDirectory;
 		const require = createRequire(import.meta.url);
 		require('tsx/cjs');
 		const { claimServiceInstance } = require('../modules/module.service-instance.ts');
@@ -38,7 +39,7 @@ if (directory) {
 	}
 } else {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-instance-test-'));
-	const lock = path.join(home, process.platform === 'win32' ? 'AniDL' : '.AniDL', 'service-instances', 'crunchy.lock');
+	const lock = path.join(home, process.platform === 'win32' ? 'AniDL' : '.AniDL', 'instances', 'crunchy.lock');
 	const children = [];
 	async function start(provider, profile = home) {
 		const child = fork(script, [profile, provider], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
@@ -82,6 +83,7 @@ if (directory) {
 		);
 		assert.match(fs.readdirSync(lock)[0], new RegExp('^' + winner.pid + '-'));
 		assert.equal(await claim(await start('hidive')), 'claimed');
+		assert.equal(await claim(await start('crunchy', path.join(home, 'other-root'))), 'claimed');
 
 		await stop(winner, 'SIGKILL');
 		assert.equal(fs.existsSync(lock), true, 'forced exit leaves the owner marker');

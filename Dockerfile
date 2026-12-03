@@ -32,6 +32,6 @@ RUN apt-get install mkvtoolnix -y
 RUN mv /usr/bin/mkvmerge /app/bin/mkvtoolnix/mkvmerge
 #RUN mv /usr/bin/ffmpeg /app/bin/ffmpeg/ffmpeg
 
-RUN printf '%s\n' 'ffmpeg: "./bin/ffmpeg/ffmpeg"' 'mkvmerge: "./bin/mkvtoolnix/mkvmerge"' > /app/config-defaults/bin-path.yml
+ENV PATH="/app/bin/ffmpeg:/app/bin/mkvtoolnix:${PATH}"
 
 CMD [ "/app/aniDL" ]

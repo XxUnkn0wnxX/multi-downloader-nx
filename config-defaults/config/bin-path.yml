@@ -1,0 +1,9 @@
+# Leave paths commented to search PATH, the data root's bin/ folder, then beside AniDL.
+# Relative paths start from the data root. Include .exe for explicit paths on Windows.
+# ffmpeg: 'bin/ffmpeg'
+# mkvmerge: 'bin/mkvmerge'
+# mp4decrypt: 'bin/mp4decrypt'
+# shaka: 'bin/shaka-packager'
+# aria2c: 'bin/aria2c'
+# Use an empty string to disable aria2c and use the built-in downloader.
+# aria2c: ""

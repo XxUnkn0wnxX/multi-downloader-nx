@@ -12,15 +12,19 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyReleaseDocs } = requireTs('../modules/module.archive-docs.ts', import.meta.url);
 const { copyBundledFonts } = requireTs('../modules/module.archive-fonts.ts', import.meta.url);
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-archive-staging-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-developer-profile-'));
 
 try {
 	fs.copyFileSync(path.join(root, '.gitignore'), path.join(fixture, '.gitignore'));
 	fs.copyFileSync(path.join(root, 'tsc.ts'), path.join(fixture, 'tsc.ts'));
 	fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', 'ignore')), path.join(fixture, 'node_modules', 'ignore'), { recursive: true });
 	fs.mkdirSync(path.join(fixture, 'modules'), { recursive: true });
-	for (const module of ['module.archive-docs.ts', 'module.archive-fonts.ts', 'module.fontsData.ts']) {
+	for (const module of ['module.archive-docs.ts', 'module.archive-fonts.ts', 'module.fontsData.ts', 'module.user-config.ts', 'module.data-archive.ts']) {
 		fs.copyFileSync(path.join(root, 'modules', module), path.join(fixture, 'modules', module));
 	}
+	fs.mkdirSync(path.join(fixture, 'config-defaults'), { recursive: true });
+	fs.cpSync(path.join(root, 'config-defaults'), path.join(fixture, 'config-defaults'), { recursive: true });
+	fs.copyFileSync(path.join(root, 'modules', 'powershell-here.bat'), path.join(fixture, 'modules', 'powershell-here.bat'));
 	const sourceFonts = path.join(fixture, 'fonts');
 	const expectedFonts = fs
 		.readFileSync(path.join(fixture, '.gitignore'), 'utf8')
@@ -79,18 +83,26 @@ try {
 	fs.mkdirSync(bin);
 	if (process.platform === 'win32') {
 		fs.writeFileSync(path.join(bin, 'npx.cmd'), '@exit /b 0\r\n');
+		fs.writeFileSync(path.join(bin, 'pnpm.cmd'), '@exit /b 0\r\n');
 	} else {
-		const fakeNpx = path.join(bin, 'npx');
-		fs.writeFileSync(fakeNpx, '#!/usr/bin/env node\nprocess.exit(0);\n');
-		fs.chmodSync(fakeNpx, 0o755);
+		for (const command of ['npx', 'pnpm']) fs.writeFileSync(path.join(bin, command), '#!/usr/bin/env node\nprocess.exit(0);\n', { mode: 0o755 });
 	}
+	fs.writeFileSync(
+		path.join(fixture, 'modules', 'module.crunchy-phone-runtime.ts'),
+		'export async function stagePhoneRuntimeArchive(dir) { const fs = await import("node:fs"); fs.writeFileSync(dir + "/electron-fixture.zip", "test"); }\n'
+	);
 
 	const cli = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-	execFileSync(process.execPath, [cli, path.join(fixture, 'tsc.ts'), 'test', 'false'], {
-		cwd: fixture,
-		stdio: 'pipe',
-		env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }
-	});
+	const stage = (...args) =>
+		execFileSync(process.execPath, [cli, path.join(fixture, 'tsc.ts'), ...args], {
+			cwd: fixture,
+			stdio: 'pipe',
+			env: { ...process.env, CI: 'false', HOME: home, USERPROFILE: home, APPDATA: home, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }
+		});
+	const profile = path.join(home, process.platform === 'win32' ? 'AniDL' : '.AniDL');
+	const developerLink = path.join(fixture, 'lib', '.anidl');
+	stage('test', 'false');
+	assert.equal(fs.existsSync(profile), false, 'test staging does not initialize a user profile');
 
 	const publicFiles = new Set(['docs/nested/guide.md', 'docs/nested/reference.bin', 'docs/nested/asset.svg', 'widevine/README.md', 'widevine/guide.md']);
 	for (const [relative, contents] of files) {
@@ -100,8 +112,21 @@ try {
 	}
 	for (const relative of links) assert.equal(fs.lstatSync(path.join(fixture, 'lib', relative), { throwIfNoEntry: false }), undefined, relative);
 
-	const stagedFonts = path.join(fixture, 'lib', 'fonts');
-	assert.deepEqual(fs.readdirSync(stagedFonts).sort(), expectedFonts);
+	const stagedFonts = path.join(fixture, 'lib', 'config-defaults', 'fonts');
+	for (const folder of ['bin', 'instances', 'logs', 'playready', 'videos', 'widevine']) {
+		assert.deepEqual(fs.readdirSync(path.join(fixture, 'lib', 'config-defaults', folder)), ['.keep']);
+	}
+	const binaryTemplate = fs.readFileSync(path.join(fixture, 'lib', 'config-defaults', 'config', 'bin-path.yml'), 'utf8');
+	assert.match(binaryTemplate, /^# ffmpeg:/m);
+	assert.doesNotMatch(binaryTemplate, /^[^#\s]/m);
+	assert.deepEqual(
+		fs
+			.readdirSync(stagedFonts)
+			.filter((name) => name !== '.keep')
+			.sort(),
+		expectedFonts
+	);
+	assert.deepEqual(fs.readdirSync(path.join(fixture, 'lib', 'fonts')).sort(), ['DejaVu-LICENSE.txt', 'OFL.txt', 'README.md']);
 	for (const filename of expectedFonts) assert.deepEqual(fs.readFileSync(path.join(stagedFonts, filename)), fs.readFileSync(path.join(sourceFonts, filename)));
 
 	// Exercise final packaging with unfiltered inputs, including files introduced after staging.
@@ -121,6 +146,21 @@ try {
 	for (const relative of [...links, ...Array.from(files.keys()).filter((file) => /\.(?:wvd|cert|pem)$/i.test(file))]) {
 		assert.equal(fs.lstatSync(path.join(bundle, relative), { throwIfNoEntry: false }), undefined, relative);
 	}
+	stage('false', 'false', '--skip-signin-runtime');
+	assert.equal(fs.existsSync(profile), false, 'package staging does not initialize a user profile');
+	assert.equal(fs.existsSync(developerLink), false);
+	stage('false', 'false');
+	assert.equal(fs.realpathSync(developerLink), fs.realpathSync(profile));
+	assert.deepEqual(fs.readdirSync(profile).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
+	assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), []);
+	assert.deepEqual(fs.readdirSync(path.join(profile, 'playready')), []);
+	assert(fs.existsSync(path.join(fixture, 'lib', 'electron-fixture.zip')));
+	assert.equal(fs.existsSync(path.join(profile, 'electron-fixture.zip')), false);
+	const ownConfig = path.join(profile, 'config', 'cli-defaults.yml');
+	fs.writeFileSync(ownConfig, 'global:\n  q: 3\n');
+	stage('false', 'false');
+	assert.equal(fs.realpathSync(developerLink), fs.realpathSync(profile));
+	assert.equal(fs.readFileSync(ownConfig, 'utf8'), 'global:\n  q: 3\n');
 	if (fs.lstatSync(path.join(fixture, links[0]), { throwIfNoEntry: false })?.isSymbolicLink()) {
 		fs.renameSync(path.join(fixture, 'docs'), path.join(fixture, 'original-docs'));
 		fs.symlinkSync(path.join(fixture, 'original-docs'), path.join(fixture, 'docs'), 'junction');
@@ -128,6 +168,7 @@ try {
 	}
 } finally {
 	fs.rmSync(fixture, { recursive: true, force: true });
+	fs.rmSync(home, { recursive: true, force: true });
 }
 
 process.stdout.write('Archive staging fixtures passed.\n');

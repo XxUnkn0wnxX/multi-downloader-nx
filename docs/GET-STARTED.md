@@ -56,26 +56,14 @@ Before downloading your first video, install the tools for your operating system
 | [MKVToolNix](https://mkvtoolnix.download/downloads.html) | Choose Windows, macOS or your Linux distribution. The included `mkvmerge` program combines tracks into an MKV file. If you already have FFmpeg, AniDL can use that for MKV too. |
 | [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | For Widevine or PlayReady streams, open **Assets** and choose the `packager-` file for your platform (`win`, `linux` or `osx`) and processor (`x64` or `arm64`). Rename it to `shaka-packager.exe` on Windows or `shaka-packager` on Linux and macOS. |
 
-**Where do the files go?** Extract the downloads and put the executables beside AniDL. If the FFmpeg archive has a `bin` folder, the `ffmpeg` executable is inside. Your Windows folder should look like this.
+**Where do the tools go?** AniDL checks your system’s `PATH` first, then `bin/` under your [AniDL data root](#configuration-folder), then beside the executable. All binary paths in the shipped `bin-path.yml` are commented out so automatic detection works out of the box. Put FFmpeg and MKVToolNix in the folder with their dependencies if they need DLLs or other libraries.
 
-```text
-AniDL/
-├── aniDL.exe
-├── ffmpeg.exe
-├── mkvmerge.exe
-├── shaka-packager.exe
-└── config-defaults/
-    └── bin-path.yml
-```
-
-On Linux and macOS, the layout is the same with the filenames `aniDL`, `ffmpeg`, `mkvmerge` and `shaka-packager`. A downloaded binary needs permission to run. For example, run `chmod +x ./shaka-packager` in the AniDL folder after renaming it. If a tool comes with DLLs or other libraries, keep its package together. You can point AniDL to the executable in that folder using the examples below.
-
-**Do I need to set paths?** With the filenames above, the packaged CLI checks its own folder first. It then looks for each missing tool on your system’s `PATH`. If `ffmpeg -version` or `mkvmerge --version` works from another folder in a new terminal, you can leave that tool where it is.
+Use `ffmpeg.exe`, `mkvmerge.exe` and `shaka-packager.exe` on Windows. On Linux and macOS, use `ffmpeg`, `mkvmerge` and `shaka-packager`. A downloaded binary needs permission to run. For example, use `chmod +x shaka-packager` in the folder where you placed it.
 
 <details>
 <summary>My tools are in another folder or have different names</summary>
 
-Open `bin-path.yml` in your [configuration folder](#configuration-folder). Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the folder containing AniDL. Here are two common examples.
+Open `bin-path.yml` in your [configuration folder](#configuration-folder). Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the AniDL data root. Here are two common examples.
 
 | Example | Entry in `bin-path.yml` |
 | --- | --- |
@@ -101,7 +89,7 @@ If a compatible aria2c is installed, AniDL automatically uses it for eligible Cr
 | Linux (Debian or Ubuntu) | `sudo apt install aria2` | [APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/) |
 | Linux (Fedora) | `sudo dnf install aria2` | [DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) |
 
-AniDL looks beside the CLI and on `PATH`. For a custom path, set `aria2c` in `bin-path.yml`, or in `bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
+aria2c follows the same lookup order as the other tools. For a custom path, set `aria2c` in `bin-path.yml`, or in `bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
 
 </details>
 
@@ -302,24 +290,26 @@ A valid saved login is reused across episodes and dubs. For playback capacity an
 
 ## CDM files
 
-For Widevine or PlayReady streams, place your device files in `widevine/` or `playready/` beside AniDL. The [CDM setup guide](../widevine/README.md) lists the accepted formats and filenames. In the extracted archive, open [`widevine/README.md`](../widevine/README.md).
+For Widevine or PlayReady streams, place your device files in `widevine/` or `playready/` under the [AniDL data root](#configuration-folder). The [CDM setup guide](../widevine/README.md) lists the accepted formats and filenames. In the extracted archive, open [`widevine/README.md`](../widevine/README.md).
 
 ## Set defaults and output paths
 
 ### Configuration folder
 
-AniDL stores settings, sign-ins and the download archive in `~/.AniDL/` on macOS and Linux, or `%APPDATA%\AniDL\` on Windows. On first use it creates the folder and fills in the shipped `cli-defaults.yml`, `bin-path.yml`, `dir-path.yml` and `gui.yml`. Later starts fill in any missing defaults and preserve existing files.
+The AniDL data root is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. The packaged app reads `anidl-data.zip` only when the selected root is missing or completely empty. An empty device folder is enough to protect an existing root from extraction. AniDL uses built-in defaults for settings files missing from an existing root. Settings, sign-ins and the download archive live under `config/`. The same root holds `widevine/`, `playready/`, `fonts/`, `videos/`, `logs/`, `instances/` and `bin/`. Keep this root when updating AniDL. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
-To reuse an older installation’s settings, copy the files you want from its `config/` folder into the new configuration folder, or use a symbolic link to the old folder. AniDL leaves the old folder in place. Keep a copy of any settings or sign-ins you already saved in the new folder before importing older files. Downloads, tools, fonts and CDM files still use their existing locations.
+AniDL creates missing directories before writing its data, including each service’s log directory. This also applies when `--dir` selects a different root.
 
-Use `--configdir` or `--config` to select any configuration folder for one CLI command. The folder can have any name. You can place the override before or after the service and other options, or use it with general help. Keep it separate from other options and their values. Quote paths with spaces. Relative paths start from your current directory. You can use environment variables in the path, including a literal `$HOME`, `${HOME}` or `%APPDATA%`. The override is a CLI option and does not belong in YAML.
+To reuse an older profile, copy or link its settings and sign-ins into `config/` under the data root. Use the matching subfolders for your downloads, fonts and device files. If a previous build stored settings directly in `~/.AniDL/` or `%APPDATA%\AniDL\`, place those files in the new `config/` subfolder. Keep a backup before replacing any files. The desktop sign-in helper files, Electron archive and extracted runtime stay beside the executable.
+
+Use `--dir` to select the root for one CLI command. The folder can have any name. Point the option at the parent of `config/` and the other data folders. Put `--dir` before or after the service and other options, or use it with general help. Relative paths start from your current directory. Quote paths with spaces. Environment references such as `$HOME`, `${HOME}` and `%APPDATA%` also work.
 
 ```sh
-./aniDL --service hidive --config "$HOME/streaming-profiles/hidive" --help
+./aniDL --service hidive --dir "$HOME/streaming-profiles/hidive" --help
 ```
 
 ```powershell
-.\aniDL.exe --service crunchy --configdir "$env:APPDATA\My Anime Profile" --help
+.\aniDL.exe --service crunchy --dir "$env:APPDATA\My Anime Profile" --help
 ```
 
 ### CLI defaults
@@ -355,14 +345,14 @@ A file with any of the four groups already defined as a YAML mapping is treated 
 
 ### Set output paths
 
-To change where AniDL writes downloads, edit `content` in `dir-path.yml` in the configuration folder. If you already use `dir-path.user.yml`, edit that file instead. The default is `./videos/` beside AniDL. Forward slashes work in Windows paths.
+To change where AniDL writes downloads, edit `content` in `dir-path.yml` in the configuration folder. If you already use `dir-path.user.yml`, edit that file instead. The default is `videos/` under the data root. Forward slashes work in Windows paths.
 
 ```yaml
 content: D:/Plex/Anime/
 fonts: ./fonts/
 ```
 
-From Rev8 onward, keep the bundled `fonts/` folder beside AniDL. It contains the [subtitle fonts and their licenses](../fonts/README.md).
+AniDL seeds `fonts/` under the data root with the [bundled subtitle fonts and their licenses](../fonts/README.md).
 
 **(Crunchyroll only)** When saving an MKV, AniDL checks which fonts your selected subtitles use and tries to download any missing fonts it recognizes. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](ARGUMENTS.md#--dlfonts).
 

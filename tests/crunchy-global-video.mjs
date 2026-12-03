@@ -4695,8 +4695,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		'modules/module.cfg-loader.ts',
 		{
 			'./module.log-mask': { registerLogCredentials() {} },
-			'./module.working-dir': { workingDir: '/synthetic', cfgDir: '/synthetic/config', defaultConfigDir: '/synthetic/config' },
-			'./module.user-config': { seedUserConfig() {} },
+			'./module.working-dir': { applicationDir: '/synthetic', workingDir: '/synthetic', cfgDir: '/synthetic/config', ensureDataRoot() {} },
 			'./module.crunchy-session-store': mediaDeps['./modules/module.crunchy-session-store'],
 			'./module.args': {},
 			'./module.cli-config-migration': { prepareCliDefaultsAt() {} },

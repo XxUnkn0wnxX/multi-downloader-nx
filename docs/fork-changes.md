@@ -14,7 +14,7 @@ The fork revision is set manually. CI reads it from the target manifest. The pub
 
 ### Keep configuration independent of the installation
 
-The CLI and GUI share `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Seed missing settings from the packaged `config-defaults/` templates. The installation’s old `config/` is left in place for manual copying or linking. Store provider sessions, auth state, rate limits, update cache and archive in the active configuration folder. The CLI-only `--configdir` or `--config` override accepts environment references and changes the configuration folder for that command. Relative media, binary and font paths still resolve from the existing working directory. [Configuration folder](GET-STARTED.md#configuration-folder)
+The CLI and GUI share `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. The CLI-only `--dir` option selects the whole data root. Keep configuration and provider state in `config/`, and use separate folders for device files, fonts, videos, logs and optional binary tools. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. Developer builds seed from `lib/config-defaults/` and link `lib/.anidl` to the persistent root. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
 
 ### Disable manual update requests on the fork
 
@@ -51,7 +51,7 @@ An upstream replacement must retain these exclusions and intended exceptions; ve
 - Match normalized repository-relative paths and mark directories with a trailing slash so directory-only rules work.
 - Exclude the complete root `tools/` tree from the application copy, including tracked maintenance source and its local work. Preserve similarly named application paths outside that directory.
 - Ship the guides and screenshots under `docs/`. The packaged `widevine/` folder includes the [CDM setup guide](../widevine/README.md) and any other public Markdown guides directly inside that folder. Hidden files, subfolders and symbolic links in `widevine/` are skipped. CLI release archives exclude `.wvd`, `.cert` and `.pem` files, including mixed-case extensions. The packaged `playready/` folder is empty.
-- Stage the [bundled subtitle fonts and license notices](../fonts/README.md) in `lib/fonts/` and ship the same set in the archive's `fonts/` folder. Keep the normal build copy exclusion and use the explicit bundled list to exclude additional local files. The muxer uses the configured fonts directory and attaches the available fonts referenced by the selected subtitles.
+- Stage the [bundled subtitle fonts and license notices](../fonts/README.md) in `lib/config-defaults/fonts/` and ship the same assets inside `anidl-data.zip`. Keep the public font guide beside the executable. Use the explicit bundled list to exclude additional local files. The muxer uses the active data root’s `fonts/` or the configured override.
 - Preserve the explicit GUI bundle copy. Keep required runtime defaults and the root package/workspace configuration available to the generated application.
 
 The current filter reads the root `.gitignore`; it does not load nested ignore files, global Git excludes, or `.git/info/exclude`. Private build exclusions must therefore be covered by the root file or the existing build filter.

@@ -35,13 +35,47 @@ function patchDisposableHelper(file, phoneSentinel, webSentinel) {
 	fs.writeFileSync(file, source.replace(load, replacement), 'utf8');
 }
 
-function runCli(exe, cwd, device, trace) {
-	console.log(`Progress: running aniDL.exe --service crunchy --device ${device} --debug from a separate working directory.`);
+function packagedEnvironment(appData) {
 	const keys = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'COMSPEC', 'PATHEXT'];
-	const env = Object.fromEntries(keys.filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
+	return { ...Object.fromEntries(keys.filter((key) => process.env[key]).map((key) => [key, process.env[key]])), APPDATA: appData };
+}
+
+function checkDataLayout(exe, cwd, appData) {
+	const seedZip = path.join(path.dirname(exe), 'anidl-data.zip');
+	const run = (args) => {
+		const child = spawnSync(exe, args, { cwd, env: packagedEnvironment(appData), timeout: 30_000, encoding: 'utf8', windowsHide: true });
+		assert(!child.error && child.status === 0, `Packaged data initialization failed. ${child.error || child.stderr || child.stdout}`);
+	};
+	const profile = path.join(appData, 'AniDL');
+	fs.mkdirSync(profile, { recursive: true });
+	run(['--service', 'crunchy', '--help']);
+	for (const name of ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']) {
+		assert(fs.statSync(path.join(profile, name)).isDirectory(), `Missing data directory ${name}.`);
+	}
+	const binaryConfig = fs.readFileSync(path.join(profile, 'config', 'bin-path.yml'), 'utf8');
+	assert(/^# ffmpeg:/m.test(binaryConfig) && !/^[^#\s]/m.test(binaryConfig), 'Packaged binary discovery must be automatic.');
+	assert(fs.existsSync(path.join(profile, 'fonts', 'Rubik-Regular.ttf')), 'Missing bundled font in the data folder.');
+	assert(!fs.readdirSync(path.join(profile, 'widevine')).length, 'Fresh profiles must leave device setup to the user.');
+	const existing = path.join(cwd, 'existing profile');
+	fs.mkdirSync(path.join(existing, 'widevine'), { recursive: true });
+	const backup = seedZip + '.orig';
+	fs.renameSync(seedZip, backup);
+	try {
+		fs.writeFileSync(seedZip, 'invalid archive');
+		run(['--dir', existing, '--help']);
+		assert(!fs.readdirSync(path.join(existing, 'config')).length, 'An existing profile unpacked starter settings.');
+	} finally {
+		fs.rmSync(seedZip, { force: true });
+		fs.renameSync(backup, seedZip);
+	}
+	console.log('PASS: Windows package initialized an empty data root and skipped the ZIP for an existing root.');
+}
+
+function runCli(exe, cwd, device, trace, appData) {
+	console.log(`Progress: running aniDL.exe --service crunchy --device ${device} --debug from a separate working directory.`);
 	const child = spawnSync(exe, ['--service', 'crunchy', '--device', device, '--debug'], {
 		cwd,
-		env: { ...env, ANIDL_CRUNCHY_PHONE_TRACE: trace },
+		env: { ...packagedEnvironment(appData), ANIDL_CRUNCHY_PHONE_TRACE: trace },
 		timeout: 90_000,
 		encoding: 'utf8',
 		windowsHide: true,
@@ -124,9 +158,11 @@ function main() {
 	patchDisposableHelper(helper, phoneSentinel, webSentinel);
 	const cwd = path.join(temp, 'different working directory');
 	fs.mkdirSync(cwd);
+	const appData = path.join(temp, 'AppData');
+	checkDataLayout(exe, cwd, appData);
 	checkPowerShellLauncher(root, cwd);
 	fs.writeFileSync(trace, '');
-	const phoneChild = runCli(exe, cwd, 'android', trace);
+	const phoneChild = runCli(exe, cwd, 'android', trace, appData);
 	const phoneEvents = readEvents(trace);
 	assert(!phoneChild.error, `Android CLI process failed (${phoneChild.error?.code || 'unknown'}); helper trace: ${phoneEvents.join(', ') || 'none'}.`);
 	assert(
@@ -157,7 +193,7 @@ function main() {
 	assert(!process.env.LOCALAPPDATA || !fs.existsSync(path.join(process.env.LOCALAPPDATA, 'AniDL', 'phone-signin')), 'Legacy per-user runtime extraction was used.');
 	console.log(`Progress: Android callback was rejected before token exchange; child output reached CLI (exit ${phoneChild.status}).`);
 	fs.writeFileSync(trace, '');
-	const webChild = runCli(exe, cwd, 'web', trace);
+	const webChild = runCli(exe, cwd, 'web', trace, appData);
 	const webEvents = readEvents(trace);
 	assert(!webChild.error, `Web CLI process failed (${webChild.error?.code || 'unknown'}); helper trace: ${webEvents.join(', ') || 'none'}.`);
 	assert(webChild.status === 1, `Expected web cancellation to fail with exit 1; got ${webChild.status ?? 'unknown'}; helper trace: ${webEvents.join(', ') || 'none'}.`);

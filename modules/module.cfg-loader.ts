@@ -1,5 +1,4 @@
-import { cfgDir, defaultConfigDir, workingDir } from './module.working-dir';
-import { seedUserConfig } from './module.user-config';
+import { applicationDir, cfgDir, ensureDataRoot, workingDir } from './module.working-dir';
 import path from 'path';
 import yaml from 'yaml';
 import fs from 'fs';
@@ -22,6 +21,7 @@ import {
 } from './module.crunchy-session-store';
 
 export { workingDir };
+export { ensureDataRoot as ensureConfig };
 
 let useSavedProviderSessions = true;
 
@@ -46,15 +46,6 @@ const tokenFile = {
 	hd: path.join(cfgDir, 'hd_token'),
 	hdNew: path.join(cfgDir, 'hd_new_token'),
 	adn: path.join(cfgDir, 'adn_token')
-};
-
-export const ensureConfig = () => {
-	try {
-		seedUserConfig(defaultConfigDir, cfgDir);
-	} catch (error) {
-		console.error(`Could not prepare the AniDL config directory at ${cfgDir}. Check permissions and the shipped config templates.`);
-		throw error;
-	}
 };
 
 const loadYamlCfgFile = <T extends Record<string, any>>(file: string, isSess?: boolean): T => {
@@ -109,7 +100,7 @@ export type ConfigObject = {
 };
 
 export const prepareCliDefaults = (): void => {
-	ensureConfig();
+	ensureDataRoot();
 	// Load lazily so unrelated config readers do not initialize CLI defaults.
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const { prepareCliDefaultsAt } = require('./module.cli-config-migration') as typeof import('./module.cli-config-migration');
@@ -137,7 +128,7 @@ const loadCfg = (readOnly = false): ConfigObject => {
 			config: string;
 		}>(dirCfgFile),
 		cli,
-		gui: loadYamlCfgFile<GUIConfig>(guiCfgFile) ?? { port: 3000 }
+		gui: Object.assign({ port: 3000 }, loadYamlCfgFile<GUIConfig>(guiCfgFile))
 	};
 	const defaultDirs = {
 		fonts: '${wdir}/fonts/',
@@ -175,37 +166,29 @@ const loadCfg = (readOnly = false): ConfigObject => {
 };
 
 const loadBinCfg = async () => {
-	ensureConfig();
+	ensureDataRoot();
 	const binCfg = loadYamlCfgFile<ConfigObject['bin']>(binCfgFile) ?? {};
-	// binaries
+	const extension = process.platform === 'win32' ? '.exe' : '';
 	const defaultBin = {
-		ffmpeg: 'ffmpeg',
-		mkvmerge: 'mkvmerge',
-		mp4decrypt: 'mp4decrypt',
-		aria2c: process.platform === 'win32' ? 'aria2c.exe' : 'aria2c',
-		shaka: 'shaka-packager'
+		ffmpeg: `ffmpeg${extension}`,
+		mkvmerge: `mkvmerge${extension}`,
+		mp4decrypt: `mp4decrypt${extension}`,
+		aria2c: `aria2c${extension}`,
+		shaka: `shaka-packager${extension}`
 	};
-	const keys = Object.keys(defaultBin) as (keyof typeof defaultBin)[];
-	for (const dir of keys) {
-		if (binCfg[dir] === '') {
-			binCfg[dir] = undefined;
-			continue;
+	for (const key of Object.keys(defaultBin) as (keyof typeof defaultBin)[]) {
+		const configured = binCfg[key];
+		binCfg[key] = undefined;
+		if (configured === '') continue;
+		const name = defaultBin[key];
+		const candidates = [name, path.join(workingDir, 'bin', name), path.join(applicationDir, name)];
+		if (typeof configured === 'string') {
+			const filename = configured.replace(/^\$\{wdir\}[/\\]?/, '');
+			candidates.unshift(...(path.isAbsolute(filename) ? [filename] : [path.join(workingDir, filename), path.join(applicationDir, filename)]));
 		}
-		if (!Object.prototype.hasOwnProperty.call(binCfg, dir) || typeof binCfg[dir] != 'string') {
-			binCfg[dir] = defaultBin[dir];
-		}
-		if ((binCfg[dir] as string).match(/^\${wdir}/)) {
-			binCfg[dir] = (binCfg[dir] as string).replace(/^\${wdir}/, '');
-			binCfg[dir] = path.join(workingDir, binCfg[dir] as string);
-		}
-		if (!path.isAbsolute(binCfg[dir] as string)) {
-			binCfg[dir] = path.join(workingDir, binCfg[dir] as string);
-		}
-		binCfg[dir] = await lookpath(binCfg[dir] as string);
-		binCfg[dir] = binCfg[dir] ? binCfg[dir] : undefined;
-		if (!binCfg[dir]) {
-			const binFile = await lookpath(path.basename(defaultBin[dir]));
-			binCfg[dir] = binFile ? binFile : binCfg[dir];
+		for (const candidate of new Set(candidates)) {
+			binCfg[key] = (await lookpath(candidate)) || undefined;
+			if (binCfg[key]) break;
 		}
 	}
 	return binCfg;

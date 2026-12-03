@@ -2,7 +2,8 @@ import { ChildProcess, exec } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import ignoreFactory from 'ignore';
-import { copyBundledFonts } from './modules/module.archive-fonts';
+import { copyBundledFonts, copyFontGuides } from './modules/module.archive-fonts';
+import { seedUserData, userDataDir } from './modules/module.user-config';
 import { copyWidevineGuides, isPublicDocEntry, privateDeviceFile } from './modules/module.archive-docs';
 
 const argv = process.argv.slice(2);
@@ -10,6 +11,7 @@ let buildIgnore: string[] = [];
 
 const isTest = argv.length > 0 && argv[0] === 'test';
 const isGUI = !(argv.length > 1 && argv[1] === 'false');
+const isPackaging = argv.includes('--skip-signin-runtime') || argv.includes('--package');
 
 if (!isTest) buildIgnore = ['*/\\.env', './config/setup.json'];
 
@@ -110,7 +112,10 @@ export { ignore };
 		}
 	});
 
-	copyBundledFonts(path.join(__dirname, 'fonts'), path.join(__dirname, 'lib', 'fonts'));
+	const fontSource = path.join(__dirname, 'fonts');
+	const fontGuides = path.join(__dirname, 'lib', 'fonts');
+	copyBundledFonts(fontSource, path.join(__dirname, 'lib', 'config-defaults', 'fonts'));
+	copyFontGuides(fontSource, fontGuides);
 	copyWidevineGuides(path.join(__dirname, 'widevine'), path.join(__dirname, 'lib', 'widevine'));
 
 	process.stdout.write('✓\nInstalling dependencies... ');
@@ -122,9 +127,17 @@ export { ignore };
 	}
 
 	process.stdout.write('✓\n');
-	if (!isTest && !isGUI && !argv.includes('--skip-signin-runtime')) {
+	if (!isTest && !isGUI && !isPackaging) {
 		const { stagePhoneRuntimeArchive } = await import('./modules/module.crunchy-phone-runtime');
 		await stagePhoneRuntimeArchive(path.join(__dirname, 'lib'));
+	}
+	if (process.platform === 'win32') {
+		fs.copyFileSync(path.join(__dirname, 'modules', 'powershell-here.bat'), path.join(__dirname, 'lib', 'powershell-here.bat'));
+	}
+	if (!isTest && !isPackaging && !/^(?:true|1)$/i.test(process.env.CI ?? '')) {
+		const dataRoot = userDataDir();
+		seedUserData(dataRoot, path.join(__dirname, 'lib', 'config-defaults'));
+		fs.symlinkSync(dataRoot, path.join(__dirname, 'lib', '.anidl'), process.platform === 'win32' ? 'junction' : 'dir');
 	}
 })();
 
@@ -143,7 +156,8 @@ function readDir(dir: string): {
 	itemLoop: for (const item of content) {
 		if (privateDeviceFile.test(item)) continue;
 		const itemPath = path.join(dir, item);
-		if (itemPath === oldConfigPath || itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep)) continue itemLoop;
+		if ((dir === __dirname && item.toLowerCase() === '.anidl') || itemPath === oldConfigPath || itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep))
+			continue itemLoop;
 		for (const ignoreItem of ignore) {
 			if (ignoreItem.test(itemPath)) continue itemLoop;
 		}

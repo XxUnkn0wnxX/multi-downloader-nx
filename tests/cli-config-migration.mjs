@@ -69,8 +69,7 @@ try {
 	fs.writeFileSync(user, userOriginal, { mode: 0o600 });
 	const args = { legacyConfigDestination: destination };
 	const loader = compile('modules/module.cfg-loader.ts', {
-		'./module.user-config': { seedUserConfig() {} },
-		'./module.working-dir': { workingDir: work, cfgDir: path.join(work, 'config'), defaultConfigDir: path.join(work, 'config') },
+		'./module.working-dir': { applicationDir: work, workingDir: work, cfgDir: path.join(work, 'config'), ensureDataRoot() {} },
 		'./module.log-mask': { registerLogCredentials() {} },
 		'./log': { console: output },
 		'./module.crunchy-session-store': { acquireOwnerLock: acquireLock, releaseOwnerLock: releaseLock },
@@ -222,7 +221,7 @@ try {
 	const fresh = help('--help');
 	assert.equal(fresh.status, 0, fresh.output);
 	assert(!fs.existsSync(personal));
-	assert.deepEqual(fs.readFileSync(path.join(cliConfig, 'cli-defaults.yml')), fs.readFileSync(path.join(root, 'config-defaults', 'cli-defaults.yml')));
+	assert.deepEqual(fs.readFileSync(path.join(cliConfig, 'cli-defaults.yml')), fs.readFileSync(path.join(root, 'config-defaults', 'config', 'cli-defaults.yml')));
 	const old = 'q: 7\ndubLang: [eng]\nhd-vstream: web\n';
 	fs.writeFileSync(personal, old);
 	const firstHelp = help('--help');

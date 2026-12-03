@@ -118,6 +118,14 @@ guistate.json
 
 ## Local tools and device files
 bin
+!/config-defaults/bin/
+!/config-defaults/fonts/
+/config-defaults/*/*
+!/config-defaults/*/.keep
+!/config-defaults/config/bin-path.yml
+!/config-defaults/config/cli-defaults.yml
+!/config-defaults/config/dir-path.yml
+!/config-defaults/config/gui.yml
 ffmpeg
 mkvmerge
 *.exe

@@ -1,10 +1,10 @@
 # 🔤 Subtitle fonts
 
-Keep `fonts/` beside the AniDL executable when you extract the CLI archive. Rev8 includes 31 subtitle fonts. When saving an MKV, AniDL can attach the fonts it recognizes in your selected ASS subtitles so your player can use them.
+AniDL seeds its 31 bundled subtitle fonts into `fonts/` under the persistent data root on first use. When saving an MKV, AniDL can attach the fonts it recognizes in your selected ASS subtitles so your player can use them. [AniDL data root](../docs/GET-STARTED.md#configuration-folder)
 
 **(Crunchyroll only)** AniDL tries to download missing catalog fonts when saving an MKV and keeps them for the next download. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](../docs/ARGUMENTS.md#--dlfonts). HIDIVE and ADN use fonts already in your configured folder.
 
-To use another folder, set `fonts` in `config/dir-path.yml` to its absolute path. If you use `dir-path.user.yml`, edit that file instead. AniDL looks for catalog filenames such as `Rubik-Regular.ttf` in the folder you choose. Copy the bundled files there as well if you want to keep using them.
+To use another folder, set `fonts` in the data root’s `config/dir-path.yml` to its absolute path. If you use `dir-path.user.yml`, edit that file instead. AniDL looks for catalog filenames such as `Rubik-Regular.ttf` in the folder you choose. Copy the bundled files there as well if you want to keep using them.
 
 ## Included fonts and licenses
 

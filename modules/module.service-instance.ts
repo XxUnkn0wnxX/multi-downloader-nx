@@ -1,15 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { userConfigDir } from './module.working-dir';
+import { workingDir } from './module.working-dir';
 import { acquireOwnerLock, releaseOwnerLock } from './module.crunchy-session-store';
 
 /** Claim a provider for this process until process exit. */
 export function claimServiceInstance(service: string): void {
 	if (!/^[a-z0-9-]+$/.test(service)) throw new Error('Cannot claim an invalid service.');
-	let directory: string;
+	const directory = path.join(workingDir, 'instances');
 	try {
-		directory = path.join(userConfigDir(process.platform, os.userInfo().homedir), 'service-instances');
 		fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 	} catch {
 		throw new Error(`Cannot create the ${service} instance lock. Check permissions and try again.`);

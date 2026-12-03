@@ -80,7 +80,7 @@ const deps = {
 		},
 		domain: { cr_www: 'https://www.example.test', cr_playback: 'https://play.example.test' }
 	},
-	'./modules/module.cfg-loader': { workingDir: '/synthetic', loadCRSessions: () => ({ sessions: savedSessions }) },
+	'./modules/module.cfg-loader': { cfgDir: path.join('/synthetic', 'config'), loadCRSessions: () => ({ sessions: savedSessions }) },
 	'./@types/enums': { CrunchyVideoPlayStreams: { android: 'phone', androidtv: 'tv', androidtab: 'tablet', web: 'web' } },
 	'./modules/module.crunchy-cli-auth': { crunchyLoginInstruction: (command) => command },
 	'./modules/module.crunchy-phone-auth': { phoneUserAgent: (session) => session.device_user_agent, savedWebAuthProfile: () => ({ browser: 'chrome' }) },

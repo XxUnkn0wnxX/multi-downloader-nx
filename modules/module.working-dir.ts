@@ -2,6 +2,10 @@ import 'dotenv/config';
 import path from 'path';
 import os from 'node:os';
 import { args as cliOptions } from './module.args';
+import { seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
+import { dataArchiveName } from './module.data-archive';
+
+export { userDataDir };
 
 const requiredOptions = new Set(
 	cliOptions
@@ -10,7 +14,7 @@ const requiredOptions = new Set(
 		.flatMap((name) => (name ? (name.length === 1 ? [`-${name}`] : [`--${name}`, `-${name}`]) : []))
 );
 
-export function parseConfigDirArgs(argv: string[]): { args: string[]; directory?: string; error?: string } {
+export function parseDataDirArgs(argv: string[]): { args: string[]; directory?: string; error?: string } {
 	const args: string[] = [];
 	let directory: string | undefined;
 	let requiredOperand: string | undefined;
@@ -21,13 +25,13 @@ export function parseConfigDirArgs(argv: string[]): { args: string[]; directory?
 			break;
 		}
 		const flag = arg.split('=', 1)[0];
-		if (flag !== '--configdir' && flag !== '--config') {
+		if (flag !== '--dir') {
 			args.push(arg);
 			requiredOperand = !requiredOperand && requiredOptions.has(arg) ? arg : undefined;
 			continue;
 		}
 		if (requiredOperand) return { args, error: `Provide a value for ${requiredOperand} before ${flag}.` };
-		if (directory !== undefined) return { args, error: 'Use --configdir or --config once per command.' };
+		if (directory !== undefined) return { args, error: 'Use --dir once per command.' };
 		const value = arg === flag ? argv[++i] : arg.slice(flag.length + 1);
 		if (!value?.trim() || (arg === flag && value.startsWith('-')) || value.includes('\0')) return { args, error: `Use ${flag} followed by a folder path.` };
 		let missing: string | undefined;
@@ -44,18 +48,24 @@ export function parseConfigDirArgs(argv: string[]): { args: string[]; directory?
 	return { args, directory };
 }
 
-export function userConfigDir(platform = process.platform, home = os.homedir(), appData = process.env.APPDATA): string {
-	if (platform === 'win32') {
-		const roaming = appData && path.win32.isAbsolute(appData) ? appData : path.win32.join(home, 'AppData', 'Roaming');
-		return path.win32.join(roaming, 'AniDL');
-	}
-	return path.posix.join(home, '.AniDL');
-}
-
 const packaged = (process as NodeJS.Process & { pkg?: unknown }).pkg;
-const applicationDir = packaged ? path.dirname(process.execPath) : path.join(__dirname, '/..');
+export const applicationDir = packaged ? path.dirname(process.execPath) : path.join(__dirname, '/..');
 
-export const workingDir = packaged ? applicationDir : process.env.contentDirectory || applicationDir;
+const explicitDataDir = process.env.isGUI === 'true' ? undefined : parseDataDirArgs(process.argv.slice(2)).directory;
+export const workingDir = path.resolve(explicitDataDir || process.env.contentDirectory || userDataDir());
 export const defaultConfigDir = path.join(applicationDir, 'config-defaults');
-const explicitConfigDir = process.env.isGUI === 'true' ? undefined : parseConfigDirArgs(process.argv.slice(2)).directory;
-export const cfgDir = explicitConfigDir ? path.resolve(explicitConfigDir) : process.env.contentDirectory ? path.resolve(process.env.contentDirectory, 'config') : userConfigDir();
+export const cfgDir = path.join(workingDir, 'config');
+
+let ready = false;
+export function ensureDataRoot(): void {
+	if (ready) return;
+	try {
+		if (packaged) seedReleaseUserData(workingDir, path.join(applicationDir, dataArchiveName));
+		else seedUserData(workingDir, defaultConfigDir);
+		ready = true;
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		global.console.error(`Could not prepare the AniDL data folder at ${workingDir}. ${reason}`);
+		throw error;
+	}
+}

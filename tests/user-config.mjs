@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import output from 'node:console';
 import fs from 'node:fs';
@@ -7,11 +8,45 @@ import path from 'node:path';
 import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { crc32 } from 'node:zlib';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.dirname(path.dirname(script));
 const require = createRequire(import.meta.url);
 const work = process.env.ANIDL_CONFIG_FIXTURE;
+
+function storedZip(files) {
+	const entries = [];
+	const index = [];
+	let offset = 0;
+	for (const [name, data] of files) {
+		const filename = Buffer.from(name);
+		const crc = crc32(data);
+		const local = Buffer.alloc(30);
+		local.writeUInt32LE(0x04034b50);
+		local.writeUInt32LE(crc, 14);
+		local.writeUInt32LE(data.length, 18);
+		local.writeUInt32LE(data.length, 22);
+		local.writeUInt16LE(filename.length, 26);
+		entries.push(local, filename, data);
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50);
+		central.writeUInt32LE(crc, 16);
+		central.writeUInt32LE(data.length, 20);
+		central.writeUInt32LE(data.length, 24);
+		central.writeUInt16LE(filename.length, 28);
+		central.writeUInt32LE(offset, 42);
+		index.push(central, filename);
+		offset += local.length + filename.length + data.length;
+	}
+	const end = Buffer.alloc(22);
+	end.writeUInt32LE(0x06054b50);
+	end.writeUInt16LE(files.size, 8);
+	end.writeUInt16LE(files.size, 10);
+	end.writeUInt32LE(Buffer.concat(index).length, 12);
+	end.writeUInt32LE(offset, 16);
+	return Buffer.concat([...entries, ...index, end]);
+}
 
 if (work) {
 	const install = path.join(work, 'install');
@@ -19,22 +54,28 @@ if (work) {
 	process.pkg = {};
 	process.execPath = path.join(install, 'aniDL');
 	process.argv = [process.execPath, path.join(root, 'index.ts'), ...JSON.parse(process.env.ANIDL_CONFIG_FIXTURE_ARGS)];
+	const { phoneWindowPath } = await import('../modules/module.crunchy-phone-runtime.ts');
+	assert.equal(phoneWindowPath(), path.join(install, 'crunchyroll-phone-signin.cjs'));
+	assert.equal(phoneWindowPath('hidive-web'), path.join(install, 'hidive-web-signin.cjs'));
 	await import('../index.ts');
 } else {
 	require('tsx/cjs');
-	const { userConfigDir, parseConfigDirArgs } = require('../modules/module.working-dir.ts');
-	assert.equal(userConfigDir('darwin', '/Users/example'), '/Users/example/.AniDL');
-	assert.equal(userConfigDir('linux', '/home/example'), '/home/example/.AniDL');
-	assert.equal(userConfigDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
-	assert.equal(userConfigDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
-	assert.deepEqual(parseConfigDirArgs(['--service', 'hidive', '--', '--configdir']), { args: ['--service', 'hidive', '--', '--configdir'], directory: undefined });
+	const { userDataDir, parseDataDirArgs } = require('../modules/module.working-dir.ts');
+	assert.equal(userDataDir('darwin', '/Users/example'), '/Users/example/.AniDL');
+	assert.equal(userDataDir('linux', '/home/example'), '/home/example/.AniDL');
+	assert.equal(userDataDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
+	assert.equal(userDataDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
+	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--dir']), { args: ['--service', 'hidive', '--', '--dir'], directory: undefined });
 
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-user-config-'));
 	const install = path.join(directory, 'install');
-	const defaults = path.join(install, 'config-defaults');
+	const defaults = path.join(root, 'config-defaults', 'config');
 	const legacy = path.join(install, 'config');
 	const profile = path.join(directory, process.platform === 'win32' ? 'AniDL' : '.AniDL');
 	const custom = path.join(directory, 'different profile');
+	const customConfig = path.join(custom, 'config');
+	const fontFile = 'Rubik-Regular.ttf';
+	const archive = path.join(install, 'anidl-data.zip');
 	const other = path.join(directory, 'environment-override');
 	function run(args, status = 0, contentDirectory = '') {
 		const child = spawnSync(process.execPath, ['--import', pathToFileURL(require.resolve('tsx')).href, script], {
@@ -58,44 +99,108 @@ if (work) {
 		return output;
 	}
 	try {
-		fs.cpSync(path.join(root, 'config-defaults'), defaults, { recursive: true });
+		const { bundledFontFiles } = require('../modules/module.archive-fonts.ts');
+		const fontNames = bundledFontFiles.filter((name) => name !== 'README.md');
+		const starterFiles = new Map([
+			...fs
+				.readdirSync(defaults)
+				.filter((name) => name.endsWith('.yml'))
+				.map((name) => [`config/${name}`, fs.readFileSync(path.join(defaults, name))]),
+			...fontNames.map((name) => [`fonts/${name}`, Buffer.from(name)]),
+			['widevine/never-copy.wvd', Buffer.from('unlisted')],
+			['../outside.txt', Buffer.from('unlisted')]
+		]);
+		const starterZip = storedZip(starterFiles);
 		fs.mkdirSync(legacy, { recursive: true });
+		fs.writeFileSync(archive, starterZip);
 		fs.writeFileSync(path.join(legacy, 'cli-defaults.yml'), 'global:\n  q: 7\n');
 		fs.writeFileSync(path.join(legacy, 'cr_token.yml'), 'refresh_token: synthetic-legacy-token\n');
+		fs.mkdirSync(path.join(install, 'widevine'));
+		fs.writeFileSync(path.join(install, 'widevine', 'legacy-device.wvd'), 'synthetic device');
 		const invalid = path.join(directory, 'invalid-profile');
-		assert.match(run(['--config', invalid, '--configdir', custom], 1), /once per command/);
-		assert.match(run(['--configdir', '--help'], 1), /followed by a folder path/);
-		assert.match(run(['--service', 'hidive', '-e', '--configdir', invalid], 1), /Provide a value for -e before --configdir/);
-		assert.match(run(['--config=$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path', '--help'], 1), /Environment variable ANIDL_UNSET_FOR_CONFIG_FIXTURE is not set/);
+		assert.match(run(['--dir', invalid, '--dir', custom], 1), /once per command/);
+		assert.match(run(['--dir', '--help'], 1), /followed by a folder path/);
+		assert.match(run(['--service', 'hidive', '-e', '--dir', invalid], 1), /Provide a value for -e before --dir/);
+		assert.match(run(['--dir=$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path', '--help'], 1), /Environment variable ANIDL_UNSET_FOR_CONFIG_FIXTURE is not set/);
 		assert.equal(fs.existsSync(invalid), false);
 		assert.equal(fs.existsSync(profile), false);
 
-		assert.match(run(['--config', '$HOME/different profile', '--help'], 0, other), /--configdir/);
-		for (const name of fs.readdirSync(defaults)) assert.deepEqual(fs.readFileSync(path.join(custom, name)), fs.readFileSync(path.join(defaults, name)));
+		assert.match(run(['--dir', '$HOME/different profile', '--help'], 0, other), /--dir.*AniDL data root/);
+		assert.deepEqual(fs.readdirSync(custom).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
+		for (const name of fs.readdirSync(customConfig)) assert.deepEqual(fs.readFileSync(path.join(customConfig, name)), starterFiles.get(`config/${name}`));
 		assert.equal(fs.existsSync(profile), false);
-		assert.equal(fs.existsSync(other), false, 'CLI config takes precedence over contentDirectory');
-		assert.equal(fs.existsSync(path.join(custom, 'cr_token.yml')), false, 'legacy credentials are not copied');
+		assert.equal(fs.existsSync(other), false, 'CLI data root takes precedence over contentDirectory');
+		assert.equal(fs.existsSync(path.join(customConfig, 'cr_token.yml')), false, 'legacy credentials are not copied');
+		assert.deepEqual(fs.readdirSync(path.join(custom, 'widevine')), []);
+		assert.deepEqual(fs.readdirSync(path.join(custom, 'playready')), []);
+		assert.deepEqual(fs.readdirSync(path.join(custom, 'fonts')).sort(), fontNames.sort());
+		assert.deepEqual(fs.readFileSync(path.join(custom, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
+		assert.equal(fs.existsSync(path.join(directory, 'outside.txt')), false);
 
-		const local = 'global:\n  q: 4\n  configdir: misleading-config-value\n';
-		fs.writeFileSync(path.join(custom, 'cli-defaults.yml'), local);
-		fs.unlinkSync(path.join(custom, 'bin-path.yml'));
-		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '--configdir=%HOME%/different profile']);
-		assert.equal(fs.readFileSync(path.join(custom, 'cli-defaults.yml'), 'utf8'), local);
-		assert.deepEqual(fs.readFileSync(path.join(custom, 'bin-path.yml')), fs.readFileSync(path.join(defaults, 'bin-path.yml')));
-		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(custom, 'archive.json'), 'utf8')).hidive.s[0], { id: '1234', already: [] });
-		assert.equal(fs.existsSync(path.join(profile, 'cli-defaults.yml')), false);
+		const local = 'global:\n  q: 4\n  dir: misleading-config-value\n';
+		fs.writeFileSync(path.join(customConfig, 'cli-defaults.yml'), local);
+		fs.writeFileSync(path.join(custom, 'fonts', fontFile), 'custom test font');
+		fs.unlinkSync(path.join(customConfig, 'bin-path.yml'));
+		fs.renameSync(path.join(custom, 'logs'), path.join(directory, 'previous-logs'));
+		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '--dir=%HOME%/different profile']);
+		assert.match(fs.readFileSync(path.join(custom, 'logs', 'hidive', 'latest.log'), 'utf8'), /Added 1234/);
+		assert.equal(fs.readFileSync(path.join(customConfig, 'cli-defaults.yml'), 'utf8'), local);
+		assert.equal(fs.readFileSync(path.join(custom, 'fonts', fontFile), 'utf8'), 'custom test font');
+		assert.equal(fs.existsSync(path.join(customConfig, 'bin-path.yml')), false, 'a partial profile is never repaired from the release archive');
+		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(customConfig, 'archive.json'), 'utf8')).hidive.s[0], { id: '1234', already: [] });
+		assert.equal(fs.existsSync(profile), false, 'a custom root never creates or pre-populates the default root');
 		assert.equal(fs.existsSync(path.join(legacy, 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(directory, 'misleading-config-value')), false);
 
-		run(['--help']);
-		assert.deepEqual(fs.readFileSync(path.join(profile, 'cli-defaults.yml')), fs.readFileSync(path.join(defaults, 'cli-defaults.yml')));
+		fs.mkdirSync(profile);
+		assert.deepEqual(fs.readdirSync(profile), []);
+		run(['--service', 'hidive', '--addArchive', '-s', '8080', '--skipUpdate']);
+		assert.deepEqual(fs.readFileSync(path.join(profile, 'config', 'cli-defaults.yml')), fs.readFileSync(path.join(defaults, 'cli-defaults.yml')));
+		assert.deepEqual(fs.readFileSync(path.join(profile, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), []);
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'playready')), []);
 		assert.equal(fs.readFileSync(path.join(legacy, 'cr_token.yml'), 'utf8'), 'refresh_token: synthetic-legacy-token\n');
-		assert.equal(fs.existsSync(path.join(profile, 'cr_token.yml')), false);
+		assert.equal(fs.existsSync(path.join(profile, 'config', 'cr_token.yml')), false);
 		const linked = path.join(directory, 'linked-profile');
 		fs.symlinkSync(custom, linked, process.platform === 'win32' ? 'junction' : 'dir');
-		run(['--config', './linked-profile']);
+		run(['--dir', './linked-profile']);
 		assert(fs.lstatSync(linked).isSymbolicLink());
-		assert.equal(fs.readFileSync(path.join(linked, 'cli-defaults.yml'), 'utf8'), local);
+		assert.equal(fs.readFileSync(path.join(linked, 'config', 'cli-defaults.yml'), 'utf8'), local);
+
+		// A corrupt ZIP proves that neither complete nor partial profiles open it.
+		fs.writeFileSync(archive, 'damaged archive');
+		run(['--help']);
+		fs.renameSync(profile, path.join(directory, 'initialized-profile'));
+		fs.mkdirSync(path.join(profile, 'widevine'), { recursive: true });
+		run(['--help']);
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), [], 'an empty device folder is user-managed');
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'fonts')), []);
+		fs.renameSync(profile, path.join(directory, 'device-only-profile'));
+		fs.mkdirSync(profile);
+		fs.writeFileSync(path.join(profile, '.keep'), 'keep my existing data');
+		run(['--dir', profile, '--help']);
+		assert.equal(fs.readFileSync(path.join(profile, '.keep'), 'utf8'), 'keep my existing data');
+		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
+		const uninitialized = path.join(directory, 'needs-from-zip');
+		assert.match(run(['--dir', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
+		assert.equal(fs.existsSync(uninitialized), false);
+		fs.writeFileSync(archive, starterZip);
+		run(['--dir', uninitialized, '--help']);
+		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
+
+		const { seedReleaseUserData } = require('../modules/module.user-config.ts');
+		const noHardLinks = path.join(directory, 'filesystem without hard links');
+		const linkSync = fs.linkSync;
+		try {
+			fs.linkSync = () => {
+				throw Object.assign(new Error('synthetic unsupported hard link'), { code: 'ENOTSUP' });
+			};
+			seedReleaseUserData(noHardLinks, archive);
+		} finally {
+			fs.linkSync = linkSync;
+		}
+		assert.deepEqual(fs.readFileSync(path.join(noHardLinks, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}

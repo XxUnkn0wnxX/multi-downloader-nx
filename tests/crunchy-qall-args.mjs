@@ -174,7 +174,7 @@ assert.deepEqual(Array.from(qallOption.service), ['crunchy']);
 assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
-const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/cli-defaults.yml'), 'utf8'));
+const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/config/cli-defaults.yml'), 'utf8'));
 assert.equal(yamlConfig.crunchyroll.qall, false);
 assert.deepEqual(Object.keys(yamlConfig), ['global', 'crunchyroll', 'hidive', 'adn']);
 assert.deepEqual(Array.from(groupedDefaultConflicts(yamlConfig)), [], 'the shipped config starts without conflicts');
@@ -691,8 +691,7 @@ for (const old of ['--forcevideo', '--forcevid']) {
 			YAML.stringify({ ...legacy, crunchyroll: { vstream: 'android', astream: 'web' }, hidive: { vstream: 'web', astream: 'web' } })
 		);
 		const { loadCliCfg } = compile('modules/module.cfg-loader.ts', {
-			'./module.user-config': { seedUserConfig() {} },
-			'./module.working-dir': { workingDir: dir, cfgDir: path.join(dir, 'config'), defaultConfigDir: path.join(dir, 'config') },
+			'./module.working-dir': { applicationDir: dir, workingDir: dir, cfgDir: path.join(dir, 'config'), ensureDataRoot() {} },
 			'./module.cli-config-migration': compile('modules/module.cli-config-migration.ts'),
 			'./module.args': { legacyConfigDestination },
 			'./log': { console: output },
@@ -959,8 +958,8 @@ assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
-assert.match(section('--configdir', null), /`--config` \| `—`/);
-assert.match(section('--configdir', null), /\$HOME or %APPDATA%/);
+assert.match(section('--dir', null), /Select the root that contains config\//);
+assert.match(section('--dir', null), /\$HOME and %APPDATA%/);
 assert.match(section('--auth', null), /On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window/);
 const hidiveDeviceRow = section('--device', 'hidive')
 	.split('\n')

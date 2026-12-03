@@ -2342,8 +2342,7 @@ try {
 		const cfg = compile(
 			path.join(root, 'modules/module.cfg-loader.ts'),
 			(id) => {
-				if (id === './module.user-config') return { seedUserConfig() {} };
-				if (id === './module.working-dir') return { workingDir: isolated, cfgDir: path.join(isolated, 'config'), defaultConfigDir: path.join(isolated, 'config') };
+				if (id === './module.working-dir') return { applicationDir: isolated, workingDir: isolated, cfgDir: path.join(isolated, 'config'), ensureDataRoot() {} };
 				if (id === 'fs') return fileApi;
 				if (id === './module.crunchy-session-store') return integratedStore;
 				if (id === './log') return { console: fakeConsole };
@@ -4420,7 +4419,7 @@ try {
 				(id) => {
 					if (id === './modules/module.crunchy-phone-runtime') return {};
 					if (id === './modules/module.service-instance') return { claimServiceInstance: () => {} };
-					if (id === './modules/module.working-dir') return { parseConfigDirArgs: (args) => ({ args }) };
+					if (id === './modules/module.working-dir') return { parseDataDirArgs: (args) => ({ args }), ensureDataRoot() {} };
 					if (id === './modules/log') return { console: fakeConsole };
 					if (id === './package.json') return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 					if (id === './modules/module.account-display') return accountDisplay;

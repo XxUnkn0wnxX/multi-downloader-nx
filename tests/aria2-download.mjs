@@ -148,25 +148,28 @@ const download = (output, options) => new Download({ output, threads: 2, aria2c:
 const receipt = (output) => JSON.parse(fs.readFileSync(`${output}.resume`, 'utf8'));
 
 try {
+	const install = path.join(work, 'installation');
+	let tools;
 	const { loadBinCfg } = compile(
 		'module.cfg-loader.ts',
 		{
 			'./module.log-mask': { registerLogCredentials() {} },
-			'./module.working-dir': { workingDir: work },
+			'./module.working-dir': { applicationDir: install, workingDir: work, cfgDir: path.join(work, 'config'), ensureDataRoot() {} },
 			'./log': { console: output },
 			'./module.crunchy-session-store': {},
-			lookpath: { lookpath: async (candidate) => candidate }
+			lookpath: { lookpath: async (candidate) => (!tools || tools.has(candidate) ? candidate : undefined) }
 		},
 		{ process: { env: { contentDirectory: work }, platform: process.platform } }
 	);
 	const binConfig = path.join(work, 'config', 'bin-path.yml');
 	fs.mkdirSync(path.dirname(binConfig));
+	const ext = process.platform === 'win32' ? '.exe' : '';
 	const defaults = {
-		ffmpeg: path.join(work, 'ffmpeg'),
-		mkvmerge: path.join(work, 'mkvmerge'),
-		mp4decrypt: path.join(work, 'mp4decrypt'),
-		aria2c: path.join(work, process.platform === 'win32' ? 'aria2c.exe' : 'aria2c'),
-		shaka: path.join(work, 'shaka-packager')
+		ffmpeg: `ffmpeg${ext}`,
+		mkvmerge: `mkvmerge${ext}`,
+		mp4decrypt: `mp4decrypt${ext}`,
+		aria2c: `aria2c${ext}`,
+		shaka: `shaka-packager${ext}`
 	};
 	for (const source of ['{}\n', '', '# Discover all tools automatically.\n']) {
 		fs.writeFileSync(binConfig, source);
@@ -174,6 +177,17 @@ try {
 	}
 	fs.writeFileSync(binConfig, 'aria2c: ""\nshaka: "tools/custom-shaka"\n');
 	assert.deepEqual({ ...(await loadBinCfg()) }, { ...defaults, aria2c: undefined, shaka: path.join(work, 'tools', 'custom-shaka') });
+	const rootTool = path.join(work, 'bin', defaults.ffmpeg);
+	const installedTool = path.join(install, defaults.mkvmerge);
+	const rootShaka = path.join(work, 'bin', defaults.shaka);
+	tools = new Set([rootTool, installedTool, defaults.shaka, rootShaka]);
+	fs.writeFileSync(binConfig, '{}\n');
+	const resolved = await loadBinCfg();
+	assert.equal(resolved.ffmpeg, rootTool);
+	assert.equal(resolved.mkvmerge, installedTool);
+	assert.equal(resolved.shaka, defaults.shaka, 'PATH wins even with a matching tool in bin/');
+	fs.writeFileSync(binConfig, `shaka: 'bin/${defaults.shaka}'\n`);
+	assert.equal((await loadBinCfg()).shaka, rootShaka, 'an explicit configured path wins over PATH');
 
 	assert.equal(aria2.isAria2Url(uri(0)), true);
 	for (const invalid of ['file:///test', 'https://user:pass@media.example.invalid/a', `${uri(0)}\n  out=unsafe`, `${uri(0)}\t${uri(1)}`]) {

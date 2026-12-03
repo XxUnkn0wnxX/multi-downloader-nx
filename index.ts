@@ -5,21 +5,27 @@ import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
 import { cliServices, groupedDefaultConflicts } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
 import { claimServiceInstance } from './modules/module.service-instance';
-import { parseConfigDirArgs } from './modules/module.working-dir';
+import { ensureDataRoot, parseDataDirArgs } from './modules/module.working-dir';
 
 (async () => {
-	const configOption = parseConfigDirArgs(process.argv.slice(2));
-	if (configOption.error) {
-		global.console.error(configOption.error);
+	const dirOption = parseDataDirArgs(process.argv.slice(2));
+	if (dirOption.error) {
+		global.console.error(dirOption.error);
 		process.exitCode = 1;
 		return;
 	}
-	const raw = configOption.args;
-	if (configOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
+	const raw = dirOption.args;
+	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];
 	if (raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
+		try {
+			ensureDataRoot();
+		} catch {
+			process.exitCode = 1;
+			return;
+		}
 		const { prepareCliDefaults } = await import('./modules/module.cfg-loader');
 		try {
 			prepareCliDefaults();
@@ -44,6 +50,13 @@ import { parseConfigDirArgs } from './modules/module.working-dir';
 			const example = raw.length === 1 && (first === '--device' || first === '--token' || first === '--check-auth') ? first : '--help';
 			global.console.error(`${message} For example:\n  ${cliInvocation()} --service crunchy ${example}`);
 		}
+		process.exitCode = 1;
+		return;
+	}
+	try {
+		// Decide whether to unpack before the instance lock or logger writes to the root.
+		ensureDataRoot();
+	} catch {
 		process.exitCode = 1;
 		return;
 	}

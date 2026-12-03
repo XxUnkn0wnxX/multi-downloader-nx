@@ -1,6 +1,6 @@
 # 🔑 CDM setup
 
-For encrypted streams, AniDL needs device files for a content decryption module (CDM). Supply your own files. The folders below are beside the AniDL executable.
+For encrypted streams, AniDL needs device files for a content decryption module (CDM). Supply your own files in the folders below, under the selected AniDL data root. [Choose or find the data root](../docs/GET-STARTED.md#configuration-folder)
 
 | If you have… | Place these files in… |
 | --- | --- |
@@ -9,7 +9,7 @@ For encrypted streams, AniDL needs device files for a content decryption module 
 | A PlayReady `.prd` file | `playready/` |
 | A PlayReady file pair | `playready/` — both `bgroupcert.dat` and `zgpriv.dat` |
 
-AniDL supports PlayReady security levels SL2000 and SL3000.
+Both folders can contain device files. AniDL prefers a valid Widevine device and uses PlayReady when it is the only valid device available. Offline licensing requires Widevine. AniDL supports PlayReady security levels SL2000 and SL3000.
 
 ## 🔑 Widevine keys
 

@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm exec tsx index.ts --help
 ```
 
-To compile and run the CLI locally, start from the repository root. **`pnpm run prebuild-cli` deletes and recreates `lib/`.** Before rebuilding, copy any installation-local data you keep there to a persistent folder. Preserve the folder names for downloads (`videos/`), logs (`logs/`), additional fonts (`fonts/`), and any [device files](../widevine/README.md) in `widevine/` or `playready/`. If you are still using an old `lib/config/`, copy or link it to a persistent configuration folder before rebuilding.
+To compile and run the CLI locally, start from the repository root. **`pnpm run prebuild-cli` deletes and recreates `lib/`.** Keep your settings, downloads and [device files](../widevine/README.md) in the persistent data root. Before rebuilding a legacy checkout, copy any data you still keep inside `lib/` into its matching folder under that root.
 
 ```sh
 pnpm run prebuild-cli
@@ -28,14 +28,63 @@ On supported platforms, `pnpm run prebuild-cli` stages the verified Crunchyroll 
 
 For first-time sign-in on Windows, we use the built-in ZIP support in Windows PowerShell 5.0 or newer (`Expand-Archive`). macOS uses `/usr/bin/ditto`, and glibc Linux uses `unzip` from `PATH`.
 
-The compiled CLI uses the same [per-user configuration folder](GET-STARTED.md#configuration-folder) as the packaged CLI. Both seed new settings from `config-defaults/`. Set `--configdir` or `--config` for an isolated settings and sign-in profile. Set `contentDirectory` when you also want to change the source runner’s working directory for downloads and other runtime paths. With `contentDirectory`, the settings folder is its `config/` subdirectory unless you supply `--configdir`.
+### AniDL data layout
+
+`--dir` points to the root containing `config/`, `widevine/`, `playready/`, `fonts/` and the other persistent folders. The root can have any name. The default is `~/.AniDL/` on macOS and Linux and `%APPDATA%\AniDL\` on Windows. For source runners, `contentDirectory` can also supply a root. An explicit `--dir` wins.
+
+<details>
+<summary>Show the release, developer build and persistent folder trees</summary>
+
+```text
+Extracted release/
+├── aniDL or aniDL.exe
+├── anidl-data.zip              # Starter configuration, fonts and folder structure
+├── electron-v*.zip             # Desktop sign-in runtime on supported platforms
+├── electron-runtime/           # Created on first real desktop sign-in
+├── crunchyroll-phone-signin.cjs
+├── hidive-api-signin.cjs
+├── hidive-web-signin.cjs
+├── powershell-here.bat         # Windows launcher
+├── docs/
+├── fonts/                      # Font guide and licenses
+└── widevine/                   # CDM setup guide
+
+Developer lib/
+├── index.js
+├── modules/
+├── node_modules/
+├── config-defaults/            # YAML and bundled font templates
+├── electron-v*.zip             # On supported local CLI builds
+├── electron-runtime/           # Created on first real desktop sign-in
+├── *-signin.cjs
+├── powershell-here.bat         # On Windows
+└── .anidl                      # Link to the persistent OS data root
+
+AniDL data root/                # OS default or a root set with --dir
+├── config/                     # Defaults, sign-ins, cache and archive
+│   ├── cli-defaults.yml
+│   ├── bin-path.yml
+│   ├── dir-path.yml
+│   └── gui.yml
+├── widevine/                   # Your Widevine device files
+├── playready/                  # Your PlayReady device files
+├── fonts/                      # Bundled and additional subtitle fonts
+├── videos/                     # Default download destination
+├── logs/
+├── instances/                  # One active CLI process per service in this root
+└── bin/                        # Optional executable tools
+```
+
+</details>
+
+Release builds pack the starter ZIP for the target platform. The packaged app uses it when the selected root is missing or completely empty. Any entry, including a hidden file or an empty `widevine/` folder, protects the whole root from extraction. If configuration files are missing from an existing root, the app uses built-in defaults for them. The local developer build seeds the OS-default data root from `lib/config-defaults/` and recreates `lib/.anidl` as a directory link. Test builds and package staging skip this developer setup.
+
+The repository’s `config-defaults/` mirrors the data root, including `config/` for the YAML templates. Direct TypeScript runs use the templates from the checkout. Compiled developer runs use `lib/config-defaults/`. The `.keep` files preserve empty starter directories in Git, `lib/config-defaults/`, and `anidl-data.zip`. Build staging copies the public assets from the repository’s `fonts/` into the starter fonts directory. The initialized data root gets the directories without the markers. The same commented `config/bin-path.yml` ships in all layouts. Automatic tool discovery checks `PATH`, the data root’s `bin/`, then the installation folder.
 
 - **Linux and macOS** — `export contentDirectory="$HOME/anidl-data"`
 - **Windows Command Prompt** — `set "contentDirectory=%USERPROFILE%\anidl-data"`
 
-Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` in the active config folder, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use an isolated `contentDirectory` to exercise migration without modifying your own defaults. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
-
-The build stages the [bundled subtitle fonts](../fonts/README.md) in `lib/fonts/`. If you set `contentDirectory`, copy the bundled fonts into its `fonts/` subfolder, or point the `fonts` setting in its `config/dir-path.yml` at a folder containing the catalog files. If you have `dir-path.user.yml`, edit that file instead.
+Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--dir` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
 
 Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `./aniDL` in the user guides. Keep the same service and options. Platform-specific packaging commands are listed in [package.json](../package.json).
 

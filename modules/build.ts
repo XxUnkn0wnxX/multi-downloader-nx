@@ -1,14 +1,16 @@
 // build requirements
 import crypto from 'crypto';
+import console from 'node:console';
 import fs from 'fs';
 import pkg from '../package.json';
 import modulesCleanup from 'removeNPMAbsolutePaths';
-import { copyBundledFonts } from './module.archive-fonts';
+import { copyFontGuides } from './module.archive-fonts';
+import { dataArchiveName } from './module.data-archive';
+import { seedUserData, starterEmptyFolders } from './module.user-config';
 import { copyReleaseDocs } from './module.archive-docs';
 import { stagePhoneRuntimeArchive } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
-import { execSync } from 'child_process';
-import { console } from './log';
+import { execFileSync, execSync } from 'child_process';
 import esbuild from 'esbuild';
 import path from 'path';
 
@@ -85,14 +87,8 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	}
 
 	// Moving required default files/folders into build dir
-	fs.mkdirSync(`${buildDir}/config-defaults`, { recursive: true });
-	fs.mkdirSync(`${buildDir}/videos`, { recursive: true });
-	fs.mkdirSync(`${buildDir}/playready`, { recursive: true });
-	fs.copyFileSync('./config-defaults/cli-defaults.yml', `${buildDir}/config-defaults/cli-defaults.yml`);
-	fs.copyFileSync('./config-defaults/dir-path.yml', `${buildDir}/config-defaults/dir-path.yml`);
-	fs.copyFileSync('./config-defaults/gui.yml', `${buildDir}/config-defaults/gui.yml`);
 	fs.copyFileSync('./modules/powershell-here.bat', `${buildDir}/powershell-here.bat`);
-	copyBundledFonts('./fonts', `${buildDir}/fonts`);
+	copyFontGuides('./config-defaults/fonts', path.join(buildDir, 'fonts'));
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
 	copyReleaseDocs('.', buildDir);
 	if (!gui) {
@@ -106,22 +102,14 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 		fs.unlinkSync(`${buildsDir}/${buildFull}.7z`);
 	}
 
-	// Generate bin-path.yml
-	const ext = buildType.startsWith('windows') ? '.exe' : '';
-
-	const binConf = {
-		ffmpeg: `ffmpeg${ext}`,
-		mkvmerge: `mkvmerge${ext}`,
-		mp4decrypt: `mp4decrypt${ext}`,
-		shaka: `shaka-packager${ext}`
-	};
-
-	fs.writeFileSync(
-		`${buildDir}/config-defaults/bin-path.yml`,
-		Object.entries(binConf)
-			.map(([key, value]) => `${key}: '${value}'`)
-			.join('\n') + '\n'
-	);
+	const dataStaging = fs.mkdtempSync(path.join(buildsDir, '.anidl-data-'));
+	try {
+		seedUserData(dataStaging, './config-defaults');
+		for (const folder of starterEmptyFolders) fs.copyFileSync(path.join('config-defaults', folder, '.keep'), path.join(dataStaging, folder, '.keep'));
+		execFileSync('7z', ['a', '-tzip', '-mx=0', path.resolve(buildDir, dataArchiveName), '.'], { cwd: dataStaging });
+	} finally {
+		fs.rmSync(dataStaging, { recursive: true, force: true });
+	}
 
 	console.info(`[Build] Build completed`);
 
