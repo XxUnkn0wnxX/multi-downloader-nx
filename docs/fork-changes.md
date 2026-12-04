@@ -12,9 +12,9 @@ The shared formatter combines those values as `<version> (<channel>) [Rev<number
 
 The fork revision is set manually. CI reads it from the target manifest. The publisher reads the manifest at the immutable target source SHA, validates it before any release mutation, and uses one `Nightly Fork (RevN)` title for draft creation and final publication. Never use the workflow-controller checkout’s metadata for a different target. Preserve the fixed `nightly-fork` tag/URL and asset names. A package metadata change requires fresh Tests and is outside the documentation/controller-only proof-reuse exception.
 
-### Keep configuration independent of the installation
+### AniDL data roots and starter files
 
-The CLI and GUI share `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. Keep configuration and provider state in `config/`, and use separate folders for device files, fonts, videos, logs and optional binary tools. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. Developer builds seed from `lib/config-defaults/` and link `lib/.anidl` to the OS-default root. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
+Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Developer runs use `.AniDL/` beside their source or compiled entry point and seed it from loose templates. The build preserves that directory. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. Keep configuration and provider state in `config/` alongside separate device, font, video, log and tool folders. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
 
 ### Disable manual update requests on the fork
 

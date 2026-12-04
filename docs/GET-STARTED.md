@@ -190,7 +190,7 @@ Run the download command for your platform. To inspect the episode and stream ch
 
 </details>
 
-By default, AniDL writes downloads to the `videos` folder beside the application. To choose dubs, subtitles and quality, see [Crunchyroll streams and quality](#crunchyroll-streams-and-quality) and the [CLI reference](ARGUMENTS.md).
+By default, AniDL writes downloads to the `videos/` folder inside its [data root](#configuration-folder). To choose dubs, subtitles and quality, see [Crunchyroll streams and quality](#crunchyroll-streams-and-quality) and the [CLI reference](ARGUMENTS.md).
 
 ### If you signed in with one method
 
@@ -296,7 +296,7 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
-Settings, sign-ins and the download archive live in `~/.AniDL/config/` on macOS and Linux or `%APPDATA%\AniDL\config\` on Windows. The parent directory is your **AniDL data root**. It also holds device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
+Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
 On first use, a packaged release fills a missing or completely empty root from the adjacent `anidl-data.zip`. If the root already contains anything, even a hidden file or an empty folder, AniDL preserves it, creates missing directories and uses built-in values for missing settings. If first-run setup was interrupted, retry the same command to finish it.
 

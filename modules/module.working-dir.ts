@@ -3,7 +3,7 @@ import path from 'path';
 import os from 'node:os';
 import fs from 'node:fs';
 import { args as cliOptions } from './module.args';
-import { seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
+import { developerDataFolder, seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
 import { dataArchiveName } from './module.data-archive';
 
 export { userDataDir };
@@ -75,7 +75,8 @@ export const applicationDir = packaged ? path.dirname(process.execPath) : path.j
 const explicitDataDir = process.env.isGUI === 'true' ? undefined : parseDataDirArgs(process.argv.slice(2)).directory;
 const envHome = process.env.ANIDL_HOME;
 const configuredHome = !explicitDataDir && envHome?.trim() ? expandHomePath(envHome, 'ANIDL_HOME') : undefined;
-export const workingDir = path.resolve(explicitDataDir || configuredHome?.directory || process.env.contentDirectory || userDataDir());
+const override = explicitDataDir || configuredHome?.directory || process.env.contentDirectory;
+export const workingDir = path.resolve(override || (packaged ? userDataDir() : path.join(applicationDir, developerDataFolder)));
 const installedDefaults = path.join(applicationDir, 'config-defaults');
 // Plain tsc emits lib/*.js but leaves loose starter assets in the checkout.
 const checkout = path.dirname(applicationDir);
@@ -83,13 +84,28 @@ export const sourceCheckout = !packaged && path.basename(applicationDir) === 'li
 export const defaultConfigDir = sourceCheckout && !fs.existsSync(installedDefaults) ? path.join(sourceCheckout, 'config-defaults') : installedDefaults;
 export const cfgDir = path.join(workingDir, 'config');
 
+function removeLegacyDeveloperLink(directory: string): void {
+	// Earlier compiled builds linked their default to the release profile.
+	if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+	try {
+		const target = fs.readlinkSync(directory);
+		if (path.relative(path.toNamespacedPath(path.resolve(applicationDir, target)), path.toNamespacedPath(userDataDir())) === '') fs.unlinkSync(directory);
+	} catch (error) {
+		// Another startup may have replaced the old link with the developer directory.
+		if (fs.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink()) throw error;
+	}
+}
+
 let ready = false;
 export function ensureDataRoot(): void {
 	if (ready) return;
 	try {
 		if (configuredHome?.error) throw new Error(configuredHome.error);
 		if (packaged) seedReleaseUserData(workingDir, path.join(applicationDir, dataArchiveName));
-		else seedUserData(workingDir, defaultConfigDir);
+		else {
+			if (!override && __filename.endsWith('.js')) removeLegacyDeveloperLink(path.join(applicationDir, developerDataFolder.toLowerCase()));
+			seedUserData(workingDir, defaultConfigDir);
+		}
 		ready = true;
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);

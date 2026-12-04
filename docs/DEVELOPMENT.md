@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm exec tsx index.ts --help
 ```
 
-To compile and run the CLI locally, start from the repository root. **`pnpm run prebuild-cli` deletes and recreates `lib/`.** Keep your settings, downloads and [device files](../widevine/README.md) in the persistent data root. Before rebuilding a legacy checkout, copy any data you still keep inside `lib/` into its matching folder under that root.
+To compile and run the CLI locally, start from the repository root. `pnpm run prebuild-cli` replaces the generated files in `lib/` and preserves `lib/.AniDL/`. Before rebuilding an older checkout, copy any settings, downloads or [device files](../widevine/README.md) still stored elsewhere under `lib/` into the matching folders in your data root.
 
 ```sh
 pnpm run prebuild-cli
@@ -30,7 +30,13 @@ For first-time sign-in on Windows, we use the built-in ZIP support in Windows Po
 
 ### AniDL data layout
 
-At startup, the CLI resolves the first available setting in this order: `--home`, `ANIDL_HOME`, legacy `contentDirectory`, then the OS default. The GUI starts with `ANIDL_HOME`. The default is `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Keep custom data outside the checkout and generated `lib/`. [Choose a home or migrate existing files](GET-STARTED.md#configuration-folder)
+The CLI checks `--home`, then `ANIDL_HOME`, then legacy `contentDirectory`. The GUI uses the same lookup starting with `ANIDL_HOME`. With no override, the data root depends on how you launch AniDL. [Choose a home or migrate existing files](GET-STARTED.md#configuration-folder)
+
+| Launch | Default data root |
+| --- | --- |
+| Packaged release | `~/.AniDL/` on macOS and Linux, or `%APPDATA%\AniDL\` on Windows |
+| `pnpm exec tsx index.ts` | `.AniDL/` beside `index.ts` |
+| `node lib/index.js` | `lib/.AniDL/` beside the compiled entry point |
 
 <details>
 <summary>Show the release, developer build and persistent folder trees</summary>
@@ -58,9 +64,9 @@ Developer lib/
 ├── electron-runtime/           # Created on first real desktop sign-in
 ├── *-signin.cjs
 ├── powershell-here.bat         # On Windows
-└── .anidl                      # Link to the persistent OS data root
+└── .AniDL/                     # Local developer data, initialized at startup
 
-AniDL data root/                # OS default or a root set with --home
+AniDL data root/                # Launch-specific default or override
 ├── config/                     # Defaults, sign-ins, cache and archive
 │   ├── cli-defaults.yml
 │   ├── bin-path.yml
@@ -77,9 +83,9 @@ AniDL data root/                # OS default or a root set with --home
 
 </details>
 
-The packaged app seeds only a missing or completely empty root from the adjacent ZIP. Direct TypeScript runs fill missing settings from the checkout’s `config-defaults/config/` and fonts from `fonts/`. Compiled runs use `lib/config-defaults/`. If you ran plain `pnpm exec tsc`, the generated CLI uses the checkout’s starters until you stage `lib/` with `pnpm run prebuild-cli`. Both developer layouts preserve existing files. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
+Release packaging bundles the starter settings and fonts in `anidl-data.zip`. The executable extracts them into a missing or completely empty data root. A compiled checkout fills missing files directly from `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
-A local developer build also prepares the OS-default root and links `lib/.anidl` to it. An override changes where the program reads and writes for that run. It leaves the build-time link pointing at the OS default. Test builds, CI and package staging skip link creation.
+If an older compiled build linked its default to the OS data folder, its first launch with the new layout replaces that link with a local directory. Existing settings and sign-ins stay in the OS profile. To use them, pass that profile’s path with `--home` for one CLI command or set `ANIDL_HOME` for the CLI and GUI.
 
 Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--home` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
 

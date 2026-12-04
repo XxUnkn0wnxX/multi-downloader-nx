@@ -16,7 +16,7 @@ if (directory) {
 	// Keep the real account's AniDL state out of the fixture.
 	os.homedir = () => directory;
 	if (process.platform === 'win32') process.env.APPDATA = directory;
-	process.env.ANIDL_HOME = sharedData ?? '';
+	process.env.ANIDL_HOME = sharedData ?? path.join(directory, '.AniDL');
 	if (sharedData) {
 		process.env.isGUI = 'false';
 		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
@@ -39,7 +39,7 @@ if (directory) {
 	}
 } else {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-instance-test-'));
-	const lock = path.join(home, process.platform === 'win32' ? 'AniDL' : '.AniDL', 'instances', 'crunchy.lock');
+	const lock = path.join(home, '.AniDL', 'instances', 'crunchy.lock');
 	const children = [];
 	async function start(provider, profile = home) {
 		const child = fork(script, [profile, provider], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });

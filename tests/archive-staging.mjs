@@ -6,19 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { require as requireTs } from 'tsx/cjs/api';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyReleaseDocs } = requireTs('../modules/module.archive-docs.ts', import.meta.url);
 const { copyBundledFonts } = requireTs('../modules/module.archive-fonts.ts', import.meta.url);
 const { stageReleaseUserData } = requireTs('../modules/module.user-config.ts', import.meta.url);
-const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-archive-staging-'));
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-developer-profile-'));
+const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-archive-staging-')));
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-developer-profile-')));
 
 try {
 	fs.copyFileSync(path.join(root, '.gitignore'), path.join(fixture, '.gitignore'));
 	fs.copyFileSync(path.join(root, 'tsc.ts'), path.join(fixture, 'tsc.ts'));
-	for (const dep of ['ignore', 'yaml']) fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', dep)), path.join(fixture, 'node_modules', dep), { recursive: true });
+	for (const dep of ['dotenv', 'ignore', 'yaml']) {
+		fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', dep)), path.join(fixture, 'node_modules', dep), { recursive: true });
+	}
 	fs.mkdirSync(path.join(fixture, 'modules'), { recursive: true });
 	for (const module of [
 		'module.archive-docs.ts',
@@ -26,10 +29,16 @@ try {
 		'module.fontsData.ts',
 		'module.user-config.ts',
 		'module.data-archive.ts',
-		'module.crunchy-session-store.ts'
+		'module.crunchy-session-store.ts',
+		'module.working-dir.ts'
 	]) {
 		fs.copyFileSync(path.join(root, 'modules', module), path.join(fixture, 'modules', module));
 	}
+	fs.writeFileSync(path.join(fixture, 'modules', 'module.args.ts'), 'export const args = [];\n');
+	fs.writeFileSync(
+		path.join(fixture, 'check-home.ts'),
+		"import { ensureDataRoot, workingDir } from './modules/module.working-dir';\nensureDataRoot();\nprocess.stdout.write(workingDir);\n"
+	);
 	fs.mkdirSync(path.join(fixture, 'config-defaults'), { recursive: true });
 	fs.cpSync(path.join(root, 'config-defaults'), path.join(fixture, 'config-defaults'), { recursive: true });
 	fs.copyFileSync(path.join(root, 'modules', 'powershell-here.bat'), path.join(fixture, 'modules', 'powershell-here.bat'));
@@ -114,7 +123,18 @@ try {
 			env: { ...process.env, CI: 'false', HOME: home, USERPROFILE: home, APPDATA: home, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }
 		});
 	const profile = path.join(home, process.platform === 'win32' ? 'AniDL' : '.AniDL');
-	const developerLink = path.join(fixture, 'lib', '.anidl');
+	const sourceProfile = path.join(fixture, '.AniDL');
+	const developerProfile = path.join(fixture, 'lib', '.AniDL');
+	const oldLink = path.join(fixture, 'lib', '.anidl');
+	const runHome = (application, args = [], anidlHome = '') =>
+		execFileSync(process.execPath, [...(application === fixture ? [cli, path.join(application, 'check-home.ts')] : [path.join(application, 'check-home.js')]), ...args], {
+			cwd: home,
+			encoding: 'utf8',
+			env: { ...process.env, isGUI: 'false', HOME: home, APPDATA: home, ANIDL_HOME: anidlHome, contentDirectory: '' }
+		});
+	assert.equal(runHome(fixture), sourceProfile);
+	const sourceOnly = path.join(sourceProfile, 'config', 'private-state.json');
+	fs.writeFileSync(sourceOnly, 'synthetic source state');
 	stage('test', 'false');
 	assert.equal(fs.existsSync(profile), false, 'test staging does not initialize a user profile');
 	assert.equal(fs.existsSync(path.join(fixture, 'lib', 'profiles', 'custom name', 'config')), false);
@@ -169,19 +189,54 @@ try {
 	}
 	stage('false', 'false', '--skip-signin-runtime');
 	assert.equal(fs.existsSync(profile), false, 'package staging does not initialize a user profile');
-	assert.equal(fs.existsSync(developerLink), false);
+	assert.equal(fs.existsSync(developerProfile), false);
 	stage('false', 'false');
-	assert.equal(fs.realpathSync(developerLink), fs.realpathSync(profile));
-	assert.deepEqual(fs.readdirSync(profile).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
-	assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), []);
-	assert.deepEqual(fs.readdirSync(path.join(profile, 'playready')), []);
+	assert.equal(fs.existsSync(profile), false, 'developer staging does not initialize a release profile');
+	assert.equal(fs.existsSync(developerProfile), false, 'developer staging leaves runtime initialization to the application');
+	const lib = path.join(fixture, 'lib');
+	const inputs = [
+		'check-home.ts',
+		...fs
+			.readdirSync(path.join(fixture, 'modules'))
+			.filter((name) => name.endsWith('.ts'))
+			.map((name) => path.join('modules', name))
+	];
+	for (const entry of inputs) {
+		const compiled = ts.transpileModule(fs.readFileSync(path.join(fixture, entry), 'utf8'), {
+			compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
+		});
+		fs.writeFileSync(path.join(lib, entry.replace(/\.ts$/, '.js')), compiled.outputText);
+	}
+	fs.mkdirSync(profile);
+	fs.writeFileSync(path.join(profile, 'keep'), 'existing release profile');
+	fs.symlinkSync(profile, oldLink, process.platform === 'win32' ? 'junction' : 'dir');
+	assert.equal(runHome(lib), developerProfile);
+	assert(fs.lstatSync(developerProfile).isDirectory());
+	assert(!fs.lstatSync(oldLink, { throwIfNoEntry: false })?.isSymbolicLink());
+	assert.deepEqual(fs.readdirSync(profile), ['keep']);
+	assert.deepEqual(fs.readdirSync(developerProfile).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
+	assert.deepEqual(fs.readdirSync(path.join(developerProfile, 'widevine')), []);
+	assert.deepEqual(fs.readdirSync(path.join(developerProfile, 'playready')), []);
 	assert(fs.existsSync(path.join(fixture, 'lib', 'electron-fixture.zip')));
-	assert.equal(fs.existsSync(path.join(profile, 'electron-fixture.zip')), false);
-	const ownConfig = path.join(profile, 'config', 'cli-defaults.yml');
+	assert.equal(fs.existsSync(path.join(developerProfile, 'electron-fixture.zip')), false);
+	assert.equal(fs.existsSync(path.join(developerProfile, 'config', 'private-state.json')), false);
+	const font = path.join('fonts', 'Rubik-Regular.ttf');
+	assert.deepEqual(fs.readFileSync(path.join(developerProfile, font)), fs.readFileSync(path.join(templates, font)));
+	assert.deepEqual(fs.readFileSync(path.join(sourceProfile, font)), fs.readFileSync(path.join(fixture, font)));
+	const explicit = path.join(home, 'explicit developer profile');
+	const ignored = path.join(home, 'ignored override');
+	// A plain TypeScript compile has JavaScript but no staged templates.
+	fs.renameSync(templates, path.join(home, 'staged templates'));
+	assert.equal(runHome(lib, ['--home', explicit], ignored), explicit);
+	assert.equal(fs.existsSync(ignored), false);
+	assert.deepEqual(fs.readFileSync(path.join(explicit, font)), fs.readFileSync(path.join(sourceProfile, font)));
+	const ownConfig = path.join(developerProfile, 'config', 'cli-defaults.yml');
 	fs.writeFileSync(ownConfig, 'global:\n  q: 3\n');
 	stage('false', 'false');
-	assert.equal(fs.realpathSync(developerLink), fs.realpathSync(profile));
 	assert.equal(fs.readFileSync(ownConfig, 'utf8'), 'global:\n  q: 3\n');
+	stage('false', 'false', '--skip-signin-runtime');
+	assert.equal(fs.readFileSync(ownConfig, 'utf8'), 'global:\n  q: 3\n');
+	assert.equal(fs.readFileSync(sourceOnly, 'utf8'), 'synthetic source state');
 	if (fs.lstatSync(path.join(fixture, links[0]), { throwIfNoEntry: false })?.isSymbolicLink()) {
 		fs.renameSync(path.join(fixture, 'docs'), path.join(fixture, 'original-docs'));
 		fs.symlinkSync(path.join(fixture, 'original-docs'), path.join(fixture, 'docs'), 'junction');

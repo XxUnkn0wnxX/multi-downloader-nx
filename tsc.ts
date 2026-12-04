@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import ignoreFactory from 'ignore';
 import { copyBundledFonts, copyFontGuides } from './modules/module.archive-fonts';
-import { seedUserData, userDataDir } from './modules/module.user-config';
+import { developerDataFolder } from './modules/module.user-config';
 import { copyWidevineGuides, isPublicDocEntry, privateDeviceFile } from './modules/module.archive-docs';
 
 const argv = process.argv.slice(2);
@@ -69,8 +69,15 @@ export { ignore };
 		});
 	};
 
-	process.stdout.write('Removing lib dir... ');
-	fs.rmSync('lib', { recursive: true, force: true });
+	process.stdout.write('Cleaning lib directory... ');
+	const lib = path.join(__dirname, 'lib');
+	if (fs.lstatSync(lib, { throwIfNoEntry: false })?.isDirectory()) {
+		for (const name of fs.readdirSync(lib)) {
+			if (name.toLowerCase() !== developerDataFolder.toLowerCase()) fs.rmSync(path.join(lib, name), { recursive: true, force: true });
+		}
+	} else {
+		fs.rmSync(lib, { recursive: true, force: true });
+	}
 	process.stdout.write('✓\nRunning tsc... ');
 	const tsc = exec('npx tsc');
 
@@ -137,11 +144,6 @@ export { ignore };
 	if (process.platform === 'win32') {
 		fs.copyFileSync(path.join(__dirname, 'modules', 'powershell-here.bat'), path.join(__dirname, 'lib', 'powershell-here.bat'));
 	}
-	if (!isTest && !isPackaging && !/^(?:true|1)$/i.test(process.env.CI ?? '')) {
-		const dataRoot = userDataDir();
-		seedUserData(dataRoot, path.join(__dirname, 'lib', 'config-defaults'));
-		fs.symlinkSync(dataRoot, path.join(__dirname, 'lib', '.anidl'), process.platform === 'win32' ? 'junction' : 'dir');
-	}
 })();
 
 function readDir(
@@ -173,7 +175,12 @@ function readDir(
 	itemLoop: for (const item of content) {
 		if (item === 'AGENTS.md' || privateDeviceFile.test(item)) continue;
 		const itemPath = path.join(dir, item);
-		if ((dir === __dirname && item.toLowerCase() === '.anidl') || itemPath === oldConfigPath || itemPath === rootToolsPath || itemPath.startsWith(rootToolsPath + path.sep))
+		if (
+			(dir === __dirname && item.toLowerCase() === developerDataFolder.toLowerCase()) ||
+			itemPath === oldConfigPath ||
+			itemPath === rootToolsPath ||
+			itemPath.startsWith(rootToolsPath + path.sep)
+		)
 			continue itemLoop;
 		for (const ignoreItem of ignore) {
 			if (ignoreItem.test(itemPath)) continue itemLoop;

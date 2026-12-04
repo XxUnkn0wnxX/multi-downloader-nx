@@ -7,6 +7,7 @@ import { dataArchiveName, readDataArchive } from './module.data-archive';
 import { acquireOwnerLock, releaseOwnerLock } from './module.crunchy-session-store';
 
 const defaultsFiles = ['cli-defaults.yml', 'bin-path.yml', 'dir-path.yml', 'gui.yml'];
+export const developerDataFolder = '.AniDL';
 export const starterEmptyFolders = ['widevine', 'playready', 'videos', 'logs', 'bin', 'instances'];
 const dataFolders = ['config', 'fonts', ...starterEmptyFolders];
 
