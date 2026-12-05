@@ -420,7 +420,7 @@ const fixtureLicenseRequest = async (url, { method, body, headers }) => {
 	return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
 };
 // Exercise the production POST and response handling, with in-memory devices and transport.
-const loadFixtureCdm = (devices) =>
+const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture' }, rejectWvd = false, errors = [] } = {}) =>
 	compile(
 		'modules/cdm.ts',
 		{
@@ -429,15 +429,23 @@ const loadFixtureCdm = (devices) =>
 					assert([path.join('/synthetic', 'widevine'), path.join('/synthetic', 'playready')].includes(dir));
 					return devices.includes(path.basename(dir));
 				},
-				readdirSync: (dir) => (dir.endsWith('widevine') ? ['fixture.wvd'] : ['fixture.prd']),
-				statSync: () => ({ size: 12, isFile: () => true }),
-				readFileSync: (_file, encoding) => (encoding ? 'WVD-fixture' : Buffer.from('WVD-fixture'))
+				readdirSync: (dir) => (dir.endsWith('widevine') ? Object.keys(widevineFiles) : ['fixture.prd']),
+				statSync: (file) => ({ size: Buffer.byteLength(widevineFiles[path.basename(file)] ?? 'fixture-prd'), isFile: () => true }),
+				readFileSync: (file, encoding) => {
+					const contents = widevineFiles[path.basename(file)] ?? 'fixture-prd';
+					return encoding ? contents : Buffer.from(contents);
+				}
 			},
 			'./module.cfg-loader': { workingDir: '/synthetic' },
-			'./log': { console: log },
+			'./log': { console: { ...log, error: (message) => errors.push(message) } },
 			widevine: {
 				LicenseType: { STREAMING: 1 },
-				Widevine: { initWVD: () => ({ createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) }) }
+				Widevine: {
+					initWVD: () => {
+						if (rejectWvd) throw new Error('synthetic initialization failure');
+						return { createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) };
+					}
+				}
 			},
 			'node-playready': { initPRD: () => ({ generateChallenge: () => 'fixture-playready-challenge', parseLicense: parseFixtureLicense }) },
 			'./module.fetch': {
@@ -455,6 +463,26 @@ assert.equal(fixtureCdm.cdm, 'widevine', 'prefer Widevine when both devices init
 assert.equal(loadFixtureCdm(['playready']).cdm, 'playready');
 assert.equal(loadFixtureCdm(['widevine']).cdm, 'widevine');
 assert.equal(loadFixtureCdm([]).canDecrypt, false);
+for (const contents of ['', 'not a device file', 'x'.repeat(8192)]) {
+	const errors = [];
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: { 'damaged.WVD': contents }, errors }).canDecrypt, false);
+	assert.equal(errors.length, 1);
+	assert.match(errors[0], /invalid.*damaged\.WVD/i);
+}
+{
+	const errors = [];
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: {}, errors }).canDecrypt, false);
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: { 'README.md': 'Instructions' }, errors }).canDecrypt, false);
+	assert.equal(loadFixtureCdm(['widevine'], { errors }).canDecrypt, true);
+	assert.deepEqual(errors, [], 'empty folders, guides and recognized devices do not emit invalid-device errors');
+	assert.equal(loadFixtureCdm(['widevine'], { rejectWvd: true, errors }).canDecrypt, false);
+	assert.equal(errors.length, 1);
+	assert.match(errors[0], /invalid.*fixture\.wvd/i);
+	errors.length = 0;
+	assert.equal(loadFixtureCdm(['widevine', 'playready'], { rejectWvd: true, errors }).cdm, 'playready');
+	assert.equal(errors.length, 1);
+	assert.match(errors[0], /invalid.*fixture\.wvd/i);
+}
 let allowTransfer = false;
 let parseError = false;
 let decrypterCalls = [];

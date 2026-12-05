@@ -58,9 +58,12 @@ try {
 			let identifierBlob: Buffer = Buffer.from([]);
 			let privateKey: Buffer = Buffer.from([]);
 			let wvd: Buffer = Buffer.from([]);
+			let wvdName = '';
 
 			// Searching files for client id blob and private key
 			files_wvd.forEach(function (file) {
+				const name = JSON.stringify(file);
+				const isWvdFile = path.extname(file).toLowerCase() === '.wvd';
 				file = path.join(workingDir, 'widevine', file);
 				const stats = fs.statSync(file);
 				if (stats.size < 1024 * 8 && stats.isFile()) {
@@ -79,7 +82,12 @@ try {
 					// Handle WVD file
 					if (fileContents.startsWith('WVD')) {
 						wvd = fs.readFileSync(file);
+						wvdName = name;
+					} else if (isWvdFile) {
+						console.error(`Invalid Widevine device file ${name}: unrecognized WVD format.`);
 					}
+				} else if (isWvdFile && stats.isFile()) {
+					console.error(`Invalid Widevine device file ${name}: exceeds the supported file size limit.`);
 				}
 			});
 
@@ -97,7 +105,11 @@ try {
 			if (identifierBlob.length !== 0 && privateKey.length !== 0) {
 				widevine = Widevine.init(identifierBlob, privateKey);
 			} else if (wvd.length !== 0) {
-				widevine = Widevine.initWVD(wvd);
+				try {
+					widevine = Widevine.initWVD(wvd);
+				} catch {
+					console.error(`Invalid or unsupported Widevine device file ${wvdName}: CDM initialization failed.`);
+				}
 			}
 		} catch (e) {
 			console.error('Error loading Widevine CDM, malformed client blob or private key.');
