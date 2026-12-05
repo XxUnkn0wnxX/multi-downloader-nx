@@ -85,6 +85,8 @@ AniDL data root/                # Launch-specific default or override
 
 At startup, all three launch modes restore missing starter settings and bundled fonts while preserving existing files. The packaged executable reads the adjacent `anidl-data.zip`. A compiled checkout uses `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
+The packager stores starter ZIP entries without compression. AniDL reads those directly and validates each requested file’s size and CRC before publishing starter files. For compressed starter entries it warns and calls Windows PowerShell or system `unzip` on macOS and Linux.
+
 If an older compiled build linked its default to the OS data folder, its first launch with the new layout replaces that link with a local directory. Existing settings and sign-ins stay in the OS profile. To use them, pass that profile’s path with `--home` for one CLI command or set `ANIDL_HOME` for the CLI and GUI.
 
 Startup inspects both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`, including before help. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--home` with a test folder to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
@@ -107,7 +109,7 @@ pnpm run eslint
 pnpm run prettier
 ```
 
-On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite serially on both Node 22 and Node 24. Node 22 covers the runtime used by the macOS CLI. Node 24 also checks types, lint, formatting and the generated CLI reference. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. A change that also touches application code, dependencies, build configuration or workflows runs the usual checks. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
+On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24. The data recovery fixture also runs on macOS and Windows. Node 24 checks types, lint, formatting and the generated CLI reference. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
 
 For a control build, open **Actions → Tests → Run workflow**, select the branch, and pick one **Optional CLI package**. Choose `windows-x64` on a topic branch to test its package before merging. All package targets are available on `develop` and `main`. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
 

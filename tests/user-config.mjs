@@ -8,36 +8,44 @@ import path from 'node:path';
 import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateRawSync } from 'node:zlib';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.dirname(path.dirname(script));
 const require = createRequire(import.meta.url);
 const work = process.env.ANIDL_CONFIG_FIXTURE;
 
-function storedZip(files) {
+function dataZip(files, { compressed = false, badChecksumFor } = {}) {
 	const entries = [];
 	const index = [];
+	const method = compressed ? 8 : 0;
 	let offset = 0;
 	for (const [name, data] of files) {
 		const filename = Buffer.from(name);
-		const crc = crc32(data);
+		const contents = compressed ? deflateRawSync(data) : data;
+		const checksum = crc32(data);
+		const crc = name === badChecksumFor ? (checksum ^ 1) >>> 0 : checksum;
 		const local = Buffer.alloc(30);
 		local.writeUInt32LE(0x04034b50);
+		local.writeUInt16LE(20, 4);
+		local.writeUInt16LE(method, 8);
 		local.writeUInt32LE(crc, 14);
-		local.writeUInt32LE(data.length, 18);
+		local.writeUInt32LE(contents.length, 18);
 		local.writeUInt32LE(data.length, 22);
 		local.writeUInt16LE(filename.length, 26);
-		entries.push(local, filename, data);
+		entries.push(local, filename, contents);
 		const central = Buffer.alloc(46);
 		central.writeUInt32LE(0x02014b50);
+		central.writeUInt16LE(20, 4);
+		central.writeUInt16LE(20, 6);
+		central.writeUInt16LE(method, 10);
 		central.writeUInt32LE(crc, 16);
-		central.writeUInt32LE(data.length, 20);
+		central.writeUInt32LE(contents.length, 20);
 		central.writeUInt32LE(data.length, 24);
 		central.writeUInt16LE(filename.length, 28);
 		central.writeUInt32LE(offset, 42);
 		index.push(central, filename);
-		offset += local.length + filename.length + data.length;
+		offset += local.length + filename.length + contents.length;
 	}
 	const end = Buffer.alloc(22);
 	end.writeUInt32LE(0x06054b50);
@@ -49,7 +57,7 @@ function storedZip(files) {
 }
 
 if (work) {
-	const install = path.join(work, 'install');
+	const install = path.join(work, 'install with spaces');
 	os.userInfo = () => ({ homedir: work });
 	process.pkg = {};
 	process.execPath = path.join(install, 'aniDL');
@@ -71,7 +79,7 @@ if (work) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-user-config-'));
 	const userInfo = os.userInfo;
 	os.userInfo = () => ({ ...userInfo(), homedir: directory });
-	const install = path.join(directory, 'install');
+	const install = path.join(directory, 'install with spaces');
 	const defaults = path.join(root, 'config-defaults', 'config');
 	const legacy = path.join(install, 'config');
 	const profile = path.join(directory, process.platform === 'win32' ? 'AniDL' : '.AniDL');
@@ -115,7 +123,7 @@ if (work) {
 			['widevine/never-copy.wvd', Buffer.from('unlisted')],
 			['../outside.txt', Buffer.from('unlisted')]
 		]);
-		const starterZip = storedZip(starterFiles);
+		const starterZip = dataZip(starterFiles);
 		fs.mkdirSync(legacy, { recursive: true });
 		fs.writeFileSync(archive, starterZip);
 		fs.writeFileSync(path.join(legacy, 'cli-defaults.yml'), 'global:\n  q: 7\n');
@@ -131,7 +139,10 @@ if (work) {
 		assert.equal(fs.existsSync(invalid), false);
 		assert.equal(fs.existsSync(profile), false);
 
-		assert.match(run(['--home', '$HOME/different profile', '--help'], 0, other, '$HOME/shell profile'), /--home.*AniDL data root/);
+		const firstRun = run(['--home', '$HOME/different profile', '--help'], 0, other, '$HOME/shell profile');
+		assert.match(firstRun, /Initializing the AniDL data folder from anidl-data.zip/);
+		assert.match(firstRun, /--home.*AniDL data root/);
+		assert.doesNotMatch(firstRun, /using the system ZIP extractor/);
 		assert.deepEqual(fs.readdirSync(custom).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
 		for (const name of fs.readdirSync(customConfig)) assert.deepEqual(fs.readFileSync(path.join(customConfig, name)), starterFiles.get(`config/${name}`));
 		assert.equal(fs.existsSync(profile), false);
@@ -154,9 +165,11 @@ if (work) {
 		fs.unlinkSync(path.join(customConfig, 'bin-path.yml'));
 		fs.unlinkSync(path.join(custom, 'fonts', missingFont));
 		fs.renameSync(path.join(custom, 'logs'), path.join(directory, 'previous-logs'));
-		const repairZip = storedZip(new Map(['config/bin-path.yml', `fonts/${missingFont}`].map((name) => [name, starterFiles.get(name)])));
+		const repairZip = dataZip(new Map(['config/bin-path.yml', `fonts/${missingFont}`].map((name) => [name, starterFiles.get(name)])), { compressed: true });
 		fs.writeFileSync(archive, repairZip);
-		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '-home', '%HOME%/different profile'], 0, other, shellProfile);
+		const partialRun = run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '-home', '%HOME%/different profile'], 0, other, shellProfile);
+		assert.equal(partialRun.match(/\[WARN\] AniDL is using the system ZIP extractor/g)?.length, 1);
+		assert.match(partialRun, new RegExp(`Restored AniDL profile entries in .+:\\r?\\n  logs/\\r?\\n  config/bin-path.yml\\r?\\n  fonts/${missingFont}\\r?\\n`));
 		assert.match(fs.readFileSync(path.join(custom, 'logs', 'hidive', 'latest.log'), 'utf8'), /Added 1234/);
 		assert.equal(fs.readFileSync(path.join(customConfig, 'cli-defaults.yml'), 'utf8'), local);
 		assert.equal(fs.readFileSync(path.join(custom, 'fonts', fontFile), 'utf8'), 'custom test font');
@@ -169,7 +182,7 @@ if (work) {
 		assert.equal(fs.existsSync(path.join(shellProfile, 'config', 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(legacy, 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(directory, 'misleading-config-value')), false);
-		output.log('Packaged partial recovery restores the requested starter YAML and font and preserves the existing profile.');
+		output.log('Packaged partial recovery uses the system ZIP fallback for compressed entries, reports restored paths, and preserves the existing profile.');
 
 		fs.writeFileSync(archive, starterZip);
 		fs.mkdirSync(profile);
@@ -188,11 +201,13 @@ if (work) {
 		assert.equal(fs.readFileSync(path.join(linked, 'config', 'cli-defaults.yml'), 'utf8'), local);
 
 		// A complete profile needs no starter files. A partial profile can still start if repair is unavailable.
-		fs.writeFileSync(archive, 'damaged archive');
-		assert.doesNotMatch(run(['--help']), /Could not restore missing AniDL starter files/);
+		fs.writeFileSync(archive, dataZip(starterFiles, { compressed: true, badChecksumFor: `fonts/${fontFile}` }));
+		assert.doesNotMatch(run(['--help']), /Could not restore|Restored AniDL profile entries|Initializing the AniDL data folder|using the system ZIP extractor/);
 		fs.renameSync(profile, path.join(directory, 'initialized-profile'));
 		fs.mkdirSync(path.join(profile, 'widevine'), { recursive: true });
-		assert.match(run(['--help']), /Could not restore missing AniDL starter files/);
+		const damagedRun = run(['--help']);
+		assert.match(damagedRun, /using the system ZIP extractor/);
+		assert.match(damagedRun, /Could not restore missing AniDL starter files/);
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), [], 'an empty device folder is user-managed');
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'fonts')), []);
@@ -207,10 +222,14 @@ if (work) {
 		fs.writeFileSync(archive, 'damaged archive');
 		assert.match(run(['--home', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
 		assert.equal(fs.existsSync(uninitialized), false);
-		fs.writeFileSync(archive, starterZip);
-		run(['--home', uninitialized, '--help']);
+		fs.writeFileSync(archive, dataZip(starterFiles, { compressed: true }));
+		const recoveredRun = run(['--home', uninitialized, '--help']);
+		assert.equal(recoveredRun.match(/\[WARN\] AniDL is using the system ZIP extractor/g)?.length, 1);
+		assert.match(recoveredRun, /Initializing the AniDL data folder from anidl-data.zip/);
 		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
-		output.log('Packaged first-run recovery initializes both missing and empty profiles.');
+		assert.deepEqual(fs.readdirSync(path.join(uninitialized, 'fonts')).sort(), fontNames);
+		assert.equal(fs.existsSync(path.join(directory, 'outside.txt')), false);
+		output.log('Packaged first-run recovery initializes empty profiles and missing homes, including the system ZIP fallback.');
 
 		const { seedReleaseUserData, seedUserData } = require('../modules/module.user-config.ts');
 		const interrupted = path.join(directory, 'interrupted');
@@ -257,12 +276,15 @@ if (work) {
 		const linkSync = fs.linkSync;
 		const lstatSync = fs.lstatSync;
 		const copyFileSync = fs.copyFileSync;
+		const info = globalThis.console.info;
 		const warn = globalThis.console.warn;
+		const restored = [];
 		const warnings = [];
 		const racedFile = path.join(noHardLinks, 'config', 'gui.yml');
 		const unreadable = path.join(noHardLinks, 'fonts', fontFile);
 		const unwritable = path.join(noHardLinks, 'fonts', missingFont);
 		try {
+			globalThis.console.info = (...args) => restored.push(args.join(' '));
 			globalThis.console.warn = (...args) => warnings.push(args.join(' '));
 			fs.lstatSync = (file, ...args) => {
 				if (file === unreadable) throw Object.assign(new Error('synthetic inaccessible starter'), { code: 'EACCES' });
@@ -278,6 +300,7 @@ if (work) {
 			};
 			seedReleaseUserData(noHardLinks, archive);
 		} finally {
+			globalThis.console.info = info;
 			globalThis.console.warn = warn;
 			fs.linkSync = linkSync;
 			fs.lstatSync = lstatSync;
@@ -298,6 +321,9 @@ if (work) {
 		);
 		assert.equal(warnings.length, 1);
 		assert.match(warnings[0], /Check access to the data folder/);
+		assert.equal(restored.length, 1);
+		assert.match(restored[0], /config\/cli-defaults.yml/);
+		assert.doesNotMatch(restored[0], /config\/gui.yml|fonts\/Rubik-(Regular|Italic).ttf/);
 		seedReleaseUserData(noHardLinks, archive);
 		assert.deepEqual(fs.readdirSync(path.join(noHardLinks, 'fonts')).sort(), fontNames);
 	} finally {

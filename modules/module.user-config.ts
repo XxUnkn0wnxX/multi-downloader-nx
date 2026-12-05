@@ -19,10 +19,10 @@ export function userDataDir(platform = process.platform, home = os.homedir(), ap
 	return path.posix.join(home, '.AniDL');
 }
 
-function seedFile(target: string, read: () => Buffer | undefined): void {
-	if (fs.lstatSync(target, { throwIfNoEntry: false })) return;
+function seedFile(target: string, read: () => Buffer | undefined): boolean {
+	if (fs.lstatSync(target, { throwIfNoEntry: false })) return false;
 	const contents = read();
-	if (!contents) return;
+	if (!contents) return false;
 	const staged = path.join(path.dirname(target), `.anidl-default-${randomUUID()}.tmp`);
 	try {
 		fs.writeFileSync(staged, contents, { flag: 'wx', mode: 0o600 });
@@ -30,19 +30,29 @@ function seedFile(target: string, read: () => Buffer | undefined): void {
 		try {
 			fs.linkSync(staged, target);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+			if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
 			// Filesystems such as exFAT do not support hard links.
 			fs.copyFileSync(staged, target, fs.constants.COPYFILE_EXCL);
 		}
+		return true;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+		return false;
 	} finally {
-		fs.rmSync(staged, { force: true });
+		try {
+			fs.rmSync(staged, { force: true });
+		} catch {
+			global.console.warn(`Could not remove temporary AniDL starter file ${staged}.`);
+		}
 	}
 }
 
-function createDataFolders(root: string): void {
-	for (const folder of dataFolders) fs.mkdirSync(path.join(root, folder), { recursive: true, mode: 0o700 });
+function createDataFolders(root: string): string[] {
+	const created: string[] = [];
+	for (const folder of dataFolders) {
+		if (fs.mkdirSync(path.join(root, folder), { recursive: true, mode: 0o700 })) created.push(`${folder}/`);
+	}
+	return created;
 }
 
 const setupPrefix = '.anidl-initializing-';
@@ -117,6 +127,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 			const receipt = path.join(state, name);
 			const owner = name + '\n' + identity;
 			if (matchesReceipt(stage, 'ready', owner)) {
+				global.console.info(`Finishing interrupted AniDL data folder setup at ${root}.`);
 				publishStarter(root, stage);
 				fs.rmSync(receipt, { force: true });
 				return;
@@ -131,6 +142,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 		if (entries.length || !archive) return prepareExisting();
 		files ??= readStarter(archive);
 		if (entriesAt(root).length) return prepareExisting();
+		global.console.info(`Initializing the AniDL data folder from ${dataArchiveName} at ${root}.`);
 
 		const name = setupPrefix + randomUUID();
 		const stage = path.join(root, name);
@@ -161,7 +173,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 }
 
 function restoreReleaseStarterFiles(root: string, archive: string): void {
-	createDataFolders(root);
+	const restored = createDataFolders(root);
 	let accessFailed = false;
 	const missing = starterNames.filter((name) => {
 		try {
@@ -172,21 +184,21 @@ function restoreReleaseStarterFiles(root: string, archive: string): void {
 		}
 	});
 
-	let files: Map<string, Buffer>;
+	let files = new Map<string, Buffer>();
 	try {
-		files = missing.length ? readStarter(archive, missing) : new Map();
+		if (missing.length) files = readStarter(archive, missing);
 	} catch {
 		// An existing profile can still use its own files and the built-in defaults.
 		global.console.warn(`Could not restore missing AniDL starter files. Extract a fresh copy of ${dataArchiveName} beside the executable and retry.`);
-		return;
 	}
 	for (const [name, data] of files) {
 		try {
-			seedFile(path.join(root, name), () => data);
+			if (seedFile(path.join(root, name), () => data)) restored.push(name);
 		} catch {
 			accessFailed = true;
 		}
 	}
+	if (restored.length) global.console.info(`Restored AniDL profile entries in ${root}:\n  ${restored.join('\n  ')}`);
 	if (accessFailed) global.console.warn('Could not check or restore all AniDL starter files. Check access to the data folder and retry.');
 }
 

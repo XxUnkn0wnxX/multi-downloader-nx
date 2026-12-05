@@ -300,6 +300,8 @@ Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Wi
 
 On startup, a packaged release uses the adjacent `anidl-data.zip` to fill a new data root or restore missing starter settings and bundled fonts. Existing files and links are preserved. To restore a damaged starter file, move it aside and restart AniDL. Keep the ZIP beside the executable for future repairs. If the ZIP is unavailable or damaged, an existing profile can still start with its saved files and built-in settings. If first-run setup was interrupted, retry the same command to finish it.
 
+AniDL announces first-run setup and lists the exact files and folders restored during partial recovery. A complete profile needs no repair message. If AniDL switches to the system ZIP extractor for compressed starter entries, it prints a warning.
+
 Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one CLI command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
 
 ```sh
