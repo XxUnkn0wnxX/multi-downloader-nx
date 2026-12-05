@@ -60,26 +60,37 @@ function checkDataLayout(exe, cwd, appData) {
 	for (const name of ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']) {
 		assert(fs.statSync(path.join(profile, name)).isDirectory(), `Missing data directory ${name}.`);
 	}
-	const binaryConfig = fs.readFileSync(path.join(profile, 'config', 'bin-path.yml'), 'utf8');
+	const binaryPath = path.join(profile, 'config', 'bin-path.yml');
+	const binaryConfig = fs.readFileSync(binaryPath, 'utf8');
 	assert(/^# ffmpeg:/m.test(binaryConfig) && !/^[^#\s]/m.test(binaryConfig), 'Packaged binary discovery must be automatic.');
-	assert(fs.existsSync(path.join(profile, 'fonts', 'Rubik-Regular.ttf')), 'Missing bundled font in the data folder.');
+	const fontPath = path.join(profile, 'fonts', 'Rubik-Regular.ttf');
+	assert(fs.existsSync(fontPath), 'Missing bundled font in the data folder.');
 	assert(!fs.readdirSync(path.join(profile, 'widevine')).length, 'Fresh profiles must leave device setup to the user.');
+	const font = fs.readFileSync(fontPath);
+	const localDefaultsPath = path.join(profile, 'config', 'cli-defaults.yml');
+	const localDefaults = 'global:\n  q: 4\n';
+	fs.writeFileSync(localDefaultsPath, localDefaults);
+	fs.unlinkSync(binaryPath);
+	fs.unlinkSync(fontPath);
+	const ignored = path.join(cwd, 'ignored environment profile');
+	run(['--home', profile, '--help'], ignored);
+	assert(!fs.existsSync(ignored), '--home did not override ANIDL_HOME.');
+	assert(fs.readFileSync(binaryPath, 'utf8') === binaryConfig, 'Packaged recovery did not restore the missing YAML.');
+	assert(fs.readFileSync(fontPath).equals(font), 'Packaged recovery did not restore the missing font.');
+	assert(fs.readFileSync(localDefaultsPath, 'utf8') === localDefaults, 'Packaged recovery replaced existing settings.');
 	const existing = path.join(cwd, 'existing profile');
 	fs.mkdirSync(path.join(existing, 'widevine'), { recursive: true });
 	const backup = seedZip + '.orig';
 	fs.renameSync(seedZip, backup);
 	try {
 		fs.writeFileSync(seedZip, 'invalid archive');
-		const ignored = path.join(cwd, 'ignored environment profile');
-		run(['--home', existing, '--help'], ignored);
-		assert(!fs.existsSync(ignored), '--home did not override ANIDL_HOME.');
 		run(['--help'], existing);
-		assert(!fs.readdirSync(path.join(existing, 'config')).length, 'An existing profile unpacked starter settings.');
+		assert(!fs.readdirSync(path.join(existing, 'config')).length, 'An existing profile restored settings from a damaged ZIP.');
 	} finally {
 		fs.rmSync(seedZip, { force: true });
 		fs.renameSync(backup, seedZip);
 	}
-	console.log('PASS: Windows package initialized an empty data root and skipped the ZIP for an existing root.');
+	console.log('PASS: Windows package initialized an empty data root, restored missing starter files, and started with a damaged ZIP.');
 }
 
 function runCli(exe, cwd, device, trace, appData) {

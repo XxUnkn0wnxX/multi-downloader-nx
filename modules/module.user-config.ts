@@ -88,9 +88,9 @@ function publishStarter(root: string, stage: string): void {
 	fs.rmdirSync(stage);
 }
 
-function readStarter(archive: string): Map<string, Buffer> {
-	const files = readDataArchive(archive, new Set(starterNames));
-	for (const name of starterNames) if (!files.has(name)) throw new Error(`Missing ${name} in ${dataArchiveName}.`);
+function readStarter(archive: string, names = starterNames): Map<string, Buffer> {
+	const files = readDataArchive(archive, new Set(names));
+	for (const name of names) if (!files.has(name)) throw new Error(`Missing ${name} in ${dataArchiveName}.`);
 	return files;
 }
 
@@ -145,7 +145,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 			if (entriesAt(root).some((entry) => entry !== name)) {
 				fs.rmSync(stage, { recursive: true });
 				fs.unlinkSync(receipt);
-				return createDataFolders(root);
+				return prepareExisting();
 			}
 			fs.writeFileSync(path.join(stage, 'ready'), owner, { flag: 'wx', mode: 0o600 });
 		} catch (error) {
@@ -160,8 +160,38 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 	}
 }
 
+function restoreReleaseStarterFiles(root: string, archive: string): void {
+	createDataFolders(root);
+	let accessFailed = false;
+	const missing = starterNames.filter((name) => {
+		try {
+			return !fs.lstatSync(path.join(root, name), { throwIfNoEntry: false });
+		} catch {
+			accessFailed = true;
+			return false;
+		}
+	});
+
+	let files: Map<string, Buffer>;
+	try {
+		files = missing.length ? readStarter(archive, missing) : new Map();
+	} catch {
+		// An existing profile can still use its own files and the built-in defaults.
+		global.console.warn(`Could not restore missing AniDL starter files. Extract a fresh copy of ${dataArchiveName} beside the executable and retry.`);
+		return;
+	}
+	for (const [name, data] of files) {
+		try {
+			seedFile(path.join(root, name), () => data);
+		} catch {
+			accessFailed = true;
+		}
+	}
+	if (accessFailed) global.console.warn('Could not check or restore all AniDL starter files. Check access to the data folder and retry.');
+}
+
 export function seedReleaseUserData(root: string, archive: string): void {
-	initializeProfile(root, () => createDataFolders(root), archive);
+	initializeProfile(root, () => restoreReleaseStarterFiles(root, archive), archive);
 }
 
 /** Stage the build's complete public starter tree before the release ZIP is created. */

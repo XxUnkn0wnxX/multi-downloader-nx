@@ -298,7 +298,7 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
-On first use, a packaged release fills a missing or completely empty root from the adjacent `anidl-data.zip`. If the root already contains anything, even a hidden file or an empty folder, AniDL preserves it, creates missing directories and uses built-in values for missing settings. If first-run setup was interrupted, retry the same command to finish it.
+On startup, a packaged release uses the adjacent `anidl-data.zip` to fill a new data root or restore missing starter settings and bundled fonts. Existing files and links are preserved. To restore a damaged starter file, move it aside and restart AniDL. Keep the ZIP beside the executable for future repairs. If the ZIP is unavailable or damaged, an existing profile can still start with its saved files and built-in settings. If first-run setup was interrupted, retry the same command to finish it.
 
 Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one CLI command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
 
@@ -315,7 +315,7 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 ### Upgrade an existing installation
 
 1. Keep the old installation and back up the existing settings and sign-ins. Unpack the new release into its own folder. Keep the new executable, helpers, docs, and starter ZIP together. [Release and data folder trees](DEVELOPMENT.md#anidl-data-layout)
-2. Choose the persistent data root. Run the new CLI with `--help` to initialize the default, or add `--home "PATH_TO_DATA_ROOT"` for a custom root. Start with an empty root if you want all bundled settings and fonts.
+2. Run the new CLI with `--help` to prepare the default data root, or add `--home "PATH_TO_DATA_ROOT"` for a custom root.
 3. Copy what you want to keep into the folders below. Older installations kept settings in `config/` beside the executable, in `lib/config/`, or directly in a per-user AniDL folder. You can also use a directory link for `config/` pointing to your existing settings.
 
    | Existing material | Destination |
@@ -370,7 +370,7 @@ content: D:/Plex/Anime/
 fonts: ./fonts/
 ```
 
-If you kept a nonempty data root and want the bundled fonts, copy the contents of `fonts/` from `anidl-data.zip` into your configured fonts folder, keeping your existing files. [Bundled fonts and licenses](../fonts/README.md)
+If you configured a separate fonts folder, copy the bundled fonts and licenses from your data root’s `fonts/` folder, keeping your existing files. [Bundled fonts and licenses](../fonts/README.md)
 
 **(Crunchyroll only)** When saving an MKV, AniDL checks which fonts your selected subtitles use and tries to download any missing fonts it recognizes. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](ARGUMENTS.md#--dlfonts).
 

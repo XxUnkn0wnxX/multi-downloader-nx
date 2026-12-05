@@ -83,7 +83,7 @@ AniDL data root/                # Launch-specific default or override
 
 </details>
 
-Release packaging bundles the starter settings and fonts in `anidl-data.zip`. The executable extracts them into a missing or completely empty data root. A compiled checkout fills missing files directly from `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
+At startup, all three launch modes restore missing starter settings and bundled fonts while preserving existing files. The packaged executable reads the adjacent `anidl-data.zip`. A compiled checkout uses `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
 If an older compiled build linked its default to the OS data folder, its first launch with the new layout replaces that link with a local directory. Existing settings and sign-ins stay in the OS profile. To use them, pass that profile’s path with `--home` for one CLI command or set `ANIDL_HOME` for the CLI and GUI.
 

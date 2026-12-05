@@ -148,21 +148,30 @@ if (work) {
 		assert.equal(fs.existsSync(path.join(directory, 'outside.txt')), false);
 
 		const local = 'global:\n  q: 4\n  dir: misleading-config-value\n';
+		const missingFont = 'Rubik-Italic.ttf';
 		fs.writeFileSync(path.join(customConfig, 'cli-defaults.yml'), local);
 		fs.writeFileSync(path.join(custom, 'fonts', fontFile), 'custom test font');
 		fs.unlinkSync(path.join(customConfig, 'bin-path.yml'));
+		fs.unlinkSync(path.join(custom, 'fonts', missingFont));
 		fs.renameSync(path.join(custom, 'logs'), path.join(directory, 'previous-logs'));
+		const repairZip = storedZip(new Map(['config/bin-path.yml', `fonts/${missingFont}`].map((name) => [name, starterFiles.get(name)])));
+		fs.writeFileSync(archive, repairZip);
 		run(['--service', 'hidive', '--addArchive', '-s', '1234', '--skipUpdate', '-home', '%HOME%/different profile'], 0, other, shellProfile);
 		assert.match(fs.readFileSync(path.join(custom, 'logs', 'hidive', 'latest.log'), 'utf8'), /Added 1234/);
 		assert.equal(fs.readFileSync(path.join(customConfig, 'cli-defaults.yml'), 'utf8'), local);
 		assert.equal(fs.readFileSync(path.join(custom, 'fonts', fontFile), 'utf8'), 'custom test font');
-		assert.equal(fs.existsSync(path.join(customConfig, 'bin-path.yml')), false, 'a partial profile is never repaired from the release archive');
+		assert.deepEqual(fs.readFileSync(path.join(customConfig, 'bin-path.yml')), starterFiles.get('config/bin-path.yml'));
+		assert.deepEqual(fs.readFileSync(path.join(custom, 'fonts', missingFont)), starterFiles.get(`fonts/${missingFont}`));
+		assert.deepEqual(fs.readFileSync(archive), repairZip);
+		assert.deepEqual(fs.readdirSync(path.join(custom, 'fonts')).sort(), fontNames);
 		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(customConfig, 'archive.json'), 'utf8')).hidive.s[0], { id: '1234', already: [] });
 		assert.equal(fs.existsSync(profile), false, 'a custom root never creates or pre-populates the default root');
 		assert.equal(fs.existsSync(path.join(shellProfile, 'config', 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(legacy, 'archive.json')), false);
 		assert.equal(fs.existsSync(path.join(directory, 'misleading-config-value')), false);
+		output.log('Packaged partial recovery restores the requested starter YAML and font and preserves the existing profile.');
 
+		fs.writeFileSync(archive, starterZip);
 		fs.mkdirSync(profile);
 		assert.deepEqual(fs.readdirSync(profile), []);
 		run(['--service', 'hidive', '--addArchive', '-s', '8080', '--skipUpdate']);
@@ -178,27 +187,30 @@ if (work) {
 		assert(fs.lstatSync(linked).isSymbolicLink());
 		assert.equal(fs.readFileSync(path.join(linked, 'config', 'cli-defaults.yml'), 'utf8'), local);
 
-		// A corrupt ZIP proves that neither complete nor partial profiles open it.
+		// A complete profile needs no starter files. A partial profile can still start if repair is unavailable.
 		fs.writeFileSync(archive, 'damaged archive');
-		run(['--help']);
+		assert.doesNotMatch(run(['--help']), /Could not restore missing AniDL starter files/);
 		fs.renameSync(profile, path.join(directory, 'initialized-profile'));
 		fs.mkdirSync(path.join(profile, 'widevine'), { recursive: true });
-		run(['--help']);
+		assert.match(run(['--help']), /Could not restore missing AniDL starter files/);
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), [], 'an empty device folder is user-managed');
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'fonts')), []);
 		fs.renameSync(profile, path.join(directory, 'device-only-profile'));
 		fs.mkdirSync(profile);
 		fs.writeFileSync(path.join(profile, '.keep'), 'keep my existing data');
-		run(['--home', profile, '--help']);
+		fs.unlinkSync(archive);
+		assert.match(run(['--home', profile, '--help']), /Could not restore missing AniDL starter files/);
 		assert.equal(fs.readFileSync(path.join(profile, '.keep'), 'utf8'), 'keep my existing data');
 		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
 		const uninitialized = path.join(directory, 'needs-from-zip');
+		fs.writeFileSync(archive, 'damaged archive');
 		assert.match(run(['--home', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
 		assert.equal(fs.existsSync(uninitialized), false);
 		fs.writeFileSync(archive, starterZip);
 		run(['--home', uninitialized, '--help']);
 		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
+		output.log('Packaged first-run recovery initializes both missing and empty profiles.');
 
 		const { seedReleaseUserData, seedUserData } = require('../modules/module.user-config.ts');
 		const interrupted = path.join(directory, 'interrupted');
@@ -241,16 +253,53 @@ if (work) {
 		assert.deepEqual(fs.readdirSync(path.join(privateRoot, 'config')), []);
 		fs.writeFileSync(archive, starterZip);
 		const noHardLinks = path.join(directory, 'filesystem without hard links');
+		fs.mkdirSync(path.join(noHardLinks, 'widevine'), { recursive: true });
 		const linkSync = fs.linkSync;
+		const lstatSync = fs.lstatSync;
+		const copyFileSync = fs.copyFileSync;
+		const warn = globalThis.console.warn;
+		const warnings = [];
+		const racedFile = path.join(noHardLinks, 'config', 'gui.yml');
+		const unreadable = path.join(noHardLinks, 'fonts', fontFile);
+		const unwritable = path.join(noHardLinks, 'fonts', missingFont);
 		try {
-			fs.linkSync = () => {
+			globalThis.console.warn = (...args) => warnings.push(args.join(' '));
+			fs.lstatSync = (file, ...args) => {
+				if (file === unreadable) throw Object.assign(new Error('synthetic inaccessible starter'), { code: 'EACCES' });
+				return lstatSync(file, ...args);
+			};
+			fs.linkSync = (_source, target) => {
+				if (target === racedFile) fs.writeFileSync(racedFile, 'port: 4444\n', { flag: 'wx' });
 				throw Object.assign(new Error('synthetic unsupported hard link'), { code: 'ENOTSUP' });
+			};
+			fs.copyFileSync = (source, target, flags) => {
+				if (target === unwritable) throw Object.assign(new Error('synthetic read-only starter'), { code: 'EACCES' });
+				return copyFileSync(source, target, flags);
 			};
 			seedReleaseUserData(noHardLinks, archive);
 		} finally {
+			globalThis.console.warn = warn;
 			fs.linkSync = linkSync;
+			fs.lstatSync = lstatSync;
+			fs.copyFileSync = copyFileSync;
 		}
 		assert.deepEqual(fs.readFileSync(path.join(noHardLinks, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
+		assert.equal(fs.readFileSync(racedFile, 'utf8'), 'port: 4444\n');
+		assert.deepEqual(
+			fs.readdirSync(path.join(noHardLinks, 'config')).sort(),
+			fs
+				.readdirSync(defaults)
+				.filter((name) => name.endsWith('.yml'))
+				.sort()
+		);
+		assert.deepEqual(
+			fs.readdirSync(path.join(noHardLinks, 'fonts')).sort(),
+			fontNames.filter((name) => name !== fontFile && name !== missingFont)
+		);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0], /Check access to the data folder/);
+		seedReleaseUserData(noHardLinks, archive);
+		assert.deepEqual(fs.readdirSync(path.join(noHardLinks, 'fonts')).sort(), fontNames);
 	} finally {
 		os.userInfo = userInfo;
 		fs.rmSync(directory, { recursive: true, force: true });

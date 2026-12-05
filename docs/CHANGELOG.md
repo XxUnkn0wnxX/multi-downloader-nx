@@ -6,7 +6,7 @@ Changes specific to this fork are grouped below with their implementation commit
 
 ### Nightly Rev10 — provider sign-in, streaming and offline downloads
 
-These changes are available for testing on `endpoints-update`.
+These changes are available for beta testing on `develop`.
 
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. `--device web [firefox|chrome]` signs in through the included desktop window, defaults to Firefox, and saves a portable session for the `web` stream route. Existing `chrome` and `firefox` stream settings in saved defaults resolve to `web`. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
 - `--token` cookie imports use the Chrome profile; `--device web` uses its selected profile. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
@@ -15,7 +15,7 @@ These changes are available for testing on `endpoints-update`.
 - HIDIVE search prints `[S.<id>]` season IDs for use with `-s`, alongside series and episode IDs. `--search-type` filters the results, and partial season lists retain the original search hits. [HIDIVE search and selection](GET-STARTED.md#hidive-streaming)
 - On Crunchyroll and HIDIVE, `--checklangs` lists audio and subtitle languages for a series, season or selected episodes and movies. [Language checks](GET-STARTED.md#check-audio-and-subtitle-languages)
 - CLI defaults use `global:`, `crunchyroll:`, `hidive:` and `adn:`. Startup migrates each valid flat defaults file with a byte-for-byte backup. Shared legacy settings go to Crunchyroll by default. Interim `cr-` and `hd-` stream and search keys go to their provider. [Config examples and migration](GET-STARTED.md#set-defaults-and-output-paths)
-- Settings, sign-ins, tools, fonts and device files share a persistent AniDL data root. `--home` or `ANIDL_HOME` selects a different root. Releases initialize missing or empty roots from `anidl-data.zip` and keep the desktop sign-in runtime beside the executable. [Data layout](DEVELOPMENT.md#anidl-data-layout)
+- Settings, sign-ins, tools, fonts and device files share an AniDL data root. `--home` or `ANIDL_HOME` selects a different root. Packaged releases use `anidl-data.zip` for first-run setup and to restore missing starter settings and fonts. The desktop sign-in runtime stays beside the executable. [Data layout](DEVELOPMENT.md#anidl-data-layout)
 - HIDIVE streaming tries V5 first for API, Web, Android phone and Android TV. When V5 discovery is unavailable, the same sign-in can retry on V4. The matched episode retained the same DASH qualities and skipped the extra V4 callback. [HIDIVE playback](fork-changes.md#hidive-session-recovery)
 - HIDIVE `--offline-lic` uses the saved Android phone sign-in. Preview checks episode eligibility, dub and quality before acquisition. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
 - On Crunchyroll, `--offline-lic` opts into experimental Android phone downloads. For Widevine licensing, the `www` gateway is primary, with one backup request for eligible gateway failures. [Android phone download commands](GET-STARTED.md#experimental-android-phone-downloads)

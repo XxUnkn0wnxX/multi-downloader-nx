@@ -1,6 +1,6 @@
 # 🔤 Subtitle fonts
 
-A fresh AniDL data root includes 31 bundled subtitle fonts in `fonts/`. If you already have a populated root, you can copy the fonts and license files from `anidl-data.zip` into that folder. When saving an MKV, AniDL can attach the fonts it recognizes in your selected ASS subtitles so your player can use them. [AniDL data root](../docs/GET-STARTED.md#configuration-folder)
+AniDL’s data root includes 31 bundled subtitle fonts in `fonts/`. Startup restores missing bundled fonts from the starter files and preserves existing fonts. When saving an MKV, AniDL can attach the fonts it recognizes in your selected ASS subtitles so your player can use them. [AniDL data root](../docs/GET-STARTED.md#configuration-folder)
 
 **(Crunchyroll only)** AniDL tries to download missing catalog fonts when saving an MKV and keeps them for the next download. If a font is unavailable, AniDL names it and continues. To fetch the full catalog in advance, use [`--dlFonts`](../docs/ARGUMENTS.md#--dlfonts). HIDIVE and ADN use fonts already in your configured folder.
 

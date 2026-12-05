@@ -14,7 +14,7 @@ The fork revision is set manually. CI reads it from the target manifest. The pub
 
 ### AniDL data roots and starter files
 
-Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Developer runs use `.AniDL/` beside their source or compiled entry point and seed it from loose templates. The build preserves that directory. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. Keep configuration and provider state in `config/` alongside separate device, font, video, log and tool folders. The packaged app reads the adjacent `anidl-data.zip` only for a missing or completely empty root. A hidden file or empty subfolder keeps extraction off and any missing settings use built-in defaults. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
+Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Developer runs use `.AniDL/` beside their source or compiled entry point. The build preserves that directory. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. On startup, AniDL recreates missing directories and fills missing starter settings and bundled fonts while preserving existing files and links. Developer runs read loose templates. Packaged runs read the adjacent `anidl-data.zip` and can continue with an existing profile if the ZIP is unavailable or damaged. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
 
 ### Disable manual update requests on the fork
 
