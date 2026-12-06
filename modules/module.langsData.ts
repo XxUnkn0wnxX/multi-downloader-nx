@@ -28,7 +28,6 @@ const languages: LanguageItem[] = [
 	{ cr_locale: 'ru-RU', hd_locale: 'Russian', locale: 'ru', code: 'rus', name: 'Russian' },
 	{ cr_locale: 'tr-TR', hd_locale: 'Turkish', locale: 'tr', code: 'tur', name: 'Turkish' },
 	{ cr_locale: 'hi-IN', locale: 'hi', code: 'hin', name: 'Hindi' },
-	{ locale: 'zh', code: 'cmn', name: 'Chinese (Mandarin, PRC)' },
 	{ cr_locale: 'zh-CN', locale: 'zh-CN', code: 'zho', name: 'Chinese (Mainland China)' },
 	{ cr_locale: 'zh-TW', locale: 'zh-TW', code: 'chi', name: 'Chinese (Taiwan)' },
 	{ cr_locale: 'zh-HK', locale: 'zh-HK', code: 'zh-HK', name: 'Chinese (Hong-Kong)', language: '中文 (粵語)' },

@@ -14,10 +14,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const languages = [
 	{ code: 'eng', cr_locale: 'en-US' },
-	{ code: 'jpn', cr_locale: 'ja-JP' },
-	{ code: 'eng', cr_locale: 'en-IN' }
+	{ code: 'eng', cr_locale: 'en-IN' },
+	{ code: 'hin', cr_locale: 'hi-IN' },
+	{ code: 'zho', cr_locale: 'zh-CN' },
+	{ code: 'chi', cr_locale: 'zh-TW' },
+	{ code: 'deu', cr_locale: 'de-DE' },
+	{ code: 'fixture-other', hd_locale: 'Fixture' },
+	{ code: 'jpn', cr_locale: 'ja-JP' }
 ];
-const languageData = { dubLanguageCodes: ['eng', 'hin', 'zho', 'chi', 'deu', 'jpn'], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
+const languageData = { dubLanguageCodes: [...new Set(languages.map(({ code }) => code))], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
 const enums = {
 	CrunchyVideoPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' },
 	CrunchyAudioPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' }
@@ -53,6 +58,19 @@ function compile(file, deps = {}, overrides = {}) {
 
 // Use the production registry here, not the minimal language fixture below.
 const sharedLanguages = compile('modules/module.langsData.ts');
+// Retire the unmapped Funimation-era Mandarin tag without losing mapped Chinese locales.
+assert(!sharedLanguages.languages.some(({ code }) => code === 'cmn'));
+assert(!sharedLanguages.dubLanguageCodes.includes('cmn'));
+assert(!sharedLanguages.subtitleLanguagesFilter.includes('zh'));
+for (const [locale, code] of [
+	['zh-CN', 'zho'],
+	['zh-TW', 'chi'],
+	['zh-HK', 'zh-HK']
+]) {
+	assert.equal(sharedLanguages.findLang(locale).code, code);
+	assert(sharedLanguages.dubLanguageCodes.includes(code));
+	assert(sharedLanguages.subtitleLanguagesFilter.includes(locale));
+}
 const filipino = sharedLanguages.findLang('tl-PH');
 assert.equal(filipino.code, 'tgl');
 assert.equal(filipino.name, 'Filipino');
@@ -701,9 +719,14 @@ assert.equal(parse(['--search', '--qall', '--qall=false']).qall, false, 'a requi
 assert.deepEqual(Array.from(parse(['--qall', 'deu'], {}, { e: '1' }).qallLanguages), ['deu']);
 assert.equal(parse(['--qall', 'deu'], {}, { qall: true }).qallLanguages, undefined);
 assert.equal(parse(['--qall', 'deu'], {}, { qall: false }).qallLanguages, undefined);
-for (const flags of [['--qall', 'ger'], ['--qall', ''], ['--qall='], ['--qall', ',']]) {
+for (const flags of [['--qall', 'ger'], ['--qall', 'cmn'], ['--qall', ''], ['--qall='], ['--qall', ',']]) {
 	assert.throws(() => parse(flags), /Invalid language tags for --qall/);
 }
+assert.throws(() => parse(['--dubLang', 'cmn']), /Invalid language tags for --dubLang: cmn/);
+assert.deepEqual(Array.from(parse(['--dubLang', 'fixture-other']).dubLang), ['fixture-other'], 'shared dub validation remains unchanged');
+assert.throws(() => parse(['--qall', 'fixture-other']), /Invalid language tags for --qall: fixture-other/);
+assert.throws(() => parse([], {}, { qall: true, qallLanguages: ['fixture-other'] }), /Invalid language tags for --qall: fixture-other/);
+assert.deepEqual(Array.from(parse(['--qall', 'zho,chi']).qallLanguages), ['zho', 'chi']);
 for (const service of ['hidive', 'adn']) {
 	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);
 }
@@ -916,8 +939,11 @@ for (const [argv, cfg, crunchy] of [
 }
 const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
-assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, jpn(?:\s|$)/);
-assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--dubLang .*Crunchy Only: eng, jpn Separate language tags/);
+assert.match(
+	crunchyServiceHelp.replace(/\s+/g, ' '),
+	/--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, hin, zho, chi, deu, jpn(?:\s|$)/
+);
+assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--dubLang .*Crunchy Only: eng, hin, zho, chi, deu, jpn Separate language tags/);
 assert.deepEqual(Array.from(qallOption.choices), [...new Set(languages.filter((language) => language.cr_locale).map((language) => language.code))]);
 assert.deepEqual(Array.from(args.find((arg) => arg.name === 'dubLang').choices), languageData.dubLanguageCodes);
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);

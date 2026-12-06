@@ -380,7 +380,6 @@ class Merger {
 	}
 
 	public static getLanguageCode = (from: string, _default = 'eng'): string => {
-		if (from === 'cmn') return 'chi';
 		for (const lang in iso639.iso_639_2) {
 			const langObj = iso639.iso_639_2[lang];
 			if (Object.prototype.hasOwnProperty.call(langObj, '639-1') && langObj['639-1'] === from) {

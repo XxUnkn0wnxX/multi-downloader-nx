@@ -351,7 +351,7 @@ const normalizeParsed = (program: Command, parsed: ArgvType) => {
 };
 
 // Normalize and validate only the effective language input, after CLI/config precedence.
-const normalizeLanguageCodes = (input: unknown, flag: string, validate: boolean) => {
+const normalizeLanguageCodes = (input: unknown, flag: '--dubLang' | '--qall', validate: boolean) => {
 	const values: unknown[] = Array.isArray(input) ? input : [input];
 	const codes = values.flatMap((value) =>
 		typeof value === 'string'
@@ -361,7 +361,7 @@ const normalizeLanguageCodes = (input: unknown, flag: string, validate: boolean)
 					.filter(Boolean)
 			: [String(value)]
 	);
-	const choices = args.find((item) => item.name === 'dubLang')?.choices ?? [];
+	const choices = args.find((item) => item.name === flag.slice(2))?.choices ?? [];
 	const invalid = [...new Set(codes.filter((code) => !choices.includes(code)))];
 	if (!codes.length || values.some((value) => typeof value === 'string' && !value.trim())) invalid.push('<empty>');
 	if (validate && invalid.length) {
