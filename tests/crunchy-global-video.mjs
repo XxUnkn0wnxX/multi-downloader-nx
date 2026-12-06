@@ -1442,6 +1442,7 @@ const mediaDeps = {
 				downloads.push(this.options);
 				pipelineEvents.push({ kind: 'transfer', output: this.options.output });
 				control.onMediaDownload?.(this.options);
+				if (control.failTransferFor && this.options.m3u8json?.segments[0]?.uri.includes(`/${control.failTransferFor}/`)) return { ok: false };
 				return { ok: true };
 			}
 		},
@@ -1884,6 +1885,7 @@ function resetGlobal(overrides = {}) {
 			rateFresh: false,
 			rateDiscovery: false,
 			failLicense: false,
+			failTransferFor: undefined,
 			strictLicense: false,
 			failLicenseFor: undefined,
 			hls: false,
@@ -2802,6 +2804,155 @@ assert(downloads[0].m3u8json.segments[0].uri.includes('/JA2/1/'));
 	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, queueRecovery: budget, dryRun: true }), true);
 	assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, queueRecovery: budget, dryRun: true }), true);
 	assert.equal(mediaLogs.filter((entry) => String(entry[0]).includes('Full stream discovery scans')).length, 1);
+}
+// Filtered previews and downloads use the same video scope, without adding audio tracks.
+{
+	const registry = compile('modules/module.langsData.ts', {});
+	languageItems.push(registry.findLang('de-DE'), registry.findLang('en-IN'));
+	try {
+		const filteredVersions = [
+			...versions,
+			{ guid: 'JA2', media_guid: 'fixture-de', audio_locale: 'de-DE' },
+			{ guid: 'fixture-en-in', media_guid: 'fixture-en-in-media', audio_locale: 'en-IN' }
+		];
+		const base = { ...mediaData.data[0], versions: filteredVersions };
+		const japanese = { ...base, mediaId: 'JA', lang: languageItems[1] };
+		const subtitleFixture = {
+			byDub: {
+				EN: { subtitles: { signs: { language: 'en-US', format: 'vtt', url: 'https://subtitle.example.test/filtered-english' } } },
+				JA: { subtitles: { signs: { language: 'ja-JP', format: 'vtt', url: 'https://subtitle.example.test/filtered-japanese' } } }
+			}
+		};
+		for (const { items, codes, count, extra, winner } of [
+			{ items: [japanese], codes: ['jpn'], count: 1, extra: ['jpn'], winner: 'JA' },
+			{ items: [japanese], codes: ['jpn'], count: 2, extra: ['jpn', 'deu'], winner: 'JA2' },
+			{ items: [japanese], codes: ['jpn'], count: 2, extra: ['deu'], winner: 'JA2' },
+			{ items: [base, japanese], codes: ['eng', 'jpn'], count: 3, extra: ['deu'], winner: 'JA2' },
+			{ items: [japanese, base], codes: ['jpn', 'eng'], count: 3, extra: ['deu'], winner: 'JA2' },
+			{ items: [japanese], codes: ['jpn'], count: 1, extra: ['fra'], winner: 'JA' }
+		]) {
+			let previewRows;
+			for (const dryRun of [true, false]) {
+				resetGlobal({ videoClear: true, audioClear: true, subtitleFixture });
+				service.debug = true;
+				const options = { ...mediaOptions, dubLang: codes, qallLanguages: extra, skipsubs: false, nosubs: false, dlsubs: ['all'], noASSConv: true, dryRun };
+				assert.equal(await service.downloadEpisode({ ...mediaData, data: items, requiredDubLang: codes }, options), true);
+				assert(
+					mediaLogs.some(([message]) =>
+						String(message).includes(
+							`--qall metadata: 4 catalogue entries, ${count} candidates, ${items.length} requested; eligible=true, sameEpisode=true, validSources=true.`
+						)
+					)
+				);
+				assert(mediaLogs.some(([message]) => String(message).includes('catalogue entry 4 (en-IN): valid (outside selected-language scope)')));
+				assert(!mediaRequests.some(({ target }) => target.includes('fixture-en-in')));
+				assert.equal(tokenCounter, count + 1 + items.length, 'each video source is discovered once before the selected video and audio passes');
+				for (const stage of selectionDebugStages.filter((stage) => !stage.includes('catalogue entry'))) {
+					assert(
+						mediaLogs.some(([message]) => String(message).startsWith(stage)),
+						`filtered discovery: missing stage ${stage}`
+					);
+				}
+				assert(selectedVideoRows().some((row) => row.includes(winner === 'JA2' ? '[V:deu]' : '[V:jpn]')));
+				assert.equal(mediaLogs.filter(([message]) => String(message).includes('skipping unavailable --qall language tags')).length, extra.includes('fra') ? 1 : 0);
+				if (extra.includes('fra')) assert(mediaLogs.some(([message]) => message === '[Notice: skipping unavailable --qall language tags: fra]'));
+				assert.equal(licenseCalls.length, 0, 'clear media needs no license');
+				if (dryRun) {
+					previewRows = selectedVideoRows();
+					assert.equal(downloads.length + fileWrites.size + muxCalls.length + archiveWrites.length, 0);
+				} else {
+					assert.deepEqual(selectedVideoRows(), previewRows, 'download uses the same quality index and language as preview');
+					assert.deepEqual(
+						downloads.map((input) => new URL(input.m3u8json.segments[0].uri).pathname.split('/')[1]),
+						[winner, ...items.map((item) => item.mediaId)]
+					);
+					assert.equal(muxCalls.length, 1);
+					assert.deepEqual(
+						Array.from(
+							muxCalls[0].data.filter((item) => item.type === 'Audio'),
+							(item) => item.lang.code
+						),
+						codes
+					);
+					assert.deepEqual(
+						Array.from(muxCalls[0].options.muxAudioLanguages, (lang) => lang.code),
+						codes
+					);
+					assert.deepEqual(
+						Array.from(
+							muxCalls[0].data.filter((item) => item.type === 'Subtitle'),
+							(item) => item.language.code
+						),
+						codes
+					);
+					assert.equal(archiveWrites.length, 1);
+					assert.deepEqual(
+						pipelineEvents.map(({ kind }) => kind),
+						[...Array(items.length + 1).fill('transfer'), 'mux', 'archive']
+					);
+				}
+			}
+		}
+		resetGlobal({ videoClear: true, audioClear: true, failTransferFor: 'EN' });
+		assert.equal(
+			await service.downloadEpisode(
+				{ ...mediaData, data: [base, japanese], requiredDubLang: ['eng', 'jpn'] },
+				{ ...mediaOptions, dubLang: ['eng', 'jpn'], qallLanguages: ['deu'], dryRun: false }
+			),
+			false,
+			'a failed required audio transfer must not complete a filtered download'
+		);
+		assert.equal(muxCalls.length + archiveWrites.length, 0);
+		// A CLI code may cover several regional locales; preserve all of its matches.
+		const regionalVersions = [...versions, { guid: 'JA2', media_guid: 'fixture-en-in-media', audio_locale: 'en-IN' }];
+		let regionalPreview;
+		for (const dryRun of [true, false]) {
+			resetGlobal({ videoClear: true, audioClear: true, subtitleFixture });
+			assert.equal(
+				await service.downloadEpisode(
+					{ ...mediaData, data: [{ ...japanese, versions: regionalVersions }], requiredDubLang: ['jpn'] },
+					{ ...mediaOptions, dubLang: ['jpn'], qallLanguages: ['eng'], skipsubs: false, nosubs: false, dlsubs: ['all'], noASSConv: true, dryRun }
+				),
+				true
+			);
+			assert(
+				mediaLogs.some(([message]) =>
+					String(message).includes('--qall metadata: 3 catalogue entries, 3 candidates, 1 requested; eligible=true, sameEpisode=true, validSources=true.')
+				)
+			);
+			assert(selectedVideoRows().some((row) => row.includes('[V:eng]')));
+			assert.equal(tokenCounter, 5, 'both English locales and Japanese are discovered once');
+			if (dryRun) {
+				regionalPreview = selectedVideoRows();
+				assert.equal(downloads.length + licenseCalls.length + fileWrites.size + muxCalls.length + archiveWrites.length, 0);
+			} else {
+				assert.deepEqual(selectedVideoRows(), regionalPreview);
+				assert.deepEqual(
+					downloads.map((input) => new URL(input.m3u8json.segments[0].uri).pathname.split('/')[1]),
+					['JA2', 'JA']
+				);
+				assert.equal(muxCalls.length, 1);
+				assert.deepEqual(
+					Array.from(
+						muxCalls[0].data.filter((item) => item.type === 'Audio'),
+						(item) => item.lang.code
+					),
+					['jpn']
+				);
+				assert.deepEqual(
+					Array.from(
+						muxCalls[0].data.filter((item) => item.type === 'Subtitle'),
+						(item) => item.language.code
+					),
+					['jpn']
+				);
+				assert.equal(archiveWrites.length, 1);
+			}
+		}
+	} finally {
+		service.debug = false;
+		languageItems.splice(-2);
+	}
 }
 // Default video scope follows selected item languages, not stale GUI dub options or other versions.
 resetGlobal();
@@ -5209,15 +5360,19 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			let offlineSeparate = false;
 			let offlineMixed = false;
 			let offlineChangesFormat = false;
+			let offlineFiltered = false;
+			let offlineUnavailable;
 			const offline = {
 				kind: 'offline',
 				owner: route.video,
 				controller: new AbortController(),
 				async acquire(guid, resolution) {
-					assert(['EN', 'JA'].includes(guid));
+					assert((offlineFiltered ? ['EN', 'JA', 'JA2'] : ['EN', 'JA']).includes(guid));
 					const token = `synthetic-offline-${guid}-${resolution}-${offlineEvents.length}`;
 					const url = `https://www.crunchyroll.com/offline/${resolution}/master.m3u8`;
+					const audioLocale = offlineFiltered && guid === 'JA' ? 'ja-JP' : 'en-US';
 					offlineEvents.push({ kind: 'acquire', guid, resolution, token });
+					let closed = false;
 					return {
 						contentId: guid,
 						accountId: phone.account_id,
@@ -5228,19 +5383,23 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 							token,
 							url,
 							hardSubs: {},
-							audioLocale: 'en-US',
-							subtitles: { signs: { language: 'en-US', format: 'vtt', url: subtitleUrl } },
+							audioLocale,
+							subtitles: { signs: { language: audioLocale, format: 'vtt', url: subtitleUrl } },
 							captions: {}
 						},
 						close: async () => {
-							offlineEvents.push({ kind: 'close', token });
+							if (!closed) offlineEvents.push({ kind: 'close', token });
+							closed = true;
 							return true;
 						}
 					};
 				}
 			};
 			try {
-				service.resolveDownloadRouting = async () => ({ ...route, offline });
+				service.resolveDownloadRouting = async (_options, unavailable) => {
+					offlineUnavailable = unavailable;
+					return { ...route, offline };
+				};
 				service.verifyPlaybackOwner = async () => true;
 				service.req = {
 					argv: { debug: false },
@@ -5262,6 +5421,13 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						const master = /\/offline\/(\d+)\/master\.m3u8$/.exec(url);
 						if (master) {
 							const height = Number(master[1]);
+							if (offlineFiltered) {
+								const guid = offlineEvents.filter(({ kind }) => kind === 'acquire').at(-1).guid;
+								return {
+									ok: true,
+									res: new Response(mediaMpd(guid, '1').replace('width="1920" height="1080"', `width="${Math.round((height * 16) / 9)}" height="${height}"`))
+								};
+							}
 							if ((offlineMixed && height === 1080) || (offlineChangesFormat && offlineEvents.filter((event) => event.kind === 'acquire').length > 4))
 								return { ok: true, res: new Response(mediaMpd('EN', 'current')) };
 							const group = offlineSeparate ? '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en-US",DEFAULT=YES,URI="audio.m3u8"\n' : '';
@@ -5285,6 +5451,115 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				};
 				const offlineOptions = { ...opts, vstream: 'android', astream: 'android', offlineLic: true, qall: false, q: 0, waittime: 0, discoveryTimmer: 0 };
 				const offlineOutputOptions = { ...offlineOptions, qall: true, skipsubs: false, nosubs: false, dlsubs: ['all'], noASSConv: true };
+				// Explicit offline language scopes use the same selection in previews and downloads.
+				const registry = compile('modules/module.langsData.ts', {});
+				languageItems.push(registry.findLang('de-DE'), registry.findLang('en-IN'));
+				try {
+					offlineFiltered = true;
+					const filteredData = {
+						...mediaData,
+						data: [
+							{
+								...mediaData.data[0],
+								versions: [
+									...versions,
+									{ guid: 'JA2', media_guid: 'fixture-de', audio_locale: 'de-DE' },
+									{ guid: 'fixture-en-in', media_guid: 'fixture-en-in-media', audio_locale: 'en-IN' }
+								]
+							}
+						],
+						requiredDubLang: ['eng']
+					};
+					for (const { extra, scope, winner, audio = 'eng' } of [
+						{ extra: ['jpn'], scope: ['JA'], winner: 'JA', audio: 'jpn' },
+						{ extra: ['jpn'], scope: ['EN', 'JA'], winner: 'JA' },
+						{ extra: ['deu', 'jpn'], scope: ['EN', 'JA', 'JA2'], winner: 'JA2' },
+						{ extra: ['fra'], scope: ['EN'], winner: 'EN' }
+					]) {
+						const audioGuid = audio === 'jpn' ? 'JA' : 'EN';
+						const data = {
+							...filteredData,
+							data: [{ ...filteredData.data[0], mediaId: audioGuid, lang: registry.languages.find((lang) => lang.code === audio) }],
+							requiredDubLang: [audio]
+						};
+						let previewRows;
+						for (const dryRun of [true, false]) {
+							resetGlobal({ videoClear: true, audioClear: true });
+							offlineEvents.length = 0;
+							control.onMediaDownload = () => offlineEvents.push({ kind: 'media' });
+							assert.equal(await service.downloadEpisode(data, { ...offlineOutputOptions, dubLang: [audio], qallLanguages: extra, dryRun }), true);
+							assert.equal(offlineUnavailable, undefined, 'filtered scope fits the offline discovery budget');
+							assert.deepEqual([...new Set(offlineEvents.filter(({ kind }) => kind === 'acquire').map(({ guid }) => guid))], scope);
+							assert.equal(offlineEvents.filter(({ kind }) => kind === 'acquire').length, scope.length * 4 + 2);
+							assert.deepEqual(
+								offlineEvents
+									.filter(({ kind }) => kind === 'close')
+									.map(({ token }) => token)
+									.sort(),
+								offlineEvents
+									.filter(({ kind }) => kind === 'acquire')
+									.map(({ token }) => token)
+									.sort()
+							);
+							assert(!mediaLogs.some(([message]) => String(message).includes('--qall is disabled with --offline-lic')));
+							assert.equal(
+								mediaLogs.filter(([message]) => String(message).includes('skipping unavailable --qall language tags')).length,
+								extra.includes('fra') ? 1 : 0
+							);
+							assert.equal(licenseCalls.length, 0, 'clear fixtures need no license');
+							if (dryRun) {
+								previewRows = selectedVideoRows();
+								assert.equal(downloads.length + fileWrites.size + muxCalls.length + archiveWrites.length, 0);
+							} else {
+								assert.deepEqual(selectedVideoRows(), previewRows);
+								assert.deepEqual(
+									downloads.map((input) => new URL(input.m3u8json.segments[0].uri).pathname.split('/')[1]),
+									[winner, audioGuid]
+								);
+								assert.equal(muxCalls.length, 1);
+								assert.deepEqual(
+									Array.from(
+										muxCalls[0].data.filter((item) => item.type === 'Audio'),
+										(item) => item.lang.code
+									),
+									[audio]
+								);
+								assert.equal(muxCalls[0].data.filter((item) => item.type === 'Subtitle' && item.language.code === audio).length, 1);
+								assert.equal(archiveWrites.length, 1);
+								assert.deepEqual(
+									pipelineEvents.map(({ kind }) => kind),
+									['transfer', 'transfer', 'mux', 'archive']
+								);
+							}
+						}
+					}
+					resetGlobal({ videoClear: true, audioClear: true, failTransferFor: 'EN' });
+					offlineEvents.length = 0;
+					assert.equal(await service.downloadEpisode(filteredData, { ...offlineOutputOptions, dubLang: ['eng'], qallLanguages: ['deu', 'jpn'], dryRun: false }), false);
+					assert.equal(muxCalls.length + archiveWrites.length, 0);
+					assert.deepEqual(
+						offlineEvents
+							.filter(({ kind }) => kind === 'close')
+							.map(({ token }) => token)
+							.sort(),
+						offlineEvents
+							.filter(({ kind }) => kind === 'acquire')
+							.map(({ token }) => token)
+							.sort()
+					);
+				} finally {
+					offlineFiltered = false;
+					languageItems.splice(-2);
+					resetGlobal();
+				}
+				// A requested dub plus an optional HLS source is not a safe single-source catalogue.
+				for (const dryRun of [true, false]) {
+					offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = archiveWrites.length = 0;
+					assert.equal(await service.downloadEpisode(mediaData, { ...offlineOptions, qall: true, qallLanguages: ['jpn'], dryRun }), false);
+					assert.equal(offlineEvents.filter(({ kind }) => kind === 'close').length, 8);
+					assert.equal(downloads.length + muxCalls.length + archiveWrites.length, 0);
+					assert(mediaLogs.some(([message]) => String(message).includes('Cannot safely compare offline HLS across multiple video languages.')));
+				}
 				for (const dryRun of [true, false]) {
 					offlineEvents.length = mediaLogs.length = downloads.length = muxCalls.length = archiveWrites.length = licenseCalls.length = 0;
 					fileWrites.clear();

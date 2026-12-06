@@ -22,6 +22,7 @@ export type CrunchyDownloadOptions = {
 	x: number;
 	q: number;
 	qall?: boolean;
+	qallLanguages?: string[];
 	discoveryTimmer?: number;
 	fileName: string;
 	numbers: number;

@@ -16,7 +16,7 @@ const languages = [
 	{ code: 'eng', cr_locale: 'en-US' },
 	{ code: 'jpn', cr_locale: 'ja-JP' }
 ];
-const languageData = { dubLanguageCodes: ['eng', 'hin', 'zho', 'chi', 'jpn'], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
+const languageData = { dubLanguageCodes: ['eng', 'hin', 'zho', 'chi', 'deu', 'jpn'], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
 const enums = {
 	CrunchyVideoPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' },
 	CrunchyAudioPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' }
@@ -669,6 +669,43 @@ for (const flag of ['--qall=false', '--no-qall']) {
 	assert.equal(parse([flag], { crunchyroll: { qall: true } }, { e: '1' }).qall, false, 'archive argument replacement preserves explicit CLI false');
 }
 assert.equal(parse([], { crunchyroll: { qall: true } }, { qall: false }).qall, false, 'an explicit archive override can disable the setting');
+// The optional catalogue scope never changes the requested audio list.
+for (const flags of [['--qall', 'eng,jpn', 'deu'], ['--qall', 'eng', 'jpn', 'deu'], ['--qall=eng,jpn,deu'], ['-qall', 'eng,jpn,deu'], ['--qall', 'eng,jpn,deu,jpn']]) {
+	const filtered = parse(['--dubLang', 'jpn', ...flags, '-e', '1']);
+	assert.equal(filtered.qall, true);
+	assert.deepEqual(Array.from(filtered.qallLanguages), ['eng', 'jpn', 'deu']);
+	assert.deepEqual(Array.from(filtered.dubLang), ['jpn']);
+	assert.equal(filtered.e, '1');
+}
+{
+	const filtered = parse(['--dubLang', 'eng,', 'jpn', '--qall', 'deu', '-e', '1']);
+	assert.deepEqual(Array.from(filtered.dubLang), ['eng', 'jpn']);
+	assert.deepEqual(Array.from(filtered.qallLanguages), ['deu']);
+	for (const extra of [['jpn'], ['deu,', 'jpn']]) {
+		const offline = parse(['--dubLang', 'eng', '--offline-lic', '--qall', ...extra, '-e', '1']);
+		assert.equal(offline.offlineLic, true);
+		assert.equal(offline.qall, true);
+		assert.deepEqual(Array.from(offline.dubLang), ['eng']);
+		assert.deepEqual(Array.from(offline.qallLanguages), extra.length === 1 ? ['jpn'] : ['deu', 'jpn']);
+	}
+}
+for (const flags of [['--qall'], ['--qall=true'], ['--no-qall'], ['--qall=false']]) {
+	const parsed = parse(['--qall', 'invalid-overridden-tag', ...flags]);
+	assert.equal(parsed.qall, !flags[0].includes('false') && flags[0] !== '--no-qall');
+	assert.equal(parsed.qallLanguages, undefined);
+}
+assert.deepEqual(Array.from(parse(['--qall', 'eng', '--qall', 'deu']).qallLanguages), ['deu']);
+assert.deepEqual(Array.from(parse(['--qall', 'deu', '--', 'eng']).qallLanguages), ['deu']);
+assert.equal(parse(['--search', '--qall', '--qall=false']).qall, false, 'a required operand is not a qall occurrence');
+assert.deepEqual(Array.from(parse(['--qall', 'deu'], {}, { e: '1' }).qallLanguages), ['deu']);
+assert.equal(parse(['--qall', 'deu'], {}, { qall: true }).qallLanguages, undefined);
+assert.equal(parse(['--qall', 'deu'], {}, { qall: false }).qallLanguages, undefined);
+for (const flags of [['--qall', 'ger'], ['--qall', ''], ['--qall='], ['--qall', ',']]) {
+	assert.throws(() => parse(flags), /Invalid language tags for --qall/);
+}
+for (const service of ['hidive', 'adn']) {
+	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);
+}
 output.log('ok - Crunchyroll qall option, config default and CLI parsing');
 
 assert.equal(parse([]).discoveryTimmer, undefined);
@@ -878,6 +915,7 @@ for (const [argv, cfg, crunchy] of [
 }
 const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
+assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, hin, zho, chi, deu, jpn/);
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /all, series, video, playlist or live_event.*Defaults to all/);

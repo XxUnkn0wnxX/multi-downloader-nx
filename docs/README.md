@@ -37,7 +37,7 @@ Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{typ
 
 **Can video bitrate differ?** Yes. Video bitrate can vary by dub and endpoint. On that episode, the Japanese dub offered a higher-bitrate video option than the tested English dub.
 
-**Can I keep English audio and look for better video?** **(Crunchyroll only)** Yes. `--dubLang eng` keeps English audio, `--qall` checks video across all available dubs, and `-q 0` picks the best compatible stream it finds. Use `--qall` sparingly. The extra requests can trigger rate limits that interrupt normal viewing.
+**Can I keep English audio and look for better video?** **(Crunchyroll only)** Yes. `--dubLang eng` keeps English audio, `--qall` checks video across all available dubs, and `-q 0` picks the best compatible stream it finds. To limit the comparison, pass extra languages, such as `--qall deu,jpn`, without adding audio tracks. This works for previews and downloads. Use `--qall` sparingly. The extra requests can trigger rate limits that interrupt normal viewing.
 
 Replace `SEASON_ID` with your season ID to download episode 6 with English audio. Run the optional `--dry-run` command first if you want to inspect the choice.
 

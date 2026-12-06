@@ -90,7 +90,7 @@ For special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `-q ${qualityLevel}` | `number` | `No` | `—` | `0` | `global.q` |
 
-Use the listed quality number. The default is 0 for the maximum quality. Set q under global or a provider group to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use --qall to include all languages. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.
+Use the listed quality number. The default is 0 for the maximum quality. Set q under global or a provider group to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use bare --qall to include all languages, or pass explicit extra language tags to limit the comparison. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.
 #### `-x`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
@@ -468,11 +468,11 @@ Use the numeric series ID for HIDIVE. On Crunchyroll, use the series ID. This su
 Look up or download a title by its legacy Crunchyroll ID.
 #### `--qall`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
-| --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --qall` | `boolean` | `No` | `—` | `false` | `crunchyroll.qall` or `global.qall` |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Crunchyroll | `--service crunchy --qall [language tags]` | `boolean` | `No` | `—` | [`und`, `eng`, `spa`, `spa-419`, `spa-ES`, `por`, `fra`, `deu`, `ara-ME`, `ara`, `ita`, `rus`, `tur`, `hin`, `cmn`, `zho`, `chi`, `zh-HK`, `kor`, `cat`, `pol`, `tha`, `tam`, `may`, `vie`, `ind`, `tel`, `tgl`, `jpn`] | `false` | `crunchyroll.qall` or `global.qall` |
 
-Scan all languages and show every eligible Crunchyroll video quality in streaming mode. The experimental `--offline-lic` mode ignores `--qall` and prints a notice. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. This sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; switching --qall can change them.
+With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional CLI language tags (the same as `--dubLang`, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.
 #### `--discovery-timmer`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -598,7 +598,7 @@ Fixes subtitle dialogues that go over the video length (deletes dialogues where 
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --bypasssync` | `boolean` | `No` | `—` | `false` | `crunchyroll.bypasssync` or `global.bypasssync` |
 
-Bypass video/audio timing checks for selected dubs and all-language --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.
+Bypass video/audio timing checks for selected-dub and --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.
 #### `--checklangs`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -612,7 +612,7 @@ CLI-only. List advertised audio and subtitle languages for a season (-s), series
 | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll | `--service crunchy --offline-lic` | `boolean` | `No` | `—` | `false` | `—` |
 
-CLI-only. Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Scans the selected dubs with the compact quality list and ignores `--qall`. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).
+CLI-only. Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Scans the selected dubs with the compact quality list by default. An explicit `--qall` language list adds video sources within the existing discovery and timing limits; bare `--qall` is ignored. Offline HLS remains limited to one selected dub without extra video locales. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).
 #### `--noaudio`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

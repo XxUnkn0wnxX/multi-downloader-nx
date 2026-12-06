@@ -3307,7 +3307,7 @@ export default class Crunchy implements ServiceClass {
 		};
 		options.queueRecovery = state.budget;
 		options.recoveryState = state;
-		if (options.offlineLic && options.qall) {
+		if (options.offlineLic && options.qall && !options.qallLanguages?.length) {
 			options.qall = false;
 			if (!state.budget.offlineQallNoticeShown) {
 				console.info('--qall is disabled with --offline-lic because full discovery makes too many requests. Scanning the selected dubs.');
@@ -3378,7 +3378,15 @@ export default class Crunchy implements ServiceClass {
 
 		const selectedLocales = new Set<string>(requested.filter((version): version is EpisodeVersion => !!version).map((version) => version.audio_locale));
 		const allDubs = data.allDubs ?? options.allDubs;
-		const activeVersions = options.qall ? versions : requested.every(Boolean) ? versions?.filter((version) => selectedLocales.has(version.audio_locale)) : [];
+		const extraLanguages = options.qall ? options.qallLanguages : undefined;
+		const extraLocales = extraLanguages?.length ? new Set(langsData.languages.filter((lang) => extraLanguages.includes(lang.code)).map((lang) => lang.cr_locale)) : undefined;
+		const activeVersions = options.qall
+			? extraLocales
+				? versions?.filter((version) => selectedLocales.has(version.audio_locale) || extraLocales.has(version.audio_locale))
+				: versions
+			: requested.every(Boolean)
+				? versions?.filter((version) => selectedLocales.has(version.audio_locale))
+				: [];
 		const perRequestDiscovery = !!options.qall || selectedLocales.size > 1;
 		const discoveryPause = options.discoveryTimmer;
 		const eligible =
@@ -3396,8 +3404,14 @@ export default class Crunchy implements ServiceClass {
 				languageCode: langsData.languages.find((lang) => lang.cr_locale === version.audio_locale)?.code || ''
 			}));
 		const validSources = sources.every((source) => source.guid && source.locale && source.languageCode);
+		if (eligible && sameEpisode && validSources && extraLanguages?.length) {
+			const missing = [...new Set(extraLanguages)].filter((code) => !sources.some((source) => source.languageCode === code));
+			if (missing.length) console.info(`[Notice: skipping unavailable --qall language tags: ${missing.join(', ')}]`);
+		}
 		if (this.debug) {
-			debugSelection(`scope: ${options.qall ? 'full catalogue' : 'selected languages'}, ${selectedLocales.size} requested locale(s).`);
+			debugSelection(
+				`scope: ${options.qall ? (extraLocales ? `selected languages plus ${extraLanguages?.join(', ')}` : 'full catalogue') : 'selected languages'}, ${selectedLocales.size} requested locale(s).`
+			);
 			debugSelection(
 				`metadata: ${versions?.length ?? 0} catalogue entries, ${sources.length} candidates, ${requested.length} requested; eligible=${eligible}, sameEpisode=${sameEpisode}, validSources=${validSources}.`
 			);
@@ -3420,7 +3434,7 @@ export default class Crunchy implements ServiceClass {
 					const canonical = unique.find((item) => item.guid === version.guid);
 					if (canonical && (canonical.audio_locale !== version.audio_locale || canonical.media_guid !== version.media_guid)) issues.push('conflicting version metadata');
 					if (index < VIDEO_SELECTION_DEFAULTS.maxVersions || issues.length) {
-						const outsideScope = !options.qall && !activeVersions?.some((active) => active.guid === version.guid);
+						const outsideScope = (!options.qall || !!extraLocales) && !activeVersions?.some((active) => active.guid === version.guid);
 						debugSelection(
 							`metadata: catalogue entry ${index + 1} (${localeLabel(version.audio_locale)}): ${issues.length ? issues.join(', ') : 'valid'}${outsideScope ? ' (outside selected-language scope)' : ''}.`
 						);
@@ -3747,8 +3761,12 @@ export default class Crunchy implements ServiceClass {
 					}
 					let offlineDashSelection: CatalogVideo | undefined;
 					if (offlineHls.length) {
-						if (preferred.length !== 1) {
-							console.error('Cannot safely compare offline HLS across multiple dubs.');
+						if (preferred.length !== 1 || sources.some((source) => !selectedLocales.has(source.locale))) {
+							console.error(
+								preferred.length !== 1
+									? 'Cannot safely compare offline HLS across multiple dubs.'
+									: 'Cannot safely compare offline HLS across multiple video languages.'
+							);
 							return false;
 						}
 						if (discovery.status === 'fallback' && discovery.reason !== 'offline manifest unavailable for a video source') {
@@ -3808,7 +3826,7 @@ export default class Crunchy implements ServiceClass {
 									bandwidth: entry.bandwidth
 								})),
 								selectedIndex,
-								{ compact: true }
+								{ compact: !options.qall }
 							)}`
 						);
 						const hlsChoice = hlsChoices.get(choice);

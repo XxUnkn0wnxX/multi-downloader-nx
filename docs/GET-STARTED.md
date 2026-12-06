@@ -458,9 +458,9 @@ Replace `SEASON_ID` and the episode number, then run the download command. The o
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
 
-Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list. If `--qall` is enabled, AniDL prints a notice and continues with the selected dubs because the wider scan makes too many requests.
+Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list by default. An explicit list such as `--dubLang eng --qall deu,jpn` adds German and Japanese video candidates while keeping only English audio, subject to the offline discovery and timing limits. The comparison applies to previews and downloads. Bare `--qall` still prints a notice and continues with the selected dubs because the all-language scan makes too many requests.
 
-A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
+A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub without additional video locales; offline HLS comparisons across languages stop before transfer. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
 
 ### Choose audio and quality
 
@@ -468,7 +468,7 @@ By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest 
 
 - Use `--dubLang jpn,eng` to request specific audio languages. Each requested dub must be available for that episode.
 - Use `--allDubs` to download the dubs available for each episode, even when a configured dub is missing.
-- Use `--qall` **(Crunchyroll only)** to search all available languages for video qualities and display the full quality list. It takes longer and sends more requests, which can trigger rate limits that affect normal viewing.
+- Use `--qall` **(Crunchyroll only)** to display the full quality list for every available language, or pass optional language tags to limit the comparison to those tags plus your selected dubs. Scanning additional languages can take longer and may trigger rate limits that affect normal viewing.
 
 The default quality list compares video sources for your selected audio languages. In the numbered list, `[Current M]` and `[Legacy M]` show source families, while labels such as `[V:jpn]` identify the video source language. Enter a listed number with `-q` to select it. Audio has its own list. For example, `[A:jpn]` marks Japanese audio.
 
@@ -481,7 +481,7 @@ Direct episode-ID and `--extid` **(Crunchyroll only)** selections use the first 
 
 The compact quality list shows up to four Current and four Legacy entries in each of its three highest resolution groups. Hidden rows leave gaps in the numbers, and the selected entry stays visible. Switching to the all-language list can change those numbers.
 
-Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` under `crunchyroll:` for future runs. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
+Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` under `crunchyroll:` for future runs. With no language list, streaming compares every available language. Pass extra language tags, separated by commas or spaces, to compare video for those languages and the episode’s selected dubs. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while keeping English and Japanese audio in that order. An overlapping tag such as `--dubLang jpn --qall jpn` does not duplicate the video source or add audio tracks. Unavailable extra language tags are skipped with a notice. The same scoped quality selection applies to previews and downloads, including explicit language lists with `--offline-lic` within its existing limits. Bare `--qall` remains disabled in offline mode. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
 
 AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 

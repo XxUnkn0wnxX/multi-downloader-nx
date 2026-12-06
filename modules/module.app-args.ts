@@ -61,6 +61,7 @@ export let argvC: {
 	extid: string | undefined;
 	q: number;
 	qall: boolean;
+	qallLanguages?: string[];
 	discoveryTimmer?: number;
 	x: number;
 	cstream: keyof typeof CrunchyVideoPlayStreams;
@@ -131,6 +132,7 @@ const processArgv = (program: Command, requireSingleService = false) => {
 	let sawService = false;
 	let sawDevice = false;
 	let webProfile: string | undefined;
+	let qallLanguages: string[] | undefined;
 	const push = (arg: string) => {
 		argv.push(arg);
 		if (requiredOperand) {
@@ -156,7 +158,7 @@ const processArgv = (program: Command, requireSingleService = false) => {
 	for (let i = 2; i < process.argv.length; i++) {
 		const arg = process.argv[i];
 
-		if (arg === '--' && !requiredOperand) return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length, webProfile };
+		if (arg === '--' && !requiredOperand) return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length, webProfile, qallLanguages };
 		if (requireSingleService && /^--?service(?:=|$)/.test(arg)) {
 			if (sawService) program.error(singleServiceError);
 			sawService = true;
@@ -197,10 +199,19 @@ const processArgv = (program: Command, requireSingleService = false) => {
 			}
 		}
 
-		if (arg === '--qall=false' || arg === '--qall=true') {
-			push(arg === '--qall=false' ? '--no-qall' : '--qall');
+		// Preserve the boolean option and capture only its optional CLI language list.
+		if (!requiredOperand && (arg === '--qall' || arg === '-qall' || arg.startsWith('--qall='))) {
+			const value = arg.startsWith('--qall=') ? arg.slice('--qall='.length) : undefined;
+			qallLanguages = undefined;
+			push(value === 'false' ? '--no-qall' : '--qall');
+			if (value === undefined) {
+				const languages: string[] = [];
+				while (i + 1 < process.argv.length && !process.argv[i + 1].startsWith('-')) languages.push(process.argv[++i]);
+				if (languages.length) qallLanguages = languages;
+			} else if (value !== 'true' && value !== 'false') qallLanguages = [value];
 			continue;
 		}
+		if (!requiredOperand && arg === '--no-qall') qallLanguages = undefined;
 
 		if (/^-[a-zA-Z]{2,}$/.test(arg)) {
 			const found = args.find((a) => a.name === arg.substring(1) || a.alias === arg.substring(1));
@@ -228,7 +239,7 @@ const processArgv = (program: Command, requireSingleService = false) => {
 		push(arg);
 	}
 
-	return { argv, delimiterIndex: undefined, webProfile };
+	return { argv, delimiterIndex: undefined, webProfile, qallLanguages };
 };
 
 // Preserve explicit empty selectors and positional arguments for standalone actions.
@@ -339,9 +350,9 @@ const normalizeParsed = (program: Command, parsed: ArgvType) => {
 	}
 };
 
-// Normalize and validate only the effective dub language input, after CLI/config precedence.
-const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
-	const values: unknown[] = Array.isArray(parsed.dubLang) ? parsed.dubLang : [parsed.dubLang];
+// Normalize and validate only the effective language input, after CLI/config precedence.
+const normalizeLanguageCodes = (input: unknown, flag: string, validate: boolean) => {
+	const values: unknown[] = Array.isArray(input) ? input : [input];
 	const codes = values.flatMap((value) =>
 		typeof value === 'string'
 			? value
@@ -354,10 +365,18 @@ const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
 	const invalid = [...new Set(codes.filter((code) => !choices.includes(code)))];
 	if (!codes.length || values.some((value) => typeof value === 'string' && !value.trim())) invalid.push('<empty>');
 	if (validate && invalid.length) {
-		console.error(`Invalid language tags for --dubLang: ${invalid.join(', ')}`);
+		console.error(`Invalid language tags for ${flag}: ${invalid.join(', ')}`);
 		process.exit(1);
 	}
-	parsed.dubLang = codes;
+	return codes;
+};
+
+const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
+	parsed.dubLang = normalizeLanguageCodes(parsed.dubLang, '--dubLang', validate);
+};
+
+const normalizeQallLanguages = (parsed: ArgvType, languages?: string[]) => {
+	if (parsed.qall && languages !== undefined) parsed.qallLanguages = [...new Set(normalizeLanguageCodes(languages, '--qall', true))];
 };
 
 const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
@@ -445,6 +464,7 @@ const appArgv = (
 
 	if (!diagnostic) {
 		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
+		normalizeQallLanguages(parsed, processed.qallLanguages);
 		normalizeCC(parsed, isGUI);
 	}
 	normalizeParsed(argv, parsed);
@@ -462,12 +482,12 @@ const appArgv = (
 
 const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<typeof argvC>, isGUI = false) => {
 	const argv = getCommander(cfg, isGUI, false, currentCliService(isGUI));
-	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile } = processArgv(argv);
+	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile, qallLanguages: cliQallLanguages } = processArgv(argv);
 	const overrides: string[] = [];
 	let overrideWebProfile: string | undefined;
 
 	for (const [rawKey, val] of Object.entries(override)) {
-		if (val === undefined) continue;
+		if (val === undefined || rawKey === 'qallLanguages') continue;
 		if (rawKey === 'webProfile') {
 			overrideWebProfile = String(val);
 			continue;
@@ -496,6 +516,7 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	if (override.all === false) parsed.all = false;
 
 	normalizeDubLang(parsed, !isGUI);
+	normalizeQallLanguages(parsed, override.qallLanguages ?? (override.qall === undefined ? cliQallLanguages : undefined));
 	normalizeCC(parsed, isGUI);
 	normalizeParsed(data, parsed);
 	markActionSelection(data, parsed, isGUI, cfg);
