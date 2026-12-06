@@ -371,10 +371,12 @@ Save your settings in `cli-defaults.yml` in the configuration folder, or use `cl
 global:
   q: 0
   dubLang: [jpn, eng]
+  offline-lic: false
 
 crunchyroll:
   vstream: androidtv
   astream: android
+  qall: false
 
 hidive:
   vstream: web
@@ -385,6 +387,9 @@ hidive:
 This example requests the highest quality. Crunchyroll uses Android TV video and phone audio. HIDIVE uses Web video, API audio and searches for series. With no stream settings, HIDIVE uses API for both tracks. A `web` selection uses the Firefox or Chrome profile saved at sign-in.
 
 A CLI flag wins for that command. Otherwise, AniDL checks the provider group, then applicable settings in `global:`, then the built-in default. For example, `vstream: api` under `global:` applies to HIDIVE. Crunchyroll skips that value. When a provider overrides an applicable global setting, one startup warning lists the overlapping keys.
+
+- `offline-lic` is a boolean for Crunchyroll and HIDIVE CLI downloads and language checks (`--checklangs`). Set it under `global:` to share the preference, or under `crunchyroll:` or `hidive:` to override it for that provider. It defaults to `false` and has no effect on ADN or the GUI. Pass `--offline-lic=false` to use regular streaming for one command.
+- `qall` is read only from `crunchyroll:`. Use `false` (default) for selected dubs, `true` for all video languages, or a list such as `[deu, jpn]` to add specific video languages. A CLI `--qall` option replaces the saved scope. In offline mode, `true` is ignored but language lists work within the existing offline limits.
 
 ### Move existing flat settings
 
@@ -420,7 +425,7 @@ Use `--checklangs` on Crunchyroll or HIDIVE to see which audio and subtitle lang
 ./aniDL --service hidive --checklangs --offline-lic -e EPISODE_ID
 ```
 
-Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languages from the playback response and audio languages from one DASH manifest per episode. This mode stops before quality selection and transfer. Add `--offline-lic` to check offline catalogue information with the saved Android phone sign-in. HIDIVE does not advertise offline subtitle languages in that catalogue.
+Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languages from the playback response and audio languages from one DASH manifest per episode. This mode stops before quality selection and transfer. Add `--offline-lic` or save `offline-lic: true` in the [CLI defaults](#cli-defaults) to check offline catalogue information with the saved Android phone sign-in. HIDIVE does not advertise offline subtitle languages in that catalogue. If offline mode is enabled in the defaults, pass `--offline-lic=false` for a streaming language report.
 
 ## HIDIVE streaming
 
@@ -451,6 +456,8 @@ In Rev10, sign in once with `--service hidive --device android`, then add `--off
 
 The preview checks offline eligibility and requested languages before any acquisition. Use `-q 1` for LOW, `-q 2` for MEDIUM, and `-q 3` or `-q 0` for HIGH. AniDL preserves `--dubLang` order and uses the episode’s offline languages for `--allDubs`. Each dub has its own acquisition and license. If AniDL cannot verify that the requested dubs share compatible video, choose one dub or use the regular HIDIVE download.
 
+To use this mode by default, set `offline-lic: true` under `hidive:` or `global:` in the [CLI defaults](#cli-defaults). Pass `--offline-lic=false` to use regular streaming for one command.
+
 ## Crunchyroll CLI
 
 Follow the [sign-in guide](AUTHENTICATION.md#crunchyroll), then use the [episode download commands](#download-the-episode) with the stream or language options below.
@@ -471,7 +478,7 @@ If AniDL reports a missing login for video or audio, follow the named sign-in me
 
 ### Experimental Android phone downloads
 
-`--offline-lic` uses the saved Android phone sign-in for both video and audio. Pass it explicitly on the CLI to override `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. Use regular streaming for `--novids` or `--keepAllVideos`. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
+`--offline-lic` uses the saved Android phone sign-in for both video and audio. Enable it on the CLI or set `offline-lic: true` under `crunchyroll:` or `global:` in the [CLI defaults](#cli-defaults). It overrides `--vstream`, `--astream` and `--cstream`. The account needs the offline viewing benefit, and the episode needs compatible raw video. Use soft subtitles with this mode. Use regular streaming for `--novids` or `--keepAllVideos`. [Android phone sign-in](AUTHENTICATION.md#android-phone-or-tablet)
 
 Replace `SEASON_ID` and the episode number, then run the download command. The optional `--dry-run` command stops after stream selection and session cleanup, before licensing or transfer.
 
@@ -489,9 +496,9 @@ Replace `SEASON_ID` and the episode number, then run the download command. The o
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
 
-Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list by default. An explicit list such as `--dubLang eng --qall deu,jpn` adds German and Japanese video candidates while keeping only English audio, subject to the offline discovery and timing limits. The comparison applies to previews and downloads. Bare `--qall` still prints a notice and continues with the selected dubs because the all-language scan makes too many requests.
+Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list by default. An explicit list such as `--dubLang eng --qall deu,jpn`, or the corresponding saved `qall: [deu, jpn]`, adds German and Japanese video candidates while keeping only English audio, subject to the offline discovery and timing limits. The comparison applies to previews and downloads. Bare `--qall` or configured `qall: true` still prints a notice and continues with the selected dubs because the all-language scan makes too many requests.
 
-A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub without additional video locales; offline HLS comparisons across languages stop before transfer. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Omit `--offline-lic` to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
+A download with `--offline-lic` requires a Widevine CDM. When the phone download route falls back to supported HLS, select one dub without additional video locales; offline HLS comparisons across languages stop before transfer. Clear HLS and supported AES-128 HLS transfer without a Widevine license request. Leave offline mode disabled in the defaults, or pass `--offline-lic=false`, to use the regular streaming flow. [CDM setup](../widevine/README.md) · [Episode capacity checks](CRUNCHYROLL-RECOVERY.md#episode-capacity-checks)
 
 ### Choose audio and quality
 
@@ -514,7 +521,7 @@ The compact quality list shows up to four Current and four Legacy entries in eac
 
 Pass extra language tags after `--qall`, separated by commas or spaces. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video and keeps English and Japanese audio in that order. Overlapping tags do not duplicate sources. AniDL skips unavailable extra tags with a notice.
 
-In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `crunchyroll:` to use that scope by default. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
+In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `crunchyroll:` to use that scope by default, or save a language list such as `qall: [deu, jpn]` (a comma- or space-separated string also works). This setting is not read from `global:` or other provider groups. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
 
 AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 

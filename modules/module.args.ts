@@ -36,7 +36,10 @@ export type TAppArg<T extends boolean | string | number | unknown[], K = any> = 
 	sharedHelp?: string;
 	serviceDocs?: Partial<Record<'crunchy' | 'hidive' | 'adn', { usage: string; description: string; choices?: string[]; default?: string }>>;
 	providerConfig?: boolean;
+	// This setting is read only from its supported provider group, not global.
+	configProviderOnly?: boolean;
 	docDescribe: true | string; // true means use describe for the docs
+	docType?: string; // Reader-facing type when it differs from the parser type
 	defaultLabel?: string;
 	default?:
 		| T
@@ -270,11 +273,13 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'qall',
 		group: 'dl',
+		configProviderOnly: true,
+		docType: 'boolean or language list',
 		describe:
 			'Scan all Crunchyroll languages and show all video qualities (slower; may cause rate limits). Optional comma- or space-separated tags add video languages to selected dubs: ' +
 			crunchyDubLanguageCodes.join(', '),
 		docDescribe:
-			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional Crunchyroll language tags (the same as the Crunchyroll `--dubLang` choices, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
+			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional Crunchyroll language tags (the same as the Crunchyroll `--dubLang` choices, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. Under `crunchyroll:`, set `qall: false` (default), `qall: true` or a list such as `qall: [deu, jpn]`. A comma- or space-separated string of tags also works. A CLI flag replaces the saved scope; `--qall=false` disables it for one run. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` or configured `qall: true` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
 		default: { default: false },
 		choices: crunchyDubLanguageCodes,
 		service: ['crunchy'],
@@ -605,7 +610,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'boolean',
 		describe: 'List episode audio and subtitle languages.',
 		docDescribe:
-			'CLI-only. List advertised audio and subtitle languages for a season (-s), series (--srz) or episode and movie IDs (-e). Separate direct content IDs with commas, or combine a series or season with -e to filter episodes. With --offline-lic, use the Android phone sign-in and report offline availability from catalogue metadata. This mode stops before quality selection or offline acquisition.',
+			'CLI-only. List advertised audio and subtitle languages for a season (-s), series (--srz) or episode and movie IDs (-e). Separate direct content IDs with commas, or combine a series or season with -e to filter episodes. With `--offline-lic` or configured `offline-lic: true`, use the Android phone sign-in and report offline availability from catalogue metadata. Pass `--offline-lic=false` to request a streaming report. This mode stops before quality selection or offline acquisition.',
 		default: false,
 		usage: ''
 	},
@@ -619,12 +624,12 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			hidive: {
 				usage: '',
 				description:
-					'CLI-only. Use the saved HIDIVE Android phone sign-in for both tracks, overriding `--vstream`, `--astream` and their configured defaults. The episode must allow offline viewing. Select LOW with `-q 1`, MEDIUM with `-q 2`, or HIGH with `-q 3` or `-q 0`. The preview checks eligibility, quality tier and languages before acquisition. Explicit dubs keep their requested order. `--allDubs` uses the offline language list. Combining dubs with video requires compatible video across the selected dubs. Use regular streaming for subtitles alone. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads).'
+					'Use the saved HIDIVE Android phone sign-in for both tracks, overriding `--vstream`, `--astream` and their configured defaults. Set `offline-lic: true` under `hidive:` or `global:` to enable it by default for CLI downloads and `--checklangs`; the built-in default is false. Use `--offline-lic=false` to disable it for one command. The episode must allow offline viewing. Select LOW with `-q 1`, MEDIUM with `-q 2`, or HIGH with `-q 3` or `-q 0`. The preview checks eligibility, quality tier and languages before acquisition. Explicit dubs keep their requested order. `--allDubs` uses the offline language list. Combining dubs with video requires compatible video across the selected dubs. Use regular streaming for subtitles alone. [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads).'
 			}
 		},
 		docDescribe:
-			'CLI-only. Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Scans the selected dubs with the compact quality list by default. An explicit `--qall` language list adds video sources within the existing discovery and timing limits; bare `--qall` is ignored. Offline HLS remains limited to one selected dub without extra video locales. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).',
-		default: false,
+			'Use the saved Crunchyroll Android phone sign-in for both tracks on accounts with offline viewing. Overrides `--vstream`, `--astream`, `--cstream` and their configured defaults. Set `offline-lic: true` under `crunchyroll:` or `global:` to enable it by default for CLI downloads and `--checklangs`; the built-in default is false. Use `--offline-lic=false` to disable it for one command. Scans the selected dubs with the compact quality list by default. An explicit or configured `qall` language list adds video sources within the existing discovery and timing limits; bare `--qall` or configured `qall: true` is ignored. Offline HLS remains limited to one selected dub without extra video locales. [Crunchyroll offline downloads](GET-STARTED.md#experimental-android-phone-downloads).',
+		default: { default: false },
 		usage: ''
 	},
 	{
@@ -1332,6 +1337,7 @@ export function legacyConfigDestination(key: string): { group: 'crunchyroll' | '
 }
 
 const applicableGlobalDefault = (option: (typeof args)[number], cfg: Record<string, unknown>, provider?: string) => {
+	if (option.configProviderOnly) return undefined;
 	if (!(provider ? acceptsConfigOption(option, provider) : sharedConfigOption(option))) return undefined;
 	const value = normalizeLegacyStream(option.name, configuredGroupValue(cfg.global, option));
 	const choices = provider === 'hidive' ? (option.serviceDocs?.hidive?.choices ?? option.choices) : option.choices;

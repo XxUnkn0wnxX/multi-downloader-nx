@@ -213,6 +213,12 @@ const processArgv = (program: Command, requireSingleService = false) => {
 		}
 		if (!requiredOperand && arg === '--no-qall') qallLanguages = undefined;
 
+		// Allow an explicit CLI value to override the saved offline preference.
+		if (!requiredOperand && (arg === '--offline-lic=true' || arg === '--offline-lic=false')) {
+			push(arg === '--offline-lic=true' ? '--offline-lic' : '--no-offline-lic');
+			continue;
+		}
+
 		if (/^-[a-zA-Z]{2,}$/.test(arg)) {
 			const found = args.find((a) => a.name === arg.substring(1) || a.alias === arg.substring(1));
 			if (found) {
@@ -301,7 +307,8 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		parsed.configuredSkipOptions = skipOptions.filter((name) => !explicit(name) && configuredForCrunchy(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
-	parsed['offline-lic'] = parsed.offlineLic = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && explicit('offlineLic') && parsed.offlineLic === true;
+	parsed['offline-lic'] = parsed.offlineLic =
+		!isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && !parsed.checkStatus && !parsed.checkAuth && parsed.offlineLic === true;
 	parsed.checklangs = !isGUI && explicit('checklangs') && parsed.checklangs === true;
 	if (parsed.checklangs && ['auth', 'device', 'token', 'update', 'addArchive', 'downloadArchive'].some(explicit)) {
 		console.error('--checklangs cannot be combined with sign-in, update or archive commands.');
@@ -315,6 +322,8 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 			const option = declaredOption(program, item.name);
 			if (!option) return false;
 			const native = option.attributeName();
+			// A configured offline preference is not an explicit action selector.
+			if (item.name === 'offline-lic') return explicit(native) && parsed[native] === true;
 			return item.type === 'boolean'
 				? parsed[native] === true
 				: program.getOptionValueSource(native) === 'cli' || (item.default === undefined && parsed[native] !== undefined);
@@ -376,7 +385,19 @@ const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
 };
 
 const normalizeQallLanguages = (parsed: ArgvType, languages?: string[]) => {
-	if (parsed.qall && languages !== undefined) parsed.qallLanguages = [...new Set(normalizeLanguageCodes(languages, '--qall', true))];
+	const scope: unknown = parsed.qall;
+	let effectiveLanguages: unknown = languages;
+	// Commander retains the YAML default only when no explicit CLI override wins.
+	if (scope === true || scope === 'true') parsed.qall = true;
+	else if (scope === false || scope === 'false') parsed.qall = false;
+	else if (typeof scope === 'string' || (Array.isArray(scope) && scope.every((tag) => typeof tag === 'string'))) {
+		parsed.qall = true;
+		effectiveLanguages ??= scope;
+	} else {
+		console.error('Invalid value for --qall: expected true, false or Crunchyroll language tags');
+		process.exit(1);
+	}
+	if (parsed.qall && effectiveLanguages !== undefined) parsed.qallLanguages = [...new Set(normalizeLanguageCodes(effectiveLanguages, '--qall', true))];
 };
 
 const normalizeCC = (parsed: ArgvType, isGUI: boolean) => {
@@ -500,7 +521,7 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 				overrides.push('--CC', String(val));
 				continue;
 			}
-			if (!normalizedVal && key === 'qall') overrides.push('--no-qall');
+			if (!normalizedVal && (key === 'qall' || key === 'offline-lic')) overrides.push(`--no-${key}`);
 			if (normalizedVal) overrides.push(key.length > 1 ? `--${key}` : `-${key}`);
 		} else {
 			overrides.push(key.length > 1 ? `--${key}` : `-${key}`, String(normalizedVal));
@@ -625,6 +646,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	}
 
 	program.addOption(program.createOption('--no-qall').hideHelp());
+	program.addOption(program.createOption('--no-offline-lic').hideHelp());
 
 	program.configureHelp({
 		visibleOptions(command) {

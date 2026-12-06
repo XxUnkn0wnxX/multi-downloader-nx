@@ -229,6 +229,8 @@ for (const provider of ['crunchy', 'hidive', 'adn']) {
 }
 assert.equal(buildDefault().global.server, 1);
 assert.equal(buildDefault().hidive['search-type'], 'all');
+assert.equal(buildDefault().crunchyroll.qall, false);
+assert.equal(buildDefault().global.qall, undefined);
 
 function parse(argv, config = {}, override, directOverride = false, isGUI = false, service = 'crunchy') {
 	const errors = [];
@@ -727,6 +729,34 @@ assert.deepEqual(Array.from(parse(['--dubLang', 'fixture-other']).dubLang), ['fi
 assert.throws(() => parse(['--qall', 'fixture-other']), /Invalid language tags for --qall: fixture-other/);
 assert.throws(() => parse([], {}, { qall: true, qallLanguages: ['fixture-other'] }), /Invalid language tags for --qall: fixture-other/);
 assert.deepEqual(Array.from(parse(['--qall', 'zho,chi']).qallLanguages), ['zho', 'chi']);
+// Configured catalogue scopes resolve into the same boolean and language list as CLI scopes.
+const savedQall = YAML.parse('crunchyroll:\n  dubLang: [eng]\n  qall: [deu, jpn, deu]\n');
+for (const [flags, enabled, tags] of [
+	[[], true, ['deu', 'jpn']],
+	[['--qall', 'hin'], true, ['hin']],
+	[['--qall'], true, undefined],
+	[['--qall=true'], true, undefined],
+	[['--qall=false'], false, undefined],
+	[['--no-qall'], false, undefined]
+]) {
+	const parsed = parse(flags, savedQall);
+	assert.equal(parsed.qall, enabled);
+	assert.deepEqual(parsed.qallLanguages && Array.from(parsed.qallLanguages), tags);
+	assert.deepEqual(Array.from(parsed.dubLang), ['eng']);
+}
+assert.deepEqual(Array.from(parse([], { crunchyroll: { qall: 'deu, jpn' } }).qallLanguages), ['deu', 'jpn']);
+assert.deepEqual(Array.from(parse(['--downloadArchive'], savedQall, { e: '1' }).qallLanguages), ['deu', 'jpn']);
+assert.equal(parse([], savedQall, { qall: true }).qallLanguages, undefined);
+assert.equal(parse([], savedQall, { qall: false }).qall, false);
+for (const value of [[], ['fixture-other'], 'cmn', '']) {
+	assert.throws(() => parse([], { crunchyroll: { qall: value } }), /Invalid language tags for --qall/);
+	assert.equal(parse(['--qall=false'], { crunchyroll: { qall: value } }).qall, false, 'validate only the effective scope');
+}
+for (const value of [true, 'deu', ['deu']]) {
+	const wrongGroup = { global: { qall: value }, hidive: { qall: value }, adn: { qall: value } };
+	for (const service of ['crunchy', 'hidive', 'adn']) assert.equal(parse([], wrongGroup, undefined, false, false, service).qall, false);
+	assert.deepEqual(Array.from(groupedDefaultConflicts({ ...wrongGroup, crunchyroll: { qall: true } })), []);
+}
 for (const service of ['hidive', 'adn']) {
 	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);
 }
@@ -841,8 +871,43 @@ for (const flag of ['--discovery-timmer', '--disctmr', '-disctmr'])
 assert.equal(parse([], { crunchyroll: { 'dry-run': true, dryRun: true } }).dryRun, false);
 assert.equal(parse(['--dry-run'], { crunchyroll: { 'dry-run': false } }).dryRun, true);
 assert.equal(parse(['--dryRun']).dryRun, true);
-assert.equal(parse([], { crunchyroll: { 'offline-lic': true, offlineLic: true } }).offlineLic, false, 'the experimental pipeline requires an explicit CLI opt-in');
+assert.equal(yamlConfig.global['offline-lic'], false);
+assert.equal(configCanSet(args.find((option) => option.name === 'offline-lic')), true);
+assert.equal(parse([], { crunchyroll: { 'offline-lic': true } }).offlineLic, true);
 assert.equal(parse(['--offline-lic'], { crunchyroll: { 'offline-lic': false } }).offlineLic, true);
+const savedOffline = YAML.parse('global:\n  offline-lic: true\ncrunchyroll:\n  qall: [deu, jpn]\n');
+for (const service of ['crunchy', 'hidive']) {
+	const group = configGroupName(service);
+	const offline = (flags, cfg = savedOffline, override, isGUI = false) => parse(flags, cfg, override, false, isGUI, service);
+	assert.equal(offline([], {}).offlineLic, false);
+	assert.equal(offline([]).offlineLic, true);
+	assert.equal(offline([])['offline-lic'], true);
+	assert.equal(offline([], { global: { 'offline-lic': true }, [group]: { 'offline-lic': false } }).offlineLic, false);
+	assert.equal(offline([], { global: { 'offline-lic': false }, [group]: { 'offline-lic': true } }).offlineLic, true);
+	assert.equal(offline(['--offline-lic=true'], { [group]: { 'offline-lic': false } }).offlineLic, true);
+	for (const flag of ['--offline-lic=false', '--no-offline-lic']) {
+		assert.equal(offline([flag]).offlineLic, false);
+		assert.equal(offline([flag, '--offline-lic']).offlineLic, true);
+		assert.equal(offline(['--downloadArchive', flag], savedOffline, { e: '1' }).offlineLic, false);
+	}
+	assert.equal(offline(['--offline-lic', '--offline-lic=false']).offlineLic, false);
+	assert.equal(offline(['--downloadArchive'], savedOffline, { e: '1' }).offlineLic, true);
+	assert.equal(offline([], savedOffline, { offlineLic: false }).offlineLic, false);
+	assert.equal(offline([], savedOffline, undefined, true).offlineLic, false, 'GUI behavior is unchanged');
+	assert.equal(offline(['--checklangs', '-e', '123456789']).offlineLic, true);
+	for (const flag of ['--check-auth', '--check-status']) assert.equal(offline([flag]).offlineLic, false, 'standalone diagnostics do not use download defaults');
+	assert.equal(offline([], { [group]: { 'offline-lic': 'false' } }).offlineLic, false);
+}
+const configuredOfflineQall = parse([], savedOffline);
+assert.equal(configuredOfflineQall.offlineLic, true);
+assert.equal(configuredOfflineQall.qall, true);
+assert.deepEqual(Array.from(configuredOfflineQall.qallLanguages), ['deu', 'jpn']);
+const configuredBareQall = parse([], { global: { 'offline-lic': true }, crunchyroll: { qall: true } });
+assert.equal(configuredBareQall.offlineLic, true);
+assert.equal(configuredBareQall.qall, true);
+assert.equal(configuredBareQall.qallLanguages, undefined, 'bare scope reaches the existing offline guard unchanged');
+assert.equal(parse([], savedOffline, undefined, false, false, 'adn').offlineLic, false);
+assert.equal(parse([], { adn: { 'offline-lic': true } }, undefined, false, false, 'adn').offlineLic, false);
 const crunchyOfflineWithConfiguredStreams = parse(['--offline-lic'], { crunchyroll: { vstream: 'web', astream: 'androidtv' } });
 assert.deepEqual(
 	[crunchyOfflineWithConfiguredStreams.offlineLic, crunchyOfflineWithConfiguredStreams.vstream, crunchyOfflineWithConfiguredStreams.astream],
@@ -860,7 +925,8 @@ assert.equal(hidiveOfflineWithConfiguredStreams.offlineLic, true);
 assert.equal(hidiveOfflineWithConfiguredStreams.vstream, 'web');
 assert.equal(hidiveOfflineWithConfiguredStreams.astream, 'androidtv');
 assert.equal(parse([], { crunchyroll: { 'offline-lic': true } }, undefined, false, false, 'hidive').offlineLic, false);
-assert.throws(() => parse(['--offline-lic'], {}, undefined, false, false, 'adn'), /--offline-lic.*adn/i);
+for (const flag of ['--offline-lic', '--offline-lic=true', '--offline-lic=false', '--no-offline-lic'])
+	assert.throws(() => parse([flag], {}, undefined, false, false, 'adn'), /--offline-lic.*adn/i);
 for (const service of ['crunchy', 'hidive']) {
 	assert.equal(parse([], { crunchyroll: { checklangs: true } }, undefined, false, false, service).checklangs, false);
 	const languages = parse(['--checklangs', '-s', '123456789', '-e', '2', '--offline-lic'], {}, undefined, false, false, service);
@@ -935,6 +1001,7 @@ for (const [argv, cfg, crunchy] of [
 	if (crunchy) assert(text.includes('automatic per batch, or per request for multi-dub/--qall'));
 	assert(text.includes('--help') && text.includes('--version'));
 	assert(!text.includes('--no-qall'));
+	assert(!text.includes('--no-offline-lic'));
 	if (!crunchy) assert(!text.includes('Crunchyroll CLI:'));
 }
 const generalHelp = help(['--help']);
@@ -1049,6 +1116,13 @@ for (const [name, service] of [
 }
 assert.equal((section('-x', null).match(/`global\.server`/g) ?? []).length, 1);
 assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
+assert.match(section('--qall'), /`crunchyroll\.qall`/);
+assert.match(section('--qall'), /`boolean or language list`/);
+assert(!section('--qall').includes('`global.qall`'));
+for (const service of ['crunchy', 'hidive']) {
+	assert.match(section('--checklangs', service), /configured `offline-lic: true`/);
+	assert.match(section('--checklangs', service), /`--offline-lic=false`/);
+}
 assert(!docs.includes('#### `--forcevideo`'));
 assert.match(section('--check-status'), /`—`/);
 assert.match(section('--check-auth'), /`—`/);
@@ -1061,9 +1135,11 @@ const hidiveDeviceRow = section('--device', 'hidive')
 	.find((line) => line.startsWith('| HIDIVE |'));
 assert(hidiveDeviceRow.includes('[api\\|android\\|androidtv\\|web] [browser]'));
 assert.match(section('--offline-lic', 'hidive'), /saved HIDIVE Android phone sign-in/);
+assert.match(section('--offline-lic', 'hidive'), /`hidive\.offline-lic` or `global\.offline-lic`/);
 assert.match(section('--offline-lic', 'hidive'), /HIGH with `-q 3` or `-q 0`/);
 assert(!section('--offline-lic', 'hidive').includes('--cstream'));
 assert.match(section('--offline-lic', 'crunchy'), /--cstream/);
+assert.match(section('--offline-lic', 'crunchy'), /`crunchyroll\.offline-lic` or `global\.offline-lic`/);
 for (const flag of ['--device', '--check-auth', '--check-status']) assert(section(flag, 'hidive').includes('--skipUpdate'));
 assert.match(section('--device', 'hidive'), /same API login as `--auth` in the terminal/);
 assert.match(section('--device', 'hidive'), /`--device android` for the Android phone login/);
@@ -1127,6 +1203,8 @@ assert.equal(parse(['--dlsubs', 'jpn', '--downloadArchive'], {}, { s: '123' }).d
 assert.equal(parse([], { crunchyroll: { dlsubs: ['eng'] } }, { s: '123' }).dlsubsExplicit, true, 'archive replay keeps configured dlsubs explicit');
 assert.equal(parse(['--', '--dlsubs', 'jpn', '--downloadArchive'], {}, { s: '123' }).dlsubsExplicit, false, 'archive replay ignores delimiter operands');
 assert.equal(parse(['--tsd']).requestedActionOrSelector, false);
+assert.equal(parse(['--tsd'], savedOffline).requestedActionOrSelector, false, 'a configured download preference is not an explicit action');
+assert.equal(parse(['--tsd', '--offline-lic']).requestedActionOrSelector, true, 'explicit offline requests retain the existing action guard');
 assert.equal(parse([], { crunchyroll: { tsd: true, all: true } }).requestedActionOrSelector, true);
 assert.equal(parse([], { crunchyroll: { tsd: true, all: false } }).requestedActionOrSelector, false);
 for (const argv of [

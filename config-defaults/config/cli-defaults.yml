@@ -6,6 +6,9 @@
 global:
     # Set the quality of the stream, 0 is highest available.
     q: 0
+    # Experimental Android phone downloads (Crunchyroll and HIDIVE only).
+    # A provider-specific offline-lic setting can override this value. ADN ignores it.
+    offline-lic: false
     # Set which server to use
     server: 1
     # How many parts to download at once. Increasing may improve download speed.
@@ -26,7 +29,9 @@ global:
     defaultAudio: 'jpn'
 
 crunchyroll:
-    # Show all Crunchyroll video qualities instead of the compact view.
+    # Crunchyroll only: false uses selected dubs; true scans all video languages.
+    # A list adds only those video languages, e.g. qall: ['deu', 'jpn'].
+    # Offline mode ignores true (all languages) but allows explicit lists within its existing limits.
     qall: false
     # Fixed delay in milliseconds during video quality discovery. For one dub,
     # it applies between batches. For multiple dubs or --qall, it applies before each request.
@@ -39,6 +44,7 @@ crunchyroll:
     # Total Session Death (Could kill active streaming sessions from watching users if account shared, use with caution) (Crunchyroll)
     tsd: false
     # Optional overrides. Built-in defaults are androidtv video, android audio and all search categories.
+    # offline-lic: false
     # vstream: 'androidtv'
     # astream: 'android'
     # search-type: ''
@@ -46,6 +52,7 @@ crunchyroll:
 hidive:
     # HIDIVE uses API for both tracks and searches all categories by default.
     # To set your own values, remove {} below and uncomment the settings you want.
+    # offline-lic: false
     # vstream: 'api'
     # astream: 'api'
     # search-type: 'all'
