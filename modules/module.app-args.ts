@@ -307,17 +307,17 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		parsed.configuredSkipOptions = skipOptions.filter((name) => !explicit(name) && configuredForCrunchy(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
-	const offlineConfigApplies = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && !parsed.checkStatus && !parsed.checkAuth;
-	if (offlineConfigApplies && typeof parsed.offlineLic !== 'boolean') {
-		console.error('Invalid value for offline-lic in CLI defaults: expected true or false (YAML boolean).');
-		process.exit(1);
-	}
-	parsed['offline-lic'] = parsed.offlineLic = offlineConfigApplies && parsed.offlineLic === true;
 	parsed.checklangs = !isGUI && explicit('checklangs') && parsed.checklangs === true;
 	if (parsed.checklangs && ['auth', 'device', 'token', 'update', 'addArchive', 'downloadArchive'].some(explicit)) {
 		console.error('--checklangs cannot be combined with sign-in, update or archive commands.');
 		process.exit(1);
 	}
+	const offlineConfigApplies = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && !parsed.checkStatus && !parsed.checkAuth;
+	if (offlineConfigApplies && typeof parsed.offlineLic !== 'boolean' && savedOfflineValidationApplies(parsed)) {
+		console.error('Invalid value for offline-lic in CLI defaults: expected true or false (YAML boolean).');
+		process.exit(1);
+	}
+	parsed['offline-lic'] = parsed.offlineLic = offlineConfigApplies && parsed.offlineLic === true;
 	parsed.dlsubsExplicit = !isGUI && parsed.service === 'crunchy' && (explicit('dlsubs') || configuredForCrunchy('dlsubs'));
 	parsed.requestedActionOrSelector =
 		program.args.length > 0 ||
@@ -388,7 +388,7 @@ const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
 	parsed.dubLang = normalizeLanguageCodes(parsed.dubLang, '--dubLang', validate);
 };
 
-const savedQallApplies = (parsed: ArgvType) => {
+const crunchyDownloadSelected = (parsed: ArgvType) => {
 	if (parsed.checklangs || parsed.addArchive || parsed.update || (parsed.all && parsed.but)) return false;
 	if (parsed.auth || parsed.silentAuth || parsed.device !== undefined || parsed.token !== undefined || parsed.username !== undefined || parsed.password !== undefined)
 		return false;
@@ -403,10 +403,22 @@ const savedQallApplies = (parsed: ArgvType) => {
 	return Boolean(parsed.e || parsed.extid);
 };
 
+const savedOfflineValidationApplies = (parsed: ArgvType) => {
+	if (parsed.checklangs) return true;
+	if (parsed.service === 'crunchy') return crunchyDownloadSelected(parsed);
+	if (parsed.service !== 'hidive' || parsed.addArchive || parsed.update || (parsed.all && parsed.but)) return false;
+	if (parsed.auth || parsed.device !== undefined || (parsed.search && parsed.search.length > 2)) return false;
+	if (parsed.downloadArchive) return true;
+	// HIDIVE intentionally uses its selected playback profile even for ordinary season/series listings.
+	const catalogueId = (value: unknown) => typeof value === 'string' && parseInt(value, 10) > 0;
+	if (catalogueId(parsed.s) || catalogueId(parsed.series)) return true;
+	return !parsed.new && Boolean(parsed.e);
+};
+
 const normalizeQallLanguages = (program: Command, parsed: ArgvType, isGUI: boolean, languages?: string[]) => {
 	// A saved discovery preference is not part of a non-download CLI action.
 	// Keep explicit CLI validation and the existing GUI behavior unchanged.
-	if (!isGUI && parsed.service === 'crunchy' && program.getOptionValueSource('qall') !== 'cli' && languages === undefined && !savedQallApplies(parsed)) {
+	if (!isGUI && parsed.service === 'crunchy' && program.getOptionValueSource('qall') !== 'cli' && languages === undefined && !crunchyDownloadSelected(parsed)) {
 		parsed.qall = false;
 		return;
 	}

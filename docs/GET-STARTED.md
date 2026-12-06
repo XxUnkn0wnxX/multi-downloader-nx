@@ -372,11 +372,11 @@ global:
   q: 0
   dubLang: [jpn, eng]
   offline-lic: false
+  qall: false
 
 crunchyroll:
   vstream: androidtv
   astream: android
-  qall: false
 
 hidive:
   vstream: web
@@ -388,8 +388,8 @@ This example requests the highest quality. Crunchyroll uses Android TV video and
 
 A CLI flag wins for that command. Otherwise, AniDL checks the provider group, then applicable settings in `global:`, then the built-in default. For example, `vstream: api` under `global:` applies to HIDIVE. Crunchyroll skips that value. When a provider overrides an applicable global setting, one startup warning lists the overlapping keys.
 
-- `offline-lic` is a boolean for Crunchyroll and HIDIVE CLI downloads and language checks (`--checklangs`). Set it under `global:` to share the preference, or under `crunchyroll:` or `hidive:` to override it for that provider. It also uses the phone session for HIDIVE season and series listings, even when no episodes are selected. It defaults to `false` and has no effect on ADN or the GUI. Use an actual YAML boolean, `true` or `false`; blank, quoted or other invalid effective values are rejected. Pass `--offline-lic=false` to use regular streaming for one command.
-- `qall` is read only from `crunchyroll:`. Use `false` (default) for selected dubs, `true` for all video languages, or a list such as `[deu, jpn]` to add specific video languages. In the CLI, saved values are applied and validated only for selected downloads, previews and archive replay. They do not affect searching, listing-only commands or `--checklangs`. A CLI `--qall` option replaces the saved scope. In offline mode, `true` is ignored but language lists work within the existing offline limits.
+- `offline-lic` is a boolean for Crunchyroll and HIDIVE CLI downloads and language checks (`--checklangs`). Set it under `global:` to share the preference, or under `crunchyroll:` or `hidive:` to override it for that provider. It also uses the phone session for HIDIVE season and series listings, even when no episodes are selected. It defaults to `false` and has no effect on ADN or the GUI. Use an actual YAML boolean, `true` or `false`; blank, quoted or other invalid effective values are rejected when the command uses offline mode selection, such as downloads, language checks and HIDIVE listings. Unrelated commands ignore malformed values. Pass `--offline-lic=false` to use regular streaming for one command.
+- `qall` is a Crunchyroll-only preference that may be saved under `global:` or `crunchyroll:`. The Crunchyroll group overrides global; HIDIVE and ADN ignore the setting. Use `false` (default) for selected dubs, `true` for all video languages, or a list such as `[deu, jpn]` to add specific video languages. In the CLI, saved values are applied and validated only for selected downloads, previews and archive replay. They do not affect searching, listing-only commands or `--checklangs`. A CLI `--qall` option replaces the saved scope. In offline mode, `true` is ignored but language lists work within the existing offline limits.
 
 Standalone `--check-auth` and `--check-status` ignore saved download preferences. Both require the selected service and accept the usual data-root and diagnostic modifiers, including configured proxy settings. [Diagnostic options](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
 
@@ -398,6 +398,8 @@ Standalone `--check-auth` and `--check-status` ignore saved download preferences
 AniDL checks both defaults files separately at startup, including when you ask for general or service help. It migrates a valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
 
 Existing shared settings such as `q` and `dubLang` migrate to `crunchyroll:` by default. Copy them to `hidive:` or `adn:` to use the same values for those services, or move them to `global:` to share them. The migration maps interim `cr-` and `hd-` keys for `vstream`, `astream` and `search-type` to the corresponding provider without the prefix. For example, `hd-vstream: web` becomes `vstream: web` under `hidive:`.
+
+If you already put `qall` under `global:`, no relocation is needed: Crunchyroll accepts it there.
 
 A file with any of the four groups already defined as a YAML mapping is treated as grouped. AniDL leaves it in place and reads only settings inside the groups. Move any remaining top-level settings into their groups yourself, dropping interim prefixes. Use `hidive: {}` for an empty group. An empty selected file uses built-in defaults. If AniDL reports that a file needs review, correct its YAML, group structure or filesystem permissions and run the command again. AniDL preserves the file on that error. [Config paths in the argument reference](ARGUMENTS.md#legend)
 
@@ -523,7 +525,7 @@ The compact quality list shows up to four Current and four Legacy entries in eac
 
 Pass extra language tags after `--qall`, separated by commas or spaces. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video and keeps English and Japanese audio in that order. Overlapping tags do not duplicate sources. AniDL skips unavailable extra tags with a notice.
 
-In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `crunchyroll:` to use that scope by default, or save a language list such as `qall: [deu, jpn]` (a comma- or space-separated string also works). This setting is not read from `global:` or other provider groups. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
+In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `global:` or `crunchyroll:` to use that scope by default, or save a language list such as `qall: [deu, jpn]` (a comma- or space-separated string also works). Only Crunchyroll reads the setting, and its provider group overrides global. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
 
 AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 

@@ -268,7 +268,7 @@ for (const args of [
 	['--service', 'crunchy', '--device'],
 	['--service=crunchy', '--device']
 ]) {
-	await run(args, { exitCode: 0, page: /--device androidtv/ });
+	await run(args, { exitCode: 0, page: /--device androidtv/, defaults: 'global:\n  offline-lic:\n' });
 }
 for (const args of [
 	['--service', 'crunchy', '--token'],

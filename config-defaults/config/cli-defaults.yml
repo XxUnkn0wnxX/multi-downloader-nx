@@ -10,6 +10,11 @@ global:
     # A provider-specific offline-lic setting can override this value. ADN ignores it.
     # Use YAML booleans true or false, not quoted strings or a blank value.
     offline-lic: false
+    # Crunchyroll only: false uses selected dubs; true scans all video languages.
+    # A list adds only those video languages, e.g. qall: ['deu', 'jpn'].
+    # Saved qall applies only to CLI download selections, previews and archive replay.
+    # Offline mode ignores true (all languages) but allows explicit lists within its existing limits.
+    qall: false
     # Set which server to use
     server: 1
     # How many parts to download at once. Increasing may improve download speed.
@@ -30,11 +35,8 @@ global:
     defaultAudio: 'jpn'
 
 crunchyroll:
-    # Crunchyroll only: false uses selected dubs; true scans all video languages.
-    # A list adds only those video languages, e.g. qall: ['deu', 'jpn'].
-    # Saved qall applies only to CLI download selections, previews and archive replay.
-    # Offline mode ignores true (all languages) but allows explicit lists within its existing limits.
-    qall: false
+    # Optional override of the global Crunchyroll quality discovery scope.
+    # qall: false
     # Fixed delay in milliseconds during video quality discovery. For one dub,
     # it applies between batches. For multiple dubs or --qall, it applies before each request.
     # Leave unset for automatic pacing. Set 0 to skip normal delays. Rate-limit handling still applies.

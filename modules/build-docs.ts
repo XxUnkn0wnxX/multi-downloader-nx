@@ -87,7 +87,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 									: (argument.default as any).default
 							: argument.default);
 				const configKey = preferredConfigKey(argument);
-				const configGroups = [service && configGroupName(service), !argument.configProviderOnly && 'global'].filter(Boolean);
+				const configGroups = [service && configGroupName(service), 'global'].filter(Boolean);
 				const configEntry = configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
 				const cells = [
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),

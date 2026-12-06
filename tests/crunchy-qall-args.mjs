@@ -213,7 +213,8 @@ assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
 const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/config/cli-defaults.yml'), 'utf8'));
-assert.equal(yamlConfig.crunchyroll.qall, false);
+assert.equal(yamlConfig.global.qall, false);
+assert.equal(yamlConfig.crunchyroll.qall, undefined, 'the starter provider group does not override the global default');
 assert.deepEqual(Object.keys(yamlConfig), ['global', 'crunchyroll', 'hidive', 'adn']);
 assert.deepEqual(Array.from(groupedDefaultConflicts(yamlConfig)), [], 'the shipped config starts without conflicts');
 for (const provider of ['crunchy', 'hidive', 'adn']) {
@@ -845,10 +846,37 @@ assert.deepEqual(Array.from(parse(['--nosess', '-e', 'FIXTURE01'], savedTokenQal
 assert.equal(parse(['--nosess', '--token', 'fixture-cookie', '-e', 'FIXTURE01'], savedTokenQall).qall, false);
 assert.throws(() => parse(['--downloadArchive'], { crunchyroll: { qall: ['fixture-invalid'] } }), /Invalid language tags for --qall/);
 for (const value of [true, 'deu', ['deu']]) {
-	const wrongGroup = { global: { qall: value }, hidive: { qall: value }, adn: { qall: value } };
+	const wrongGroup = { hidive: { qall: value }, adn: { qall: value } };
 	for (const service of ['crunchy', 'hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], wrongGroup, undefined, false, false, service).qall, false);
 	assert.deepEqual(Array.from(groupedDefaultConflicts({ ...wrongGroup, crunchyroll: { qall: true } })), []);
 }
+for (const [value, enabled, tags] of [
+	[false, false, undefined],
+	[true, true, undefined],
+	['deu, jpn', true, ['deu', 'jpn']],
+	[['deu', 'jpn', 'deu'], true, ['deu', 'jpn']]
+]) {
+	const cfg = { global: { qall: value } };
+	const crunchy = parse(['-e', 'FIXTURE01'], cfg);
+	assert.equal(crunchy.qall, enabled);
+	assert.deepEqual(crunchy.qallLanguages && Array.from(crunchy.qallLanguages), tags);
+	for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], cfg, undefined, false, false, service).qall, false);
+	assert.equal(parse(['--search', 'fixture'], cfg).qall, false);
+}
+const overriddenGlobalQall = { global: { qall: ['deu'] }, crunchyroll: { qall: ['jpn'] } };
+assert.deepEqual(Array.from(parse(['-e', 'FIXTURE01'], overriddenGlobalQall).qallLanguages), ['jpn']);
+assert.deepEqual(Array.from(parse(['-e', 'FIXTURE01', '--qall', 'hin'], overriddenGlobalQall).qallLanguages), ['hin']);
+assert.deepEqual(Array.from(groupedDefaultConflicts(overriddenGlobalQall)), ['crunchyroll.qall']);
+assert.equal(parse(['-e', 'FIXTURE01'], { global: { qall: true }, crunchyroll: { qall: false } }).qall, false);
+assert.equal(parse(['-e', 'FIXTURE01'], { global: { qall: false }, crunchyroll: { qall: true } }).qall, true);
+const invalidGlobalQall = { global: { qall: ['fixture-invalid'] } };
+assert.throws(() => parse(['-e', 'FIXTURE01'], invalidGlobalQall), /Invalid language tags for --qall/);
+assert.throws(() => parse(['-e', 'FIXTURE01'], { global: { qall: null } }), /Invalid value for --qall/);
+assert.equal(parse(['-e', 'FIXTURE01', '--qall=false'], invalidGlobalQall).qall, false);
+assert.equal(parse(['-e', 'FIXTURE01'], { ...invalidGlobalQall, crunchyroll: { qall: false } }).qall, false);
+assert.equal(parse(['--search', 'fixture'], invalidGlobalQall).qall, false);
+assert.equal(parse(['--check-status'], invalidGlobalQall).qall, false);
+for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], invalidGlobalQall, undefined, false, false, service).qall, false);
 for (const service of ['hidive', 'adn']) {
 	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);
 }
@@ -991,11 +1019,34 @@ for (const service of ['crunchy', 'hidive']) {
 	for (const invalid of [null, '', 'true', 'false', 'maybe', 0, 1, [], {}]) {
 		for (const scope of ['global', group]) {
 			const cfg = { [scope]: { 'offline-lic': invalid } };
-			assert.throws(() => offline([], cfg), /Invalid value for offline-lic in CLI defaults: expected true or false/);
-			assert.equal(offline(['--offline-lic=false'], cfg).offlineLic, false, 'explicit CLI false overrides an invalid saved value');
+			assert.throws(() => offline(['-e', '123456789'], cfg), /Invalid value for offline-lic in CLI defaults: expected true or false/);
+			assert.equal(offline(['-e', '123456789', '--offline-lic=false'], cfg).offlineLic, false, 'explicit CLI false overrides an invalid saved value');
 		}
 	}
-	assert.throws(() => offline([], YAML.parse('global:\n  offline-lic:\n')), /Invalid value for offline-lic in CLI defaults/);
+	assert.throws(() => offline(['-e', '123456789'], YAML.parse('global:\n  offline-lic:\n')), /Invalid value for offline-lic in CLI defaults/);
+	const invalidOffline = { global: { 'offline-lic': null }, [group]: { 'offline-lic': 'invalid' } };
+	for (const flags of [
+		[],
+		['--search', 'fixture'],
+		['--search', 'fixture', '-e', '123456789'],
+		['--auth'],
+		['--device', 'web'],
+		['--update'],
+		['--addArchive', '-s', '123456789']
+	]) {
+		assert.equal(offline(flags, invalidOffline).offlineLic, false, 'unrelated commands ignore malformed offline defaults');
+	}
+	for (const flags of [['--checklangs', '-e', '123456789'], ['--downloadArchive'], ['-s', '123456789', '--all'], ['--srz', '123456789', '-e', '1']]) {
+		assert.throws(() => offline(flags, invalidOffline), /Invalid value for offline-lic in CLI defaults/);
+	}
+	for (const flags of [
+		['-s', '123456789'],
+		['--srz', '123456789']
+	]) {
+		if (service === 'hidive') assert.throws(() => offline(flags, invalidOffline), /Invalid value for offline-lic in CLI defaults/);
+		else assert.equal(offline(flags, invalidOffline).offlineLic, false);
+		assert.equal(offline(flags).offlineLic, true, 'valid saved preference behavior remains unchanged');
+	}
 	assert.equal(offline([], { global: { 'offline-lic': null }, [group]: { 'offline-lic': false } }).offlineLic, false);
 	assert.equal(offline(['--offline-lic=true'], { [group]: { 'offline-lic': 'invalid' } }).offlineLic, true);
 	assert.equal(offline([], { [group]: { 'offline-lic': 'invalid' } }, undefined, true).offlineLic, false, 'GUI ignores the CLI-only preference');
@@ -1007,7 +1058,7 @@ const configuredOfflineQall = parse(['-e', 'FIXTURE01'], savedOffline);
 assert.equal(configuredOfflineQall.offlineLic, true);
 assert.equal(configuredOfflineQall.qall, true);
 assert.deepEqual(Array.from(configuredOfflineQall.qallLanguages), ['deu', 'jpn']);
-const configuredBareQall = parse(['-e', 'FIXTURE01'], { global: { 'offline-lic': true }, crunchyroll: { qall: true } });
+const configuredBareQall = parse(['-e', 'FIXTURE01'], { global: { 'offline-lic': true, qall: true } });
 assert.equal(configuredBareQall.offlineLic, true);
 assert.equal(configuredBareQall.qall, true);
 assert.equal(configuredBareQall.qallLanguages, undefined, 'bare scope reaches the existing offline guard unchanged');
@@ -1222,9 +1273,8 @@ for (const [name, service] of [
 }
 assert.equal((section('-x', null).match(/`global\.server`/g) ?? []).length, 1);
 assert.match(section('--bypasssync'), /`crunchyroll\.bypasssync`/);
-assert.match(section('--qall'), /`crunchyroll\.qall`/);
+assert.match(section('--qall'), /`crunchyroll\.qall` or `global\.qall`/);
 assert.match(section('--qall'), /`boolean or language list`/);
-assert(!section('--qall').includes('`global.qall`'));
 for (const service of ['crunchy', 'hidive']) {
 	assert.match(section('--checklangs', service), /configured `offline-lic: true`/);
 	assert.match(section('--checklangs', service), /`--offline-lic=false`/);
