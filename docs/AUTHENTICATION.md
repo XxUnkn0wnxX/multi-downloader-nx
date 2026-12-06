@@ -152,7 +152,9 @@ If AniDL cannot read the file, check the quoted path. If Crunchyroll rejects the
 
 ### Check your saved Crunchyroll sign-ins
 
-Run `--service crunchy --check-auth` by itself to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml` under the active AniDL data root. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions. [Choose a data root](GET-STARTED.md#configuration-folder)
+Run `--service crunchy --check-auth` as a standalone action to refresh and verify your saved Android TV, Android phone and web sessions. Refreshing can update `config/cr_token.yml` under the active AniDL data root. AniDL makes up to three refresh attempts per saved session after temporary failures, with a one-second pause between attempts. It reports an unverified session after temporary failures and gives the sign-in command for missing or rejected sessions. [Choose a data root](GET-STARTED.md#configuration-folder)
+
+For both Crunchyroll and HIDIVE, `--check-auth` and `--check-status` require only `--service`. They accept `--debug`, `--nosess`, `--skipUpdate`, `--home <path>`, `--proxy <url>` and `--proxyAll`, plus the `ANIDL_HOME` environment variable. Saved download preferences are ignored. Configured proxy settings still apply. Do not combine either diagnostic with another action, a search, a listing or a download option.
 
 When available, `Your Country` shows the current region Crunchyroll reports in the CMS response for the session being checked. Country lookup is optional. An HTTP 429 stops subsequent online checks.
 

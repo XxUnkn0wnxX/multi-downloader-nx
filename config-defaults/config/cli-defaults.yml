@@ -8,6 +8,7 @@ global:
     q: 0
     # Experimental Android phone downloads (Crunchyroll and HIDIVE only).
     # A provider-specific offline-lic setting can override this value. ADN ignores it.
+    # Use YAML booleans true or false, not quoted strings or a blank value.
     offline-lic: false
     # Set which server to use
     server: 1
@@ -31,6 +32,7 @@ global:
 crunchyroll:
     # Crunchyroll only: false uses selected dubs; true scans all video languages.
     # A list adds only those video languages, e.g. qall: ['deu', 'jpn'].
+    # Saved qall applies only to CLI download selections, previews and archive replay.
     # Offline mode ignores true (all languages) but allows explicit lists within its existing limits.
     qall: false
     # Fixed delay in milliseconds during video quality discovery. For one dub,

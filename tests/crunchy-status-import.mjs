@@ -18,7 +18,10 @@ const nativeRequire = createRequire(import.meta.url);
 const transformed = new Map();
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
-async function run(args, { exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false, instanceBusy = false } = {}) {
+async function run(
+	args,
+	{ exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false, statusReport, homeOverride = false, instanceBusy = false } = {}
+) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-status-import-'));
 	const originalExitCode = process.exitCode;
 	const originalStdoutWrite = process.stdout.write;
@@ -45,8 +48,9 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 			fakeProcess.exitCode = code;
 			throw Error(`fixture exit ${code}`);
 		};
-		fakeProcess.env = { ...process.env, ANIDL_HOME: directory, isGUI: 'false' };
-		fakeProcess.argv = ['node', 'aniDL', ...args];
+		const unselectedHome = path.join(directory, 'unselected-home');
+		fakeProcess.env = { ...process.env, ANIDL_HOME: homeOverride ? unselectedHome : directory, isGUI: 'false' };
+		fakeProcess.argv = ['node', 'aniDL', ...args, ...(homeOverride ? ['--home', directory] : [])];
 		const cache = new Map();
 		const messages = [];
 		const capture = (message) => messages.push(String(message));
@@ -126,6 +130,7 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 		assert.equal(process.exitCode, originalExitCode, 'the fixture must not mutate the real process exit code');
 		assert.equal(requests, 0);
 		assert.equal(fs.existsSync(path.join(directory, 'must-not-create')), false);
+		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
 		assert.equal(fs.existsSync(path.join(directory, 'config', 'updates.json')), false);
 		assert.equal(fs.existsSync(archivePath) ? fs.readFileSync(archivePath, 'utf8') : undefined, originalArchive, 'CLI notice leaves archive data untouched');
 		if (page || exactMessage) {
@@ -154,6 +159,11 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 			}
 			assert.equal(fs.existsSync(tokenPath), false);
 		}
+		if (statusReport) {
+			assert.match(messages.join('\n'), statusReport, 'reach the account status handler rather than reject unrelated saved preferences');
+			assert.equal(exitFailure, undefined);
+			assert.equal(fs.existsSync(tokenPath), false);
+		}
 	} finally {
 		process.off('unhandledRejection', exitTrap);
 		process.stdout.write = originalStdoutWrite;
@@ -163,6 +173,11 @@ async function run(args, { exitCode = 1, page, exactMessage, defaults = '', arch
 
 await run(['--service', 'crunchy', '--check-status'], { instanceBusy: true });
 await run(['--service', 'crunchy', '--check-status']);
+await run(['--service', 'crunchy', '--check-status'], {
+	defaults: 'crunchyroll:\n  qall: [fixture-invalid]\n  offline-lic:\n  dubLang: [fixture-invalid]\n',
+	statusReport: /Login required to check Crunchyroll playback status/,
+	homeOverride: true
+});
 await run(['--service', 'hidive', '--check-status'], { defaults: 'dubLang: [fixture-invalid]\nupdate: true\n' });
 // No arguments and a help flag alone always show general help, regardless of saved defaults.
 await run([], { exitCode: 0, page: /Usage:/ });
@@ -234,11 +249,21 @@ for (const [service, label, foreignArchive] of [
 
 await run(['--service', 'crunchy', '--check-status', '--help']);
 for (const service of ['crunchy', 'hidive']) {
-	await run(['--service', service, '--check-auth', '--debug'], {
-		exactMessage: 'Use --service crunchy --check-auth or --service hidive --check-auth with optional --nosess or --skipUpdate.'
+	await run(['--service', service, '--check-auth', '--offline-lic=false'], {
+		exactMessage:
+			'Use --service crunchy --check-auth or --service hidive --check-auth with optional --debug, --nosess, --skipUpdate, --home <path>, --proxy <url> or --proxyAll.'
 	});
 }
-await run(['--service', 'crunchy', '--check-auth'], { defaults: 'dubLang: [fixture-invalid]\nthreads: 20\n', authReport: true });
+await run(['--service', 'crunchy', '--check-auth', '--debug', '--nosess', '--skipUpdate'], {
+	defaults: 'crunchyroll:\n  qall: [fixture-invalid]\n  offline-lic:\n  dubLang: [fixture-invalid]\n  threads: 20\n',
+	authReport: true,
+	homeOverride: true
+});
+await run(['--service', 'hidive', '--check-auth', '--debug', '--nosess', '--skipUpdate'], { homeOverride: true });
+await run(['--service', 'crunchy', '-e', 'FIXTURE01'], {
+	defaults: 'global:\n  offline-lic:\n',
+	page: /Invalid value for offline-lic in CLI defaults: expected true or false/
+});
 for (const args of [
 	['--service', 'crunchy', '--device'],
 	['--service=crunchy', '--device']

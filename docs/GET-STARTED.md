@@ -388,8 +388,10 @@ This example requests the highest quality. Crunchyroll uses Android TV video and
 
 A CLI flag wins for that command. Otherwise, AniDL checks the provider group, then applicable settings in `global:`, then the built-in default. For example, `vstream: api` under `global:` applies to HIDIVE. Crunchyroll skips that value. When a provider overrides an applicable global setting, one startup warning lists the overlapping keys.
 
-- `offline-lic` is a boolean for Crunchyroll and HIDIVE CLI downloads and language checks (`--checklangs`). Set it under `global:` to share the preference, or under `crunchyroll:` or `hidive:` to override it for that provider. It defaults to `false` and has no effect on ADN or the GUI. Pass `--offline-lic=false` to use regular streaming for one command.
-- `qall` is read only from `crunchyroll:`. Use `false` (default) for selected dubs, `true` for all video languages, or a list such as `[deu, jpn]` to add specific video languages. A CLI `--qall` option replaces the saved scope. In offline mode, `true` is ignored but language lists work within the existing offline limits.
+- `offline-lic` is a boolean for Crunchyroll and HIDIVE CLI downloads and language checks (`--checklangs`). Set it under `global:` to share the preference, or under `crunchyroll:` or `hidive:` to override it for that provider. It also uses the phone session for HIDIVE season and series listings, even when no episodes are selected. It defaults to `false` and has no effect on ADN or the GUI. Use an actual YAML boolean, `true` or `false`; blank, quoted or other invalid effective values are rejected. Pass `--offline-lic=false` to use regular streaming for one command.
+- `qall` is read only from `crunchyroll:`. Use `false` (default) for selected dubs, `true` for all video languages, or a list such as `[deu, jpn]` to add specific video languages. In the CLI, saved values are applied and validated only for selected downloads, previews and archive replay. They do not affect searching, listing-only commands or `--checklangs`. A CLI `--qall` option replaces the saved scope. In offline mode, `true` is ignored but language lists work within the existing offline limits.
+
+Standalone `--check-auth` and `--check-status` ignore saved download preferences. Both require the selected service and accept the usual data-root and diagnostic modifiers, including configured proxy settings. [Diagnostic options](AUTHENTICATION.md#check-your-saved-crunchyroll-sign-ins)
 
 ### Move existing flat settings
 

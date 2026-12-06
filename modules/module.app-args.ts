@@ -307,8 +307,12 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		parsed.configuredSkipOptions = skipOptions.filter((name) => !explicit(name) && configuredForCrunchy(name));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
-	parsed['offline-lic'] = parsed.offlineLic =
-		!isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && !parsed.checkStatus && !parsed.checkAuth && parsed.offlineLic === true;
+	const offlineConfigApplies = !isGUI && (parsed.service === 'crunchy' || parsed.service === 'hidive') && !parsed.checkStatus && !parsed.checkAuth;
+	if (offlineConfigApplies && typeof parsed.offlineLic !== 'boolean') {
+		console.error('Invalid value for offline-lic in CLI defaults: expected true or false (YAML boolean).');
+		process.exit(1);
+	}
+	parsed['offline-lic'] = parsed.offlineLic = offlineConfigApplies && parsed.offlineLic === true;
 	parsed.checklangs = !isGUI && explicit('checklangs') && parsed.checklangs === true;
 	if (parsed.checklangs && ['auth', 'device', 'token', 'update', 'addArchive', 'downloadArchive'].some(explicit)) {
 		console.error('--checklangs cannot be combined with sign-in, update or archive commands.');
@@ -384,7 +388,28 @@ const normalizeDubLang = (parsed: ArgvType, validate: boolean) => {
 	parsed.dubLang = normalizeLanguageCodes(parsed.dubLang, '--dubLang', validate);
 };
 
-const normalizeQallLanguages = (parsed: ArgvType, languages?: string[]) => {
+const savedQallApplies = (parsed: ArgvType) => {
+	if (parsed.checklangs || parsed.addArchive || parsed.update || (parsed.all && parsed.but)) return false;
+	if (parsed.auth || parsed.silentAuth || parsed.device !== undefined || parsed.token !== undefined || parsed.username !== undefined || parsed.password !== undefined)
+		return false;
+	if (parsed.dlFonts || parsed.cmsindex || parsed.new || (parsed.search && parsed.search.length > 2)) return false;
+	if (parsed.downloadArchive) return true;
+	const catalogueId = (value: unknown) => typeof value === 'string' && /^[0-9A-Z]{9,}$/.test(value);
+	const selectedEpisodes = Boolean(parsed.e || parsed.all || parsed.but);
+	// Match the existing Crunchyroll CLI dispatch precedence without changing its paths.
+	if (catalogueId(parsed.series)) return selectedEpisodes;
+	if ([parsed.movieListing, parsed.showRaw, parsed.seasonRaw].some(catalogueId) || parsed.showListRaw) return false;
+	if (catalogueId(parsed.s)) return selectedEpisodes;
+	return Boolean(parsed.e || parsed.extid);
+};
+
+const normalizeQallLanguages = (program: Command, parsed: ArgvType, isGUI: boolean, languages?: string[]) => {
+	// A saved discovery preference is not part of a non-download CLI action.
+	// Keep explicit CLI validation and the existing GUI behavior unchanged.
+	if (!isGUI && parsed.service === 'crunchy' && program.getOptionValueSource('qall') !== 'cli' && languages === undefined && !savedQallApplies(parsed)) {
+		parsed.qall = false;
+		return;
+	}
 	const scope: unknown = parsed.qall;
 	let effectiveLanguages: unknown = languages;
 	// Commander retains the YAML default only when no explicit CLI override wins.
@@ -425,8 +450,9 @@ const rejectDevicePositionals = (program: Command) => {
 	}
 };
 
-export const checkStatusUsage = 'Use --service crunchy --check-status or --service hidive --check-status with optional --debug, --nosess or --skipUpdate.';
-export const checkAuthUsage = 'Use --service crunchy --check-auth or --service hidive --check-auth with optional --nosess or --skipUpdate.';
+const diagnosticModifiers = 'with optional --debug, --nosess, --skipUpdate, --home <path>, --proxy <url> or --proxyAll.';
+export const checkStatusUsage = `Use --service crunchy --check-status or --service hidive --check-status ${diagnosticModifiers}`;
+export const checkAuthUsage = `Use --service crunchy --check-auth or --service hidive --check-auth ${diagnosticModifiers}`;
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
 export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' = '--check-status'): 'none' | 'valid' | 'invalid' {
@@ -437,7 +463,9 @@ export function statusInvocation(argv: string[], flag: '--check-status' | '--che
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === flag) status++;
-		else if (arg === '--nosess' || arg === '--skipUpdate' || (arg === '--debug' && flag === '--check-status')) continue;
+		else if (['--nosess', '--skipUpdate', '--debug', '--proxyAll'].includes(arg)) continue;
+		else if (arg === '--proxy' && argv[i + 1]?.trim() && !argv[i + 1].startsWith('-')) i++;
+		else if (arg.startsWith('--proxy=') && arg.slice('--proxy='.length).trim()) continue;
 		else if (arg === '--service' && serviceAllowed(argv[i + 1])) {
 			service++;
 			i++;
@@ -461,9 +489,10 @@ const appArgv = (
 	if (cached) return cached;
 	const raw = process.argv.slice(2);
 	const authStatus = isGUI ? 'none' : statusInvocation(raw, '--check-auth');
+	const status = isGUI ? 'none' : statusInvocation(raw);
 	if (authStatus === 'invalid') throw new Error(checkAuthUsage);
-	if (!isGUI && statusInvocation(raw) === 'invalid') throw new Error(checkStatusUsage);
-	const diagnostic = authStatus === 'valid' || (currentCliService(isGUI) === 'hidive' && statusInvocation(raw) === 'valid');
+	if (status === 'invalid') throw new Error(checkStatusUsage);
+	const diagnostic = authStatus === 'valid' || status === 'valid';
 	const defaults = diagnostic
 		? {
 				global: Object.fromEntries(
@@ -485,11 +514,12 @@ const appArgv = (
 
 	if (!diagnostic) {
 		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
-		normalizeQallLanguages(parsed, processed.qallLanguages);
 		normalizeCC(parsed, isGUI);
 	}
 	normalizeParsed(argv, parsed);
 	markActionSelection(argv, parsed, isGUI, defaults);
+	// Resolve the saved scope after effective selectors and temporary sign-in preferences are known.
+	if (!diagnostic) normalizeQallLanguages(argv, parsed, isGUI, processed.qallLanguages);
 
 	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
 		argv.outputHelp();
@@ -537,10 +567,10 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	if (override.all === false) parsed.all = false;
 
 	normalizeDubLang(parsed, !isGUI);
-	normalizeQallLanguages(parsed, override.qallLanguages ?? (override.qall === undefined ? cliQallLanguages : undefined));
 	normalizeCC(parsed, isGUI);
 	normalizeParsed(data, parsed);
 	markActionSelection(data, parsed, isGUI, cfg);
+	normalizeQallLanguages(data, parsed, isGUI, override.qallLanguages ?? (override.qall === undefined ? cliQallLanguages : undefined));
 
 	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
 		argv.outputHelp();
