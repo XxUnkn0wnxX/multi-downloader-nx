@@ -1,6 +1,6 @@
 # Fork changes
 
-This page records the differences maintained by this fork and the changes already incorporated upstream. The endpoint changes are part of the Rev10 preview. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+This page records the differences maintained by this fork and the changes already incorporated upstream. The endpoint changes are part of Rev10. [Upstream project](https://github.com/anidl/multi-downloader-nx) · [🛠️ Developer guide](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Active changes
 

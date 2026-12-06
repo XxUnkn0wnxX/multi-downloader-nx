@@ -24,7 +24,7 @@ Start with **Getting Started** to open a terminal, sign in and download a Crunch
 
 ### Crunchyroll
 
-Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. In the Rev10 preview, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
+Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. In Rev10, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
 
 <details>
 <summary><strong>Bitrate Q&amp;A</strong></summary>
@@ -59,7 +59,7 @@ Replace `SEASON_ID` with your season ID to download episode 6 with English audio
 
 ### HIDIVE
 
-Use `--service hidive --auth` to sign in at the terminal. In the Rev10 preview, you can also sign in through an API window, a Web window (Firefox or Chrome), Android phone or Android TV. Streaming uses the API sign-in for both tracks by default. Android phone sign-in also supports offline downloads for eligible episodes. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [Find and download a HIDIVE episode](GET-STARTED.md#hidive-streaming) · [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
+Use `--service hidive --auth` to sign in at the terminal. In Rev10, you can also sign in through an API window, a Web window (Firefox or Chrome), Android phone or Android TV. Streaming uses the API sign-in for both tracks by default. Android phone sign-in also supports offline downloads for eligible episodes. [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [Find and download a HIDIVE episode](GET-STARTED.md#hidive-streaming) · [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads)
 
 ### AnimationDigitalNetwork (ADN)
 
@@ -89,7 +89,7 @@ The release title shows the fork revision. To check your installed revision, loo
 
 Source and packaged CLI runs check for a newer published Nightly version at startup. The check reads GitHub release/package metadata and prints a download link; it does not install updates or download update packages. Successful lookups are cached for 24 hours, and a batch checks once before processing its episodes.
 
-Use `--skipUpdate` or set `skipUpdate: true` under `global:` in the CLI defaults to disable the check. The code default is `false`. Previews and playback-status commands also skip it. A service command with `--update` prints the Nightly link and exits instead of installing anything. [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths)
+Use `--skipUpdate` or set `skipUpdate: true` under `global:` in the CLI defaults to disable the check. The code default is `false`. Dry runs and playback-status commands also skip it. A service command with `--update` prints the Nightly link and exits instead of installing anything. [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths)
 
 For example, an installed Rev3 detecting published Rev4 prints:
 

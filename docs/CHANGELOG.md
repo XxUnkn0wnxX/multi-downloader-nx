@@ -92,7 +92,7 @@ Implemented in [54f0114](https://github.com/XxUnkn0wnxX/multi-downloader-nx/comm
 Implementation: [901f783](https://github.com/XxUnkn0wnxX/multi-downloader-nx/commit/901f783802beeb057132d98c6d167f25576cc3c8).
 
 - Notify source and packaged CLI users when the published Nightly release has a newer base version, or a higher revision at the same base version. Read the release’s immutable source metadata and preserve the fixed release URL.
-- Honor `skipUpdate` and existing preview/status guards, check once before batches, and retain the daily successful-check cache. Fetch metadata only; preserve upstream’s updater code while preventing this fork from entering its installation path.
+- Honor `skipUpdate` and existing dry-run/status guards, check once before batches, and retain the daily successful-check cache. Fetch metadata only; preserve upstream’s updater code while preventing this fork from entering its installation path.
 - Keep lookup failures nonfatal with a shared five-second request budget, and print the download link on a separate line indented by one tab.
 - Remove the misleading hidden-quality footer from compact lists ([7259f2c](https://github.com/XxUnkn0wnxX/multi-downloader-nx/commit/7259f2c0cf7f87e57ef6b732c50dc5752677a5d0)); preserve quality rows, selection markers and numbering.
 - Focus the GitHub About description on CLI support while retaining the README’s GUI support statement.

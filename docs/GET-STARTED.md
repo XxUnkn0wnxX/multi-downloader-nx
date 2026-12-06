@@ -393,7 +393,7 @@ Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languag
 
 ## HIDIVE streaming
 
-In the Rev10 preview, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
+In Rev10, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
 
 Search by title and copy the number after `S.` for the season you want. For example, `[S.18884]` gives you `-s 18884`. Replace `SEASON_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
@@ -411,7 +411,7 @@ To narrow a search, pass `--search-type series` for shows and their seasons or `
 
 ## HIDIVE offline downloads
 
-In the Rev10 preview, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
+In Rev10, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
 
 ```sh
 ./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run
@@ -481,7 +481,9 @@ Direct episode-ID and `--extid` **(Crunchyroll only)** selections use the first 
 
 The compact quality list shows up to four Current and four Legacy entries in each of its three highest resolution groups. Hidden rows leave gaps in the numbers, and the selected entry stays visible. Switching to the all-language list can change those numbers.
 
-Use `--qall` (also `-qall`) **(Crunchyroll only)** for one run or set `qall: true` under `crunchyroll:` for future runs. With no language list, streaming compares every available language. Pass extra language tags, separated by commas or spaces, to compare video for those languages and the episode’s selected dubs. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while keeping English and Japanese audio in that order. An overlapping tag such as `--dubLang jpn --qall jpn` does not duplicate the video source or add audio tracks. Unavailable extra language tags are skipped with a notice. The same scoped quality selection applies to previews and downloads, including explicit language lists with `--offline-lic` within its existing limits. Bare `--qall` remains disabled in offline mode. Set `qall: false` to restore the compact list or use `--qall=false` for just one run.
+Pass extra language tags after `--qall`, separated by commas or spaces. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video and keeps English and Japanese audio in that order. Overlapping tags do not duplicate sources. AniDL skips unavailable extra tags with a notice.
+
+In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `crunchyroll:` to use that scope by default. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
 
 AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
 
