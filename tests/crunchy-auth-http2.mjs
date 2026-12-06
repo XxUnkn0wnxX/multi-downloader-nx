@@ -274,6 +274,14 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		);
 		assert(debugMessages.some((line) => line.includes('← HTTP 200')));
 		debugMessages.length = 0;
+		const bulk = await traceReq.getData(url(h1Port), { traceHttp: false, signal: AbortSignal.timeout(4000) });
+		assert.equal(await bulk.res.text(), 'h1-ok');
+		assert(
+			debugMessages.some((line) => line.includes('FETCH OPTIONS')),
+			'routine requests retain normal debug output'
+		);
+		assert(!debugMessages.some((line) => line.includes('[HTTP #')), 'routine requests opt out of extra numbered traces');
+		debugMessages.length = 0;
 		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
 		assert(debugMessages.some((line) => line.includes('blocked before dispatch')));
 		debugMessages.length = 0;

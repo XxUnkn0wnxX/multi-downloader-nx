@@ -119,14 +119,24 @@ const { default: Download } = compile(
 		},
 		'./module.aria2': aria2,
 		'./module.fetch': {
+			startHttpTrace() {
+				throw new Error('Routine aria2 queue items should not emit automatic numbered traces');
+			},
 			Req: class {
 				get argv() {
 					return { proxyAll };
 				}
+				get experimentalHttpTrace() {
+					return true;
+				}
 				async getData(uri, options) {
-					nativeRequests.push({ uri, headers: options.headers, mediaHttp1: options.mediaHttp1 });
+					nativeRequests.push({ uri, headers: options.headers, mediaHttp1: options.mediaHttp1, traceHttp: options.traceHttp });
 					const name = new URL(uri).pathname;
-					return name === failOn ? { ok: false, res: new Response(null, { status: 503 }) } : { ok: true, res: new Response(encrypted.get(name) ?? body(uri)) };
+					if (name === failOn) {
+						const res = new Response(null, { status: 503, statusText: 'Service Unavailable' });
+						return { ok: false, res, error: { res } };
+					}
+					return { ok: true, res: new Response(encrypted.get(name) ?? body(uri)) };
 				}
 			}
 		},
@@ -386,6 +396,10 @@ try {
 	assert.deepEqual(fs.readFileSync(interrupted), fs.readFileSync(uninterrupted));
 	assert(nativeRequests.some(({ uri: requestUri, mediaHttp1 }) => new URL(requestUri).pathname === '/key' && !mediaHttp1));
 	assert(
+		nativeRequests.some(({ uri: requestUri, traceHttp }) => new URL(requestUri).pathname === '/key' && traceHttp === undefined),
+		'special requests retain default tracing'
+	);
+	assert(
 		nativeRequests
 			.filter(({ uri: requestUri }) => new URL(requestUri).pathname === '/key')
 			.every(({ headers }) => headers['User-Agent'] === suppliedUserAgent && !headers.Authorization)
@@ -421,17 +435,30 @@ try {
 	assert.equal((await download(path.join(work, 'default-transport'), { aria2c: undefined, mediaHttp1: false, userAgent: suppliedUserAgent })).ok, true);
 	const nativeMedia = nativeRequests.slice(defaultStart);
 	assert(nativeMedia.every(({ mediaHttp1 }) => !mediaHttp1));
+	assert(
+		nativeMedia.every(({ traceHttp }) => traceHttp === false),
+		'routine parts opt out of numbered HTTP traces'
+	);
 	assert(nativeMedia.every(({ headers }) => headers['User-Agent'] === suppliedUserAgent));
 	assert(nativeMedia.some(({ uri: requestUri }) => new URL(requestUri).pathname === '/init'));
 	assert(nativeMedia.some(({ uri: requestUri }) => new URL(requestUri).pathname === '/0'));
 
 	const http1RetryStart = nativeRequests.length;
 	const http1WaitStart = fsWaits.length;
+	const failureLogStart = logs.length;
 	failOn = '/0';
 	const failedSegment = await download(path.join(work, 'http1-segment-retries'), { aria2c: undefined, m3u8json: { segments: [{ uri: uri(0) }] } });
 	failOn = undefined;
 	assert.equal(failedSegment.ok, false);
 	assert.equal(failedSegment.parts.completed, 0);
+	assert(
+		logs.slice(failureLogStart).some((line) => line.includes('Part') && line.includes('Service Unavailable')),
+		'failed parts retain their status diagnostic'
+	);
+	assert(
+		logs.slice(failureLogStart).some((line) => line.includes('Retrying part')),
+		'failed parts retain retry diagnostics'
+	);
 	const retries = nativeRequests.slice(http1RetryStart);
 	assert.equal(retries.length, 10);
 	assert(retries.every((request) => request.uri === uri(0) && request.mediaHttp1));

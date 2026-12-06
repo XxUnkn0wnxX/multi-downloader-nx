@@ -131,7 +131,8 @@ export class Req {
 
 	async getData(durl: string, params: Partial<RequestInit & CustomParams> = {}): Promise<GetDataResponse> {
 		const method = params.method || 'GET';
-		const traceHttp = this.experimentalHttpTrace || (this.debug && params.traceHttp === true);
+		// Explicit false keeps routine bulk-transfer requests on the regular debug path.
+		const traceHttp = (this.experimentalHttpTrace && params.traceHttp !== false) || (this.debug && params.traceHttp === true);
 		const options: RequestInit = { method };
 		if (params.signal) options.signal = params.signal;
 		if (params.headers) {

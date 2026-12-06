@@ -373,8 +373,7 @@ class hlsDownload {
 				timeout,
 				directory: path.dirname(path.resolve(this.data.outputFile)),
 				signal: this.data.signal,
-				userAgent: this.data.userAgent,
-				trace: request.experimentalHttpTrace ? (uri: string) => reqModule.startHttpTrace('GET', uri, 'aria2c queue') : undefined
+				userAgent: this.data.userAgent
 			};
 	}
 
@@ -607,7 +606,8 @@ const extFn = {
 			method: 'GET',
 			mediaHttp1,
 			signal,
-			headers: headers
+			headers: headers,
+			traceHttp: isKey ? undefined : false
 		});
 
 		if (!partReq.res || !partReq.ok) {
