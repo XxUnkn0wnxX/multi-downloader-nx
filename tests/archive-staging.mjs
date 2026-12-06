@@ -257,8 +257,9 @@ try {
 		assert.throws(() => copyReleaseDocs(fixture, path.join(fixture, 'invalid-bundle')), /public docs directory/);
 	}
 } finally {
-	fs.rmSync(fixture, { recursive: true, force: true });
-	fs.rmSync(home, { recursive: true, force: true });
+	// A filesystem metadata writer can briefly repopulate a directory during removal.
+	fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+	fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
 process.stdout.write('Archive staging fixtures passed.\n');
