@@ -407,7 +407,7 @@ Search only the selected Crunchyroll category. Set the default in the crunchyrol
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, ADN | `--service crunchy --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `und`, `fr`, `de`, `pl`] | `en-US` | `crunchyroll.locale` or `global.locale` |
 
-Set the local that will be used for the API.
+Set the locale for API requests.
 #### `--new`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
@@ -849,7 +849,7 @@ Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and 
 | HIDIVE, ADN | `--service hidive --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
+Possible Values: und, eng, spa, spa-419, spa-ES, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 #### `--defaultSub`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -857,7 +857,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | HIDIVE, ADN | `--service hidive --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
+Possible Values: und, eng, spa, spa-419, spa-ES, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 
 ### Debug
 #### `--nosess`
@@ -920,7 +920,7 @@ Set the password to use for authentication. With HIDIVE `--auth`, omit this opti
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Crunchyroll, ADN | `--service adn --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `und`, `fr`, `de`, `pl`] | `en-US` | `adn.locale` or `global.locale` |
 
-Set the local that will be used for the API.
+Set the locale for API requests.
 
 ### Downloading
 #### `--dlVideoOnce`
@@ -969,7 +969,7 @@ If you find bugs with this, please report it in the discord or github
 | HIDIVE, ADN | `--service adn --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
+Possible Values: und, eng, spa, spa-419, spa-ES, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 #### `--defaultSub`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -977,7 +977,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | HIDIVE, ADN | `--service adn --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
+Possible Values: und, eng, spa, spa-419, spa-ES, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 
 </details>
 

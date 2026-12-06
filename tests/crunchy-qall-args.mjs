@@ -946,6 +946,13 @@ assert.match(
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--dubLang .*Crunchy Only: eng, hin, zho, chi, deu, jpn Separate language tags/);
 assert.deepEqual(Array.from(qallOption.choices), [...new Set(languages.filter((language) => language.cr_locale).map((language) => language.code))]);
 assert.deepEqual(Array.from(args.find((arg) => arg.name === 'dubLang').choices), languageData.dubLanguageCodes);
+for (const name of ['defaultAudio', 'defaultSub']) {
+	const option = args.find((arg) => arg.name === name);
+	for (const field of ['sharedHelp', 'describe', 'docDescribe']) {
+		assert(option[field].includes('Possible Values: ' + languageData.dubLanguageCodes.join(', ')), name + ' lists unique language codes');
+	}
+	assert.equal(option.transformer('eng').cr_locale, 'en-US', name + ' retains the existing locale resolution');
+}
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /all, series, video, playlist or live_event.*Defaults to all/);

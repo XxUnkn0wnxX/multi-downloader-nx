@@ -149,7 +149,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'locale',
 		describe: 'Set the service locale',
-		docDescribe: 'Set the local that will be used for the API.',
+		docDescribe: 'Set the locale for API requests.',
 		group: 'search',
 		choices: [...searchLocales.filter((a) => a !== undefined)] as string[],
 		default: {
@@ -1210,9 +1210,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'defaultAudio',
-		sharedHelp: `Set the default audio language\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
-		describe: `Set the default audio language for other providers; Crunchyroll marks all included tracks Default=yes\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
-		docDescribe: `Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
+		sharedHelp: `Set the default audio language\nPossible Values: ${dubLanguageCodes.join(', ')}`,
+		describe: `Set the default audio language for other providers; Crunchyroll marks all included tracks Default=yes\nPossible Values: ${dubLanguageCodes.join(', ')}`,
+		docDescribe: `Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.\nPossible Values: ${dubLanguageCodes.join(', ')}`,
 		group: 'mux',
 		service: ['hidive', 'adn'],
 		compatibilityServices: ['crunchy'],
@@ -1231,9 +1231,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'defaultSub',
-		sharedHelp: `Set the default subtitle language\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
-		describe: `Set the default subtitle language for other providers; Crunchyroll marks all included tracks Default=yes\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
-		docDescribe: `Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.\nPossible Values: ${languages.map((a) => a.code).join(', ')}`,
+		sharedHelp: `Set the default subtitle language\nPossible Values: ${dubLanguageCodes.join(', ')}`,
+		describe: `Set the default subtitle language for other providers; Crunchyroll marks all included tracks Default=yes\nPossible Values: ${dubLanguageCodes.join(', ')}`,
+		docDescribe: `Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.\nPossible Values: ${dubLanguageCodes.join(', ')}`,
 		group: 'mux',
 		service: ['hidive', 'adn'],
 		compatibilityServices: ['crunchy'],
