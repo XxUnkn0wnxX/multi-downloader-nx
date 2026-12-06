@@ -50,6 +50,25 @@ function compile(file, deps = {}, overrides = {}) {
 	return module.exports;
 }
 
+// Use the production registry here, not the minimal language fixture below.
+const sharedLanguages = compile('modules/module.langsData.ts');
+const filipino = sharedLanguages.findLang('tl-PH');
+assert.equal(filipino.code, 'tgl');
+assert.equal(filipino.name, 'Filipino');
+assert.equal(filipino.locale, 'tl-PH');
+assert.equal(sharedLanguages.fixAndFindCrLC('tl-ph').code, 'tgl');
+assert(sharedLanguages.parseSubtitlesArray(['tl-PH', 'en-US']).includes('tl-PH'));
+assert(sharedLanguages.dubLanguageCodes.includes('tgl'));
+assert(sharedLanguages.subtitleLanguagesFilter.includes('tl-PH'));
+assert(sharedLanguages.searchLocales.includes('tl-PH'));
+assert.equal(sharedLanguages.dubLanguages.Filipino, 'tgl');
+assert.equal(sharedLanguages.locale2language('tl-PH').code, 'tgl');
+assert.equal(sharedLanguages.subsFile('fixture', '0', filipino, false, 'CC'), 'fixture.01.tgl.Filipino.ass');
+assert.equal(sharedLanguages.dubLanguageCodes.at(-1), 'jpn', 'preserve the existing implicit default dub');
+assert.equal(filipino.hd_locale, undefined, 'do not imply unverified HIDIVE support');
+assert.equal(filipino.new_hd_locale, undefined);
+assert.equal(filipino.adn_locale, undefined);
+
 for (const { name, runtime, expected } of [
 	{
 		name: 'source entry in its project root',

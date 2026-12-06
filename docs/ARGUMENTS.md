@@ -102,10 +102,10 @@ Select the server to use
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--dlsubs ${sub1} ${sub2}` | `array` | `No` | `—` | [`all`, `none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `all` | `global.dlsubs` |
+| All services | `--dlsubs ${sub1} ${sub2}` | `array` | `No` | `—` | [`all`, `none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `ja`] | `all` | `global.dlsubs` |
 
 Download subtitles by language tag (space-separated)
-Crunchy Only: un, en, en-IN, es-419, es-419, es-ES, pt-BR, pt-PT, fr, de, ar, ar, it, ru, tr, hi, zh-CN, zh-TW, zh-HK, ko, ca-ES, pl-PL, th-TH, ta-IN, ms-MY, vi-VN, id-ID, te-IN, ja
+Crunchy Only: un, en, en-IN, es-419, es-419, es-ES, pt-BR, pt-PT, fr, de, ar, ar, it, ru, tr, hi, zh-CN, zh-TW, zh-HK, ko, ca-ES, pl-PL, th-TH, ta-IN, ms-MY, vi-VN, id-ID, te-IN, tl-PH, ja
 #### `--skipMuxOnSubFail`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -138,10 +138,10 @@ Skip subtitle downloads, including languages selected with --dlsubs
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--dubLang ${dub1} ${dub2}` | `array` | `No` | `—` | [`und`, `eng`, `spa`, `spa-419`, `spa-ES`, `por`, `fra`, `deu`, `ara-ME`, `ara`, `ita`, `rus`, `tur`, `hin`, `cmn`, `zho`, `chi`, `zh-HK`, `kor`, `cat`, `pol`, `tha`, `tam`, `may`, `vie`, `ind`, `tel`, `jpn`] | `jpn` | `global.dubLang` |
+| All services | `--dubLang ${dub1} ${dub2}` | `array` | `No` | `—` | [`und`, `eng`, `spa`, `spa-419`, `spa-ES`, `por`, `fra`, `deu`, `ara-ME`, `ara`, `ita`, `rus`, `tur`, `hin`, `cmn`, `zho`, `chi`, `zh-HK`, `kor`, `cat`, `pol`, `tha`, `tam`, `may`, `vie`, `ind`, `tel`, `tgl`, `jpn`] | `jpn` | `global.dubLang` |
 
 Set the language to download: 
-Crunchy Only: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+Crunchy Only: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 Separate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.
 #### `--all`
 
@@ -405,7 +405,7 @@ Search only the selected Crunchyroll category. Set the default in the crunchyrol
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service crunchy --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `crunchyroll.locale` or `global.locale` |
+| Crunchyroll, ADN | `--service crunchy --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `und`, `fr`, `de`, `pl`] | `en-US` | `crunchyroll.locale` or `global.locale` |
 
 Set the local that will be used for the API.
 #### `--new`
@@ -533,7 +533,7 @@ Before each episode, check account capacity with the selected video session, or 
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll | `--service crunchy --hslang ${hslang}` | `string` | `No` | `—` | [`none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `ja`] | `none` | `crunchyroll.hslang` or `global.hslang` |
+| Crunchyroll | `--service crunchy --hslang ${hslang}` | `string` | `No` | `—` | [`none`, `un`, `en`, `en-IN`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr`, `de`, `ar`, `it`, `ru`, `tr`, `hi`, `zh`, `zh-CN`, `zh-TW`, `zh-HK`, `ko`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `ja`] | `none` | `crunchyroll.hslang` or `global.hslang` |
 
 Download video with specific hardsubs
 #### `--noASSConv`
@@ -849,7 +849,7 @@ Set the maximum aria2c connections per segment from 1 to 16 for Crunchyroll and 
 | HIDIVE, ADN | `--service hidive --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 #### `--defaultSub`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -857,7 +857,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | HIDIVE, ADN | `--service hidive --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `hidive.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 
 ### Debug
 #### `--nosess`
@@ -918,7 +918,7 @@ Set the password to use for authentication. With HIDIVE `--auth`, omit this opti
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crunchyroll, ADN | `--service adn --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `und`, `fr`, `de`, `pl`] | `en-US` | `adn.locale` or `global.locale` |
+| Crunchyroll, ADN | `--service adn --locale ${locale}` | `string` | `No` | `—` | [`''`, `und`, `en-US`, `en-IN`, `es-LA`, `es-419`, `es-ES`, `pt-BR`, `pt-PT`, `fr-FR`, `de-DE`, `ar-ME`, `ar-SA`, `it-IT`, `ru-RU`, `tr-TR`, `hi-IN`, `zh-CN`, `zh-TW`, `zh-HK`, `ko-KR`, `ca-ES`, `pl-PL`, `th-TH`, `ta-IN`, `ms-MY`, `vi-VN`, `id-ID`, `te-IN`, `tl-PH`, `und`, `fr`, `de`, `pl`] | `en-US` | `adn.locale` or `global.locale` |
 
 Set the local that will be used for the API.
 
@@ -969,7 +969,7 @@ If you find bugs with this, please report it in the discord or github
 | HIDIVE, ADN | `--service adn --defaultAudio ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultAudio` or `global.defaultAudio` |
 
 Set the default audio track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 #### `--defaultSub`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
@@ -977,7 +977,7 @@ Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME
 | HIDIVE, ADN | `--service adn --defaultSub ${args}` | `string` | `No` | `—` | `eng` | `adn.defaultSub` or `global.defaultSub` |
 
 Set the default subtitle track by language code for other providers. Crunchyroll accepts this setting but marks all included tracks Default=yes; audio order follows dubLang, or English then Japanese then other languages by English name with allDubs.
-Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, jpn
+Possible Values: und, eng, eng, spa, spa-419, spa-ES, por, por, fra, deu, ara-ME, ara, ita, rus, tur, hin, cmn, zho, chi, zh-HK, kor, cat, pol, tha, tam, may, vie, ind, tel, tgl, jpn
 
 </details>
 

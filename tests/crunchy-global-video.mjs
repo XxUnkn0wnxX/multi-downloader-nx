@@ -2767,6 +2767,28 @@ assert(mediaLogs.some(([message]) => String(message).startsWith('--dubLang reque
 assert.equal(mediaRequests.length, 0);
 service.debug = false;
 
+{
+	const filipino = compile('modules/module.langsData.ts', {}).findLang('tl-PH');
+	languageItems.push(filipino);
+	try {
+		resetGlobal();
+		service.debug = true;
+		const catalogue = {
+			...mediaData,
+			data: [{ ...mediaData.data[0], versions: [...versions, { guid: 'JA2', media_guid: 'fixture-tgl', audio_locale: 'tl-PH' }] }]
+		};
+		assert.equal(await service.downloadEpisode(catalogue, { ...mediaOptions, dryRun: true }), true);
+		assert(mediaLogs.some(([message]) => String(message).includes('--qall metadata: catalogue entry 3 (tl-PH): valid.')));
+		assert(mediaLogs.some(([message]) => String(message).includes('sameEpisode=true, validSources=true')));
+		assert(!mediaLogs.some(([message]) => String(message).includes('falling back to eng video — version metadata unavailable')));
+		assert.equal(downloads.length, 0);
+		assert.equal(licenseCalls.length, 0);
+	} finally {
+		service.debug = false;
+		languageItems.pop();
+	}
+}
+
 resetGlobal();
 const variantVersions = [...versions, { guid: 'JA2', media_guid: 'media-ja2', audio_locale: 'ja-JP', original: true }];
 const variantData = { ...mediaData, data: [{ ...mediaData.data[0], versions: variantVersions }] };
