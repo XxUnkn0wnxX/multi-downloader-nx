@@ -2680,6 +2680,66 @@ assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, dryRun:
 assert(mediaLogs.some((entry) => String(entry[0]).includes('Selected manifest request: https://')));
 assert(mediaLogs.some((entry) => String(entry[0]).includes('Selected manifest status: 200')));
 assert(mediaLogs.some((entry) => String(entry[0]).includes('parsed and matched representation')));
+for (const stage of [
+	'--qall start:',
+	'--qall metadata: catalogue entry 1 (en-US): valid.',
+	'--qall metadata: requested item 1: matched.',
+	'--qall discovery starting:',
+	'--qall discovery validation:',
+	'--qall timing references:',
+	'--qall ranking and timing:',
+	'--qall discovery completed:',
+	'--qall initial selection:',
+	'--qall selection verification:',
+	'--qall selection completed.'
+]) {
+	assert(
+		mediaLogs.some(([message]) => String(message).startsWith(stage)),
+		`missing debug stage: ${stage}`
+	);
+}
+service.debug = false;
+
+const malformedCatalogue = {
+	...mediaData,
+	data: [
+		{
+			...mediaData.data[0],
+			versions: [
+				...versions,
+				{ guid: 'private-fixture-id', media_guid: 'private-fixture-media', audio_locale: 'xx-ZZ', original: false },
+				{ guid: '', media_guid: '', audio_locale: 'ja-JP', original: false },
+				{ ...versions[1], media_guid: 'private-fixture-conflict' }
+			]
+		}
+	]
+};
+let metadataFixtureRequests;
+for (const debug of [false, true]) {
+	resetGlobal();
+	service.debug = debug;
+	assert.equal(await service.downloadEpisode(malformedCatalogue, { ...mediaOptions, dryRun: true }), true);
+	assert(mediaLogs.some(([message]) => String(message).includes('falling back to eng video — version metadata unavailable')));
+	const trace = mediaLogs.map(([message]) => String(message)).filter((message) => message.startsWith('--qall '));
+	if (debug) {
+		assert(trace.some((message) => message.includes('sameEpisode=false, validSources=false')));
+		assert(trace.some((message) => message.includes('catalogue entry 3 (xx-ZZ): unrecognized language')));
+		assert(trace.some((message) => message.includes('catalogue entry 4 (ja-JP): missing version ID, missing media ID')));
+		assert(trace.some((message) => message.includes('conflicting version metadata')));
+		assert(trace.some((message) => message.includes('falling back: version metadata unavailable')));
+		assert(!trace.some((message) => message.includes('private-fixture-')));
+		assert.deepEqual(
+			mediaRequests.map(({ method, target }) => ({ method, target })),
+			metadataFixtureRequests,
+			'diagnostics do not add or alter requests'
+		);
+	} else {
+		assert.deepEqual(trace, [], 'metadata diagnostics are debug-only');
+		metadataFixtureRequests = mediaRequests.map(({ method, target }) => ({ method, target }));
+	}
+	assert.equal(downloads.length, 0);
+	assert.equal(licenseCalls.length, 0);
+}
 service.debug = false;
 
 resetGlobal();

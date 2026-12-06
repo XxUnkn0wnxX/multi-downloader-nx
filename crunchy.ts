@@ -3316,6 +3316,10 @@ export default class Crunchy implements ServiceClass {
 		}
 		const versions = data.data?.[0]?.versions;
 		const requested = (data.data ?? []).map((item) => this.resolveSelectedVersion(item, options));
+		const debugQall = (message: string) => {
+			if (options.qall && this.debug) console.debug(`--qall ${message}`);
+		};
+		debugQall(`start: ${versions?.length ?? 0} version records, ${requested.length} requested items, quality selection ${options.q === 0 ? 'automatic' : options.q}.`);
 		if (!options.noaudio) {
 			const items = data.data ?? [];
 			const failedItems = items.filter((item, index) => item.versions != null && (!requested[index]?.guid || !requested[index]?.media_guid));
@@ -3324,6 +3328,9 @@ export default class Crunchy implements ServiceClass {
 				return index < 0 || (items[index].versions != null && (!requested[index]?.guid || !requested[index]?.media_guid));
 			});
 			if (missingRequired.length || failedItems.length) {
+				debugQall(
+					`requested audio validation failed: ${missingRequired.length} missing required language(s), ${failedItems.length} unresolved or incomplete requested item(s).`
+				);
 				const failedCodes = failedItems.map((item) => item.lang?.code ?? (options.dubLang.length === 1 ? options.dubLang[0] : 'unknown'));
 				let missing = [...new Set(missingRequired.length ? missingRequired : failedCodes)];
 				if (data.requiredDubLang) {
@@ -3388,6 +3395,42 @@ export default class Crunchy implements ServiceClass {
 				languageCode: langsData.languages.find((lang) => lang.cr_locale === version.audio_locale)?.code || ''
 			}));
 		const validSources = sources.every((source) => source.guid && source.locale && source.languageCode);
+		if (options.qall && this.debug) {
+			debugQall(
+				`metadata: ${versions?.length ?? 0} catalogue entries, ${sources.length} candidates, ${requested.length} requested; eligible=${eligible}, sameEpisode=${sameEpisode}, validSources=${validSources}.`
+			);
+			if (!eligible) {
+				const missingLists = data.data.flatMap((item, index) => (item.versions?.length ? [] : [index + 1]));
+				debugQall(
+					`metadata eligibility: video enabled=${!options.novids}, single video selection=${!(options as CrunchyMuxOptions).keepAllVideos}, raw video=${options.hslang === 'none'}.`
+				);
+				debugQall(
+					`metadata: ${missingLists.length ? `missing version lists for requested item(s) ${missingLists.join(', ')}` : 'full discovery is not applicable to the selected options'}.`
+				);
+			} else {
+				const localeLabel = (locale: unknown) =>
+					typeof locale === 'string' && /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8}){0,3}$/i.test(locale) ? locale : locale ? '<invalid locale>' : '<missing locale>';
+				for (const [index, version] of (versions ?? []).entries()) {
+					const issues: string[] = [];
+					if (!version.guid) issues.push('missing version ID');
+					if (!version.media_guid) issues.push('missing media ID');
+					if (!langsData.languages.some((lang) => lang.cr_locale === version.audio_locale)) issues.push('unrecognized language');
+					const canonical = unique.find((item) => item.guid === version.guid);
+					if (canonical && (canonical.audio_locale !== version.audio_locale || canonical.media_guid !== version.media_guid)) issues.push('conflicting version metadata');
+					if (index < VIDEO_SELECTION_DEFAULTS.maxVersions || issues.length)
+						debugQall(`metadata: catalogue entry ${index + 1} (${localeLabel(version.audio_locale)}): ${issues.length ? issues.join(', ') : 'valid'}.`);
+				}
+				if ((versions?.length ?? 0) > VIDEO_SELECTION_DEFAULTS.maxVersions)
+					debugQall(`metadata: valid row details after the first ${VIDEO_SELECTION_DEFAULTS.maxVersions} entries omitted; problematic rows retained.`);
+				for (const [index, version] of requested.entries()) {
+					const matches = !!version && unique.some((item) => item.guid === version.guid && item.media_guid === version.media_guid);
+					debugQall(`metadata: requested item ${index + 1}: ${matches ? 'matched' : version ? 'version not found in the catalogue' : 'no resolved version'}.`);
+				}
+				if (!sources.length) debugQall('metadata: no eligible catalogue candidates.');
+				if (sources.length > VIDEO_SELECTION_DEFAULTS.maxVersions) debugQall(`metadata: candidate count exceeds the limit of ${VIDEO_SELECTION_DEFAULTS.maxVersions}.`);
+				else debugQall(`metadata: candidate count within the limit of ${VIDEO_SELECTION_DEFAULTS.maxVersions}.`);
+			}
+		}
 		const offlineProbeCount = sources.length * OFFLINE_RESOLUTIONS.length;
 		// Each lease may require the acquisition and three manifests. Cleanup counts only toward batch pacing.
 		const offlinePacingMs = perRequestDiscovery
@@ -3474,6 +3517,7 @@ export default class Crunchy implements ServiceClass {
 			if (eligible) {
 				if (!sameEpisode || !validSources) fallbackCause = 'version metadata unavailable';
 				if (sameEpisode && validSources) {
+					debugQall(`discovery starting: ${sources.length} candidates; timing checks ${options.noaudio || options.bypasssync ? 'not enforced' : 'enforced'}.`);
 					if (!(await this.refreshToken(true, true)) || offlineController?.signal.aborted) return false;
 					const headers = this.playbackHeaders(routing.video);
 					const preferred = [...new Set(requested.map((version) => version!.guid))];
@@ -3533,6 +3577,7 @@ export default class Crunchy implements ServiceClass {
 							},
 							fixedPauseMs: discoveryPause,
 							qall: perRequestDiscovery,
+							traceQall: options.qall,
 							onSlow: () => indicator.extraTime(),
 							onAcquired: () => {
 								state.owned = false;
@@ -3669,6 +3714,11 @@ export default class Crunchy implements ServiceClass {
 							}
 						}
 					}
+					debugQall(
+						discovery.status === 'ok'
+							? `discovery completed: ${discovery.entries.length} eligible video qualities, ${discovery.references.length} timing references.`
+							: `discovery outcome: ${discovery.status}.`
+					);
 					if (videoAuthRejected || offlineController?.signal.aborted) return false;
 					if (discovery.status === 'cancelled' || discovery.status === 'rate-limited') {
 						console.error(discovery.status === 'cancelled' ? 'Video discovery cancelled' : `Video discovery stopped: ${discovery.reason}`);
@@ -3793,6 +3843,7 @@ export default class Crunchy implements ServiceClass {
 							console.error('Requested quality is not available');
 							return false;
 						}
+						debugQall(`initial selection: quality ${discovery.entries.indexOf(selected) + 1} of ${discovery.entries.length}.`);
 						const requestedName = data.data[0]?.lang?.name || langsData.languages.find((lang) => lang.cr_locale === requested[0]?.audio_locale)?.name;
 						const runVideo = async (choice: CatalogVideo, onSelectionConfirmed?: (entry: CatalogVideo) => void) => {
 							const lang = langsData.languages.find((item) => item.cr_locale === choice.source.locale);
@@ -3823,9 +3874,13 @@ export default class Crunchy implements ServiceClass {
 									}
 								: undefined
 						);
+						debugQall(
+							`selection verification: ${video.videoResult && !video.videoResult.error ? 'completed' : 'failed'}; selectionLost=${!!video.pass.selectionLost}, noRetry=${!!video.pass.noRetry}, cleanupFailed=${!!video.pass.cleanupFailed}.`
+						);
 						if ((!video.videoResult || video.videoResult.error) && video.pass.selectionLost && !video.pass.cleanupFailed && !video.pass.noRetry && options.q === 0) {
 							const fallback = discovery.entries.filter((entry) => preferred.includes(entry.source.guid) && entry.family === 'Current').slice(-1)[0];
 							if (fallback) {
+								debugQall(`re-selection: quality ${discovery.entries.indexOf(fallback) + 1} of ${discovery.entries.length}.`);
 								const discarded = video.pass.selected;
 								video = await runVideo(fallback, (confirmed) => {
 									const discardedIndex = discovery.entries.findIndex((entry) => entry.representationKey === discarded.representationKey);
@@ -3912,6 +3967,7 @@ export default class Crunchy implements ServiceClass {
 				}
 			}
 			if (!res) {
+				debugQall(fallbackCause ? `falling back: ${fallbackCause}.` : 'using requested-version selection.');
 				if (offlineController?.signal.aborted) return false;
 				if (options.offlineLic) {
 					console.error(`Experimental Crunchyroll pipeline unavailable: ${fallbackCause ?? 'no eligible offline video qualities'}.`);
@@ -3921,8 +3977,10 @@ export default class Crunchy implements ServiceClass {
 				res = await this.downloadMediaList(data, options, undefined, fallbackCause, routing, hlsPreview);
 			}
 			if (offlineController?.signal.aborted || res === undefined || res.error) {
+				debugQall('selection did not complete.');
 				return false;
 			} else {
+				debugQall('selection completed.');
 				if (options.dryRun) {
 					if (res.previewFont && !options.novids && !options.mp4 && !options.skipmux && !options.skipSubMux) await this.getFonts(true, [res.previewFont]);
 					return true;
