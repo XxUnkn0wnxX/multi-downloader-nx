@@ -134,7 +134,7 @@ type ProbeInput = {
 	recover?: (attempt: number, scheduler: DiscoveryScheduler, signal: AbortSignal | undefined, headers: Headers, refusedAt: number, refusedWall: number) => Promise<boolean>;
 	fixedPauseMs?: number;
 	qall?: boolean;
-	traceQall?: boolean;
+	traceSelection?: '--qall' | '--dubLang';
 	onSlow?: () => void;
 	onAcquired?: () => void;
 	authorize?: (signal: AbortSignal) => Promise<void>;
@@ -162,9 +162,9 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 		byGuid.set(source.guid, source);
 	}
 	const sources = [...byGuid.values()];
-	if (input.traceQall && input.debug)
+	if (input.traceSelection && input.debug)
 		console.debug(
-			`--qall discovery validation: ${sources.length} distinct sources, ${input.requested.length} requested references, source limit ${VIDEO_SELECTION_DEFAULTS.maxVersions}.`
+			`${input.traceSelection} discovery validation: ${sources.length} distinct sources, ${input.requested.length} requested references, source limit ${VIDEO_SELECTION_DEFAULTS.maxVersions}.`
 		);
 	if (!sources.length || sources.length > VIDEO_SELECTION_DEFAULTS.maxVersions || !input.requested.length) return { status: 'fallback', reason: 'version metadata unavailable' };
 	const resolutions = input.resolutions ? [...new Set(input.resolutions)] : [undefined];
@@ -382,7 +382,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	if (input.signal?.aborted) return { status: 'cancelled' };
 	if (scheduler.remaining() <= 0) return { status: 'rate-limited', reason: 'discovery timed out' };
 	if (input.resolutions && currentSources.size !== sources.length) return { status: 'fallback', reason: 'offline manifest unavailable for a video source' };
-	if (input.traceQall && input.debug) console.debug(`--qall timing references: ${references.size}/${new Set(input.requested).size} resolved.`);
+	if (input.traceSelection && input.debug) console.debug(`${input.traceSelection} timing references: ${references.size}/${new Set(input.requested).size} resolved.`);
 	if (references.size !== new Set(input.requested).size) return { status: 'fallback', reason: 'metadata unavailable' };
 	const referenceTracks = [...references.values()];
 	const ranked = rankVideoCandidates([...new Map(entries.map((entry) => [entry.representationKey, entry])).values()], input.requested);
@@ -391,9 +391,9 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 		if (!result.compatible && input.debug) console.debug(`[DEBUG] ${item.source.guid} ${item.family} ${item.representationId} timing: ${result.reason}`);
 		return input.ignoreTiming || result.compatible;
 	});
-	if (input.traceQall && input.debug)
+	if (input.traceSelection && input.debug)
 		console.debug(
-			`--qall ranking and timing: ${entries.length} raw qualities, ${ranked.length} distinct ranked qualities, ${eligible.length} eligible; timing checks ${input.ignoreTiming ? 'not enforced' : 'enforced'}.`
+			`${input.traceSelection} ranking and timing: ${entries.length} raw qualities, ${ranked.length} distinct ranked qualities, ${eligible.length} eligible; timing checks ${input.ignoreTiming ? 'not enforced' : 'enforced'}.`
 		);
 	const best = ranked[ranked.length - 1];
 	const chosen = eligible[eligible.length - 1];

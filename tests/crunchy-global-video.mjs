@@ -2680,7 +2680,7 @@ assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, dryRun:
 assert(mediaLogs.some((entry) => String(entry[0]).includes('Selected manifest request: https://')));
 assert(mediaLogs.some((entry) => String(entry[0]).includes('Selected manifest status: 200')));
 assert(mediaLogs.some((entry) => String(entry[0]).includes('parsed and matched representation')));
-for (const stage of [
+const selectionDebugStages = [
 	'--qall start:',
 	'--qall metadata: catalogue entry 1 (en-US): valid.',
 	'--qall metadata: requested item 1: matched.',
@@ -2692,7 +2692,8 @@ for (const stage of [
 	'--qall initial selection:',
 	'--qall selection verification:',
 	'--qall selection completed.'
-]) {
+];
+for (const stage of selectionDebugStages) {
 	assert(
 		mediaLogs.some(([message]) => String(message).startsWith(stage)),
 		`missing debug stage: ${stage}`
@@ -2740,6 +2741,30 @@ for (const debug of [false, true]) {
 	assert.equal(downloads.length, 0);
 	assert.equal(licenseCalls.length, 0);
 }
+service.debug = false;
+
+resetGlobal();
+service.debug = true;
+const selectedScopeCatalogue = {
+	...mediaData,
+	data: [{ ...mediaData.data[0], versions: [...versions, { guid: 'fixture-unknown', media_guid: 'fixture-unknown-media', audio_locale: 'xx-ZZ' }] }]
+};
+assert.equal(await service.downloadEpisode(selectedScopeCatalogue, { ...mediaOptions, qall: false, dryRun: true }), true);
+for (const stage of selectionDebugStages.map((value) => value.replace('--qall', '--dubLang'))) {
+	assert(
+		mediaLogs.some(([message]) => String(message).startsWith(stage)),
+		`missing selected-language debug stage: ${stage}`
+	);
+}
+assert(mediaLogs.some(([message]) => String(message).includes('--dubLang scope: selected languages, 1 requested locale(s).')));
+assert(mediaLogs.some(([message]) => String(message).includes('catalogue entry 3 (xx-ZZ): unrecognized language (outside selected-language scope)')));
+assert(!mediaLogs.some(([message]) => String(message).startsWith('--qall ')));
+assert.equal(downloads.length, 0);
+resetGlobal();
+const missingDebugDub = { ...mediaData, data: [{ ...mediaData.data[0], lang: languageItems[1], versions: [versions[0]] }] };
+assert.equal(await service.downloadEpisode(missingDebugDub, { ...mediaOptions, qall: false, dubLang: ['jpn'], dryRun: true }), false);
+assert(mediaLogs.some(([message]) => String(message).startsWith('--dubLang requested audio validation failed:')));
+assert.equal(mediaRequests.length, 0);
 service.debug = false;
 
 resetGlobal();
@@ -3451,6 +3476,15 @@ assert.equal(await service.downloadEpisode(mediaData, { ...mediaOptions, astream
 assert.equal(mediaRequests.filter((request) => request.method === 'DELETE').length, 4);
 assert.equal(licenseCalls[1].headers['x-cr-video-token'], 'token-EN-4');
 const multiDubData = { ...mediaData, data: [...mediaData.data, { ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1] }] };
+resetGlobal();
+service.debug = true;
+assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, qall: false, dubLang: ['eng', 'jpn'], dryRun: true }), true);
+assert(mediaLogs.some(([message]) => String(message).includes('--dubLang scope: selected languages, 2 requested locale(s).')));
+assert(mediaLogs.some(([message]) => String(message).includes('--dubLang metadata: requested item 2: matched.')));
+assert(mediaLogs.some(([message]) => String(message).startsWith('--dubLang selection completed.')));
+assert(!mediaLogs.some(([message]) => String(message).startsWith('--qall ')));
+assert.equal(downloads.length, 0);
+service.debug = false;
 resetGlobal();
 assert.equal(await service.downloadEpisode(multiDubData, { ...mediaOptions, qall: false }), true);
 assertEpisodeHeading();
