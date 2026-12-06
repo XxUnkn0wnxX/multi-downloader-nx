@@ -276,7 +276,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		docDescribe:
 			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional CLI language tags (the same as `--dubLang`, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
 		default: { default: false },
-		choices: dubLanguageCodes,
+		choices: crunchyDubLanguageCodes,
 		service: ['crunchy'],
 		type: 'boolean',
 		usage: '[language tags]'
