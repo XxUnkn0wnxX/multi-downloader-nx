@@ -225,12 +225,17 @@ try {
 	};
 	const jobCount = jobs.length;
 	const nativeCount = nativeRequests.length;
+	const logCount = logs.length;
 	const [proxiedResult, directResult] = await Promise.all([
 		download(path.join(work, 'provider-proxy.m4s'), { request: proxied, userAgent: 'proxy-fixture' }),
 		download(path.join(work, 'provider-direct.m4s'), { request: direct, userAgent: 'direct-fixture' })
 	]);
 	assert.equal(proxiedResult.ok, true);
 	assert.equal(directResult.ok, true);
+	const transferLogs = logs.slice(logCount);
+	assert.equal(transferLogs.filter((line) => line === 'Downloading track initialization data (codec & container metadata)...').length, 2);
+	assert.equal(transferLogs.filter((line) => line === 'Track initialization data saved.').length, 2);
+	assert.equal(transferLogs.filter((line) => line === 'Downloader: aria2c').length, 1);
 	assert.equal(scopedRequests.length, 6, 'proxied provider sends initialization and media through its own request');
 	assert(scopedRequests.every(({ headers }) => headers['User-Agent'] === 'proxy-fixture'));
 	assert.equal(nativeRequests.length, nativeCount, 'the shared request client is not used');

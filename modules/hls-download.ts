@@ -267,7 +267,7 @@ class hlsDownload {
 		if (aria2) console.info('Downloader: aria2c');
 		// download init part
 		if (initSeg && needsInit && !this.data.skipInit) {
-			console.info('Download and save init part...');
+			console.info('Downloading track initialization data (codec & container metadata)...');
 			try {
 				if (aria2) {
 					const parts = await downloadAria2Parts([extFn.getURI(initSeg.uri, this.data.baseurl)], aria2);
@@ -276,7 +276,7 @@ class hlsDownload {
 					const initDl = await this.downloadPart(segments[0].key ? { ...initSeg, key: segments[0].key } : initSeg, 0, 0);
 					committedBytes = await this.commitParts([initDl.dec], 0, committedBytes);
 				}
-				console.info('Init part downloaded.');
+				console.info('Track initialization data saved.');
 			} catch (e: any) {
 				console.error(`Part init download error:\n\t${e.message}`);
 				return { ok: false, parts: this.data.parts };
