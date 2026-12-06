@@ -512,17 +512,24 @@ const appArgv = (
 				)
 			}
 		: cfg;
-	const argv = getCommander(defaults, isGUI, !isGUI, provider);
+	const defaultErrors: unknown[] = [];
+	const argv = getCommander(defaults, isGUI, !isGUI, provider, isGUI ? undefined : defaultErrors);
 	const processed = processArgv(argv, !isGUI);
 	argv.parse(processed.argv);
 	const parsed = argv.opts() as ArgvType;
 	validateWebProfile(parsed, processed.webProfile);
 	if (!isGUI) validateServiceOptions(argv, parsed.service);
 	rejectDevicePositionals(argv);
-	if (!isGUI && parsed.version) {
+	if (!isGUI && parsed.version && !defaultErrors.length) {
 		global.console.log(pj.version);
 		process.exit(0);
 	}
+	// Help is informational. Do not validate saved media preferences or dispatch an action.
+	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
+		argv.outputHelp();
+		process.exit(0);
+	}
+	if (defaultErrors.length) throw defaultErrors[0];
 
 	if (!diagnostic) {
 		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
@@ -533,18 +540,14 @@ const appArgv = (
 	// Resolve the saved scope after effective selectors and temporary sign-in preferences are known.
 	if (!diagnostic) normalizeQallLanguages(argv, parsed, isGUI, processed.qallLanguages);
 
-	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
-		argv.outputHelp();
-		process.exit(0);
-	}
-
 	if (isGUI && guiService) guiArguments.set(guiService, parsed);
 	else argvC = parsed;
 	return parsed;
 };
 
 const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<typeof argvC>, isGUI = false) => {
-	const argv = getCommander(cfg, isGUI, false, currentCliService(isGUI));
+	const defaultErrors: unknown[] = [];
+	const argv = getCommander(cfg, isGUI, false, currentCliService(isGUI), isGUI ? undefined : defaultErrors);
 	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile, qallLanguages: cliQallLanguages } = processArgv(argv);
 	const overrides: string[] = [];
 	let overrideWebProfile: string | undefined;
@@ -575,6 +578,11 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	const parsed = data.opts() as ArgvType;
 	validateWebProfile(parsed, overrideWebProfile ?? cliWebProfile);
 	rejectDevicePositionals(data);
+	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
+		argv.outputHelp();
+		process.exit(0);
+	}
+	if (defaultErrors.length) throw defaultErrors[0];
 	// Archive replay must honor its exclusions even when --all is set on the CLI or in the defaults.
 	if (override.all === false) parsed.all = false;
 
@@ -584,17 +592,12 @@ const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<ty
 	markActionSelection(data, parsed, isGUI, cfg);
 	normalizeQallLanguages(data, parsed, isGUI, override.qallLanguages ?? (override.qall === undefined ? cliQallLanguages : undefined));
 
-	if (!isGUI && (process.argv.length <= 2 || parsed.help)) {
-		argv.outputHelp();
-		process.exit(0);
-	}
-
 	argvC = parsed;
 };
 
 export { appArgv, overrideArguments, getCommander };
 
-const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingleService = false, service?: string) => {
+const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingleService = false, service?: string, defaultErrors?: unknown[]) => {
 	const program = new Command();
 	program
 		.name(process.platform === 'win32' ? 'aniDL.exe' : 'aniDL')
@@ -631,7 +634,14 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			item.describe ?? ''
 		);
 		if (item.default !== undefined) {
-			const value = item.transformer ? item.transformer(item.default as any) : item.default;
+			let value = item.default;
+			try {
+				if (item.transformer) value = item.transformer(item.default as any);
+			} catch (error) {
+				// Preserve the configured value for help, but never run a command with a failed default transform.
+				if (!defaultErrors) throw error;
+				defaultErrors.push(error);
+			}
 			option.default(value, ['token', 'password', 'username'].includes(item.name) ? 'configured' : undefined);
 		}
 

@@ -876,6 +876,8 @@ assert.equal(parse(['-e', 'FIXTURE01', '--qall=false'], invalidGlobalQall).qall,
 assert.equal(parse(['-e', 'FIXTURE01'], { ...invalidGlobalQall, crunchyroll: { qall: false } }).qall, false);
 assert.equal(parse(['--search', 'fixture'], invalidGlobalQall).qall, false);
 assert.equal(parse(['--check-status'], invalidGlobalQall).qall, false);
+assert.throws(() => parse(['-e', 'FIXTURE01', '--', '--help'], invalidGlobalQall), /Invalid language tags for --qall/);
+assert.throws(() => parse(['-e', 'FIXTURE01', '--', '--help'], { global: { threads: 20 } }), /--threads requires an integer from 1 to 16/);
 for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], invalidGlobalQall, undefined, false, false, service).qall, false);
 for (const service of ['hidive', 'adn']) {
 	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);

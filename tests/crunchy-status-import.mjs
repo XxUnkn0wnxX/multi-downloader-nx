@@ -264,6 +264,14 @@ await run(['--service', 'crunchy', '-e', 'FIXTURE01'], {
 	defaults: 'global:\n  offline-lic:\n',
 	page: /Invalid value for offline-lic in CLI defaults: expected true or false/
 });
+for (const [args, defaults, page] of [
+	[['--service', 'crunchy', '-e', 'FIXTURE01', '--help'], 'crunchyroll:\n  qall: [fixture-invalid]\n  offline-lic:\n', /Usage:[\s\S]*--qall/],
+	[['--service', 'hidive', '--checklangs', '-e', '123456789', '--help'], 'global:\n  offline-lic:\n', /Usage:[\s\S]*--checklangs/],
+	[['--service', 'crunchy', '--help', '-s', 'FIXTURE01', '--all'], 'global:\n  threads: 20\n  q: 7\n', /Usage:[\s\S]*default: 7/],
+	[['--service', 'crunchy', '--downloadArchive', '-h'], 'global:\n  qall: [fixture-invalid]\n  offline-lic: "bad"\n', /Usage:[\s\S]*--downloadArchive/]
+]) {
+	await run(args, { exitCode: 0, page, defaults });
+}
 for (const args of [
 	['--service', 'crunchy', '--device'],
 	['--service=crunchy', '--device']
