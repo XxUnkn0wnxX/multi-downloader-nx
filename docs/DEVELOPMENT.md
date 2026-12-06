@@ -10,6 +10,9 @@ Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animat
 
 Install Node.js 22.19.0 or newer and pnpm 10 or newer. The following commands clone the fork’s working branch and open CLI help. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
 
+<details>
+<summary>Clone, install and open CLI help</summary>
+
 ```sh
 git clone --branch develop https://github.com/XxUnkn0wnxX/multi-downloader-nx.git
 cd multi-downloader-nx
@@ -17,12 +20,19 @@ pnpm install --frozen-lockfile
 pnpm exec tsx index.ts --help
 ```
 
+</details>
+
 To compile and run the CLI locally, start from the repository root. `pnpm run prebuild-cli` replaces the generated files in `lib/` and preserves `lib/.AniDL/`. Before rebuilding an older checkout, copy any settings, downloads or [device files](../widevine/README.md) still stored elsewhere under `lib/` into the matching folders in your data root.
+
+<details>
+<summary>Compile and run the CLI</summary>
 
 ```sh
 pnpm run prebuild-cli
 node lib/index.js --help
 ```
+
+</details>
 
 The CLI build copies the public guides from `docs/` into `lib/docs/`. The TypeScript compiler used by the pre-commit hook only emits code. If you changed CLI options, [regenerate the CLI reference](#update-the-cli-docs) before rebuilding.
 
@@ -110,11 +120,16 @@ For HIDIVE playback changes, run `node tests/dry-run.mjs`. It covers V5 streamin
 
 To check types, lint and formatting locally, run the same commands as CI.
 
+<details>
+<summary>Run local type, lint and formatting checks</summary>
+
 ```sh
 pnpm exec tsc --noEmit
 pnpm run eslint
 pnpm run prettier
 ```
+
+</details>
 
 On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24. The data recovery fixture also runs on macOS and Windows. Node 24 checks types, lint, formatting and the generated CLI reference. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
 
@@ -126,19 +141,29 @@ GitHub requires sign-in to download an Actions artifact. For a public run, teste
 
 Leave **Optional CLI package** at `none` for tests only. A passing ordinary run on `main` can trigger [Nightly publication](#publish-a-nightly-release).
 
+To use the commands below, install the [GitHub CLI (`gh`)](https://cli.github.com/) and sign in with `gh auth login`.
+
 To request a CLI package for your current branch, push the commit you want to test, then replace `YOURNAME` with the owner of your fork and `TARGET` with a supported package target.
+
+<details>
+<summary>Show the generic GitHub CLI command</summary>
 
 ```sh
 gh workflow run test.yml --repo YOURNAME/multi-downloader-nx --ref "$(git branch --show-current)" -f cli_target=TARGET
 ```
 
+</details>
+
 Package targets: `windows-x64`, `windows-arm64`, `macos-x64`, `macos-arm64`, `linux-x64`, `linux-arm64`, `alpine-x64`, `alpine-arm64`.
 
-Example for this fork (Windows x64):
+<details>
+<summary>Example for this fork (Windows x64)</summary>
 
 ```sh
 gh workflow run test.yml --repo XxUnkn0wnxX/multi-downloader-nx --ref "$(git branch --show-current)" -f cli_target=windows-x64
 ```
+
+</details>
 
 ### Bundled sign-in settings
 
@@ -173,16 +198,26 @@ Edit the README, getting-started guide and sign-in guide directly. Link cropped 
 
 The CLI reference is generated. Edit the option definitions or generator, then regenerate the reference from the repository root. [CLI options](../modules/module.args.ts) · [Documentation generator](../modules/build-docs.ts)
 
+<details>
+<summary>Regenerate the CLI reference</summary>
+
 ```sh
 pnpm run docs
 ```
 
+</details>
+
 Review and stage the updated [CLI reference](ARGUMENTS.md) with its inputs. Run the generator again and check that the second run produces no further changes.
+
+<details>
+<summary>Verify repeated generation</summary>
 
 ```sh
 pnpm run docs
 git diff --exit-code -- docs/ARGUMENTS.md
 ```
+
+</details>
 
 ## Branches and upstream changes
 
@@ -224,19 +259,22 @@ Once an ordinary **Tests** run passes on the current `main` revision, **Nightly 
 <details>
 <summary>⭐ TODO: Maintenance tools</summary>
 
-The planned utilities in [`tools/`](../tools/) cover Crunchyroll’s `basic_auth_token` and four HIDIVE app keys. Track each HIDIVE key against its own source.
+The planned maintenance tool in [`tools/`](../tools/) is the fork’s own dedicated Python-based APK decompiler for Crunchyroll and HIDIVE. It will inspect official app builds and automatically identify changes to bundled authentication and app-key settings in [module.api-urls.ts](../modules/module.api-urls.ts). Its scope is client settings, not API endpoint URLs.
 
-| HIDIVE client | App key | Comparison source |
+| Service and client | Settings | Comparison source |
 | --- | --- | --- |
-| Legacy | `hd_apikey` | Historical client, when available |
-| API/Web | `hd_new_apiKey` | HIDIVE web client |
-| Android phone | `hd_android_apiKey` | HIDIVE Android phone app |
-| Android TV | `hd_androidtv_apiKey` | HIDIVE Android TV app |
+| Crunchyroll native / Android TV | `basic_auth_token` | Android TV client |
+| Crunchyroll Android phone | `phone_client_id`, `phone_client_secret` | Android phone client |
+| Crunchyroll Web | `web_basic_auth_token` | Web client |
+| HIDIVE legacy | `hd_apikey` | Historical client, when available |
+| HIDIVE API/Web | `hd_new_apiKey` | HIDIVE web client |
+| HIDIVE Android phone | `hd_android_apiKey` | Android phone app |
+| HIDIVE Android TV | `hd_androidtv_apiKey`, `hd_androidtv_subscribeKey` | Android TV app |
 
-The TV client also uses `hd_androidtv_subscribeKey` to listen for PIN approval notifications. Track it separately from the four API keys.
+Track each setting against its own client. The HIDIVE subscription key is separate from its API keys. Web-only and legacy settings may require separate source evidence.
 
-- Download the latest suitable Crunchyroll or HIDIVE Android APK with `--dl`, or reuse one cached APK per service, then decompile it and compare the keys associated with that client.
-- Keep ignored work folders and append-only token histories by app version/build, skipping identical entries.
+- Optionally download the latest available official APK with `--dl`, or reuse a cached APK for the selected client.
+- Report candidate client-setting changes for review, retaining an append-only local comparison history by app version/build without duplicate entries. Keep work folders ignored and exclude account/session tokens and DRM decryption material.
 - Provide `--help`, a shared Python environment, dedicated docs and local-only tests.
 
 The folder, ignore rules and separation from application checks/builds are prepared; the scripts are not implemented yet.

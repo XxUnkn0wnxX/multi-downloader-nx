@@ -335,15 +335,25 @@ AniDL announces first-run setup and lists the exact files and folders restored d
 
 Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one CLI command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
 
+<details>
+<summary>💻 Linux and macOS — Terminal</summary>
+
 ```sh
 ./aniDL --service hidive --home "$HOME/streaming-profiles/hidive" --help
 export ANIDL_HOME="$HOME/streaming-profiles/hidive"
 ```
 
+</details>
+
+<details>
+<summary>🪟 Windows — PowerShell</summary>
+
 ```powershell
 .\aniDL.exe --service crunchy --home "$env:APPDATA\My Anime Profile" --help
 $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 ```
+
+</details>
 
 ### Upgrade an existing installation
 
@@ -367,6 +377,9 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 
 Save your settings in `cli-defaults.yml` in the configuration folder, or use `cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. Each provider supplies its built-in defaults for settings omitted from the file. The Crunchyroll CLI selector is `--service crunchy`.
 
+<details>
+<summary>Show an example CLI defaults file</summary>
+
 ```yaml
 global:
   q: 0
@@ -383,6 +396,8 @@ hidive:
   astream: api
   search-type: series
 ```
+
+</details>
 
 This example requests the highest quality. Crunchyroll uses Android TV video and phone audio. HIDIVE uses Web video, API audio and searches for series. With no stream settings, HIDIVE uses API for both tracks. A `web` selection uses the Firefox or Chrome profile saved at sign-in.
 
@@ -407,10 +422,15 @@ A file with any of the four groups already defined as a YAML mapping is treated 
 
 To change where AniDL writes downloads, edit `content` in `dir-path.yml` in the configuration folder. If you already use `dir-path.user.yml`, edit that file instead. The default is `videos/` under the data root. Forward slashes work in Windows paths.
 
+<details>
+<summary>Show example output paths</summary>
+
 ```yaml
 content: D:/Plex/Anime/
 fonts: ./fonts/
 ```
+
+</details>
 
 If you configured a separate fonts folder, copy the bundled fonts and licenses from your data root’s `fonts/` folder, keeping your existing files. [Bundled fonts and licenses](../fonts/README.md)
 
@@ -422,12 +442,17 @@ Set `skipUpdate: true` under `global:` or pass `--skipUpdate` to disable the [st
 
 Use `--checklangs` on Crunchyroll or HIDIVE to see which audio and subtitle languages a title offers. Choose a season with `-s` or a series with `--srz`. Add `-e 1-3` to inspect just those episodes. For individual episodes or movies, pass their content IDs directly to `-e`, separated by commas.
 
+<details>
+<summary>Show language-check commands</summary>
+
 ```sh
 ./aniDL --service crunchy --checklangs -s SEASON_ID -e 1-3
 ./aniDL --service hidive --checklangs --srz SERIES_ID
 ./aniDL --service hidive --checklangs -e EPISODE_ID,MOVIE_ID
 ./aniDL --service hidive --checklangs --offline-lic -e EPISODE_ID
 ```
+
+</details>
 
 Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languages from the playback response and audio languages from one DASH manifest per episode. This mode stops before quality selection and transfer. Add `--offline-lic` or save `offline-lic: true` in the [CLI defaults](#cli-defaults) to check offline catalogue information with the saved Android phone sign-in. HIDIVE does not advertise offline subtitle languages in that catalogue. If offline mode is enabled in the defaults, pass `--offline-lic=false` for a streaming language report.
 
@@ -437,11 +462,16 @@ In Rev10, sign in with `--service hidive --auth` to use the default API session.
 
 Search by title and copy the number after `S.` for the season you want. For example, `[S.18884]` gives you `-s 18884`. Replace `SEASON_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
+<details>
+<summary>Show search, preview and download commands</summary>
+
 ```sh
 ./aniDL --service hidive --search "SHOW TITLE"
 ./aniDL --service hidive -s SEASON_ID -e 1 --dubLang eng --dry-run
 ./aniDL --service hidive -s SEASON_ID -e 1 --dubLang eng
 ```
+
+</details>
 
 In both the preview and the download, the quality lists mark the chosen video and each requested dub’s audio rendition with `<-- Selected`.
 
@@ -453,10 +483,15 @@ To narrow a search, pass `--search-type series` for shows and their seasons or `
 
 In Rev10, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
 
+<details>
+<summary>Show offline preview and download commands</summary>
+
 ```sh
 ./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng --dry-run
 ./aniDL --service hidive -e EPISODE_ID --offline-lic --dubLang eng
 ```
+
+</details>
 
 The preview checks offline eligibility and requested languages before any acquisition. Use `-q 1` for LOW, `-q 2` for MEDIUM, and `-q 3` or `-q 0` for HIGH. AniDL preserves `--dubLang` order and uses the episode’s offline languages for `--allDubs`. Each dub has its own acquisition and license. If AniDL cannot verify that the requested dubs share compatible video, choose one dub or use the regular HIDIVE download.
 
@@ -486,19 +521,25 @@ If AniDL reports a missing login for video or audio, follow the named sign-in me
 
 Replace `SEASON_ID` and the episode number, then run the download command. The optional `--dry-run` command stops after stream selection and session cleanup, before licensing or transfer.
 
-**Windows**
+<details>
+<summary>🪟 Windows — PowerShell</summary>
 
 ```powershell
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
 .\aniDL.exe --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
 
-**Linux and macOS**
+</details>
+
+<details>
+<summary>💻 Linux and macOS — Terminal</summary>
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
+
+</details>
 
 Use `--dubLang jpn,eng` to select Japanese then English audio. Offline discovery checks the selected dubs and uses the compact quality list by default. An explicit list such as `--dubLang eng --qall deu,jpn`, or the corresponding saved `qall: [deu, jpn]`, adds German and Japanese video candidates while keeping only English audio, subject to the offline discovery and timing limits. The comparison applies to previews and downloads. Bare `--qall` or configured `qall: true` still prints a notice and continues with the selected dubs because the all-language scan makes too many requests.
 

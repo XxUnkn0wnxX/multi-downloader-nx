@@ -20,9 +20,14 @@ Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDA
 
 Keep `--update` recognized after a leading service so a manual request receives the fork-specific release location instead of invoking the upstream updater. The CLI exits with a nonzero status and prints this plain-text notice before authentication, provider, archive, or download actions:
 
+<details>
+<summary>Show the manual update notice</summary>
+
 ```text
 Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
 ```
+
+</details>
 
 This applies with `--dry-run` too. Derive the manual notice, CLI help and automatic notice destination from the same `fork.repository` and `fork.releaseTag` metadata. Preserve the existing refusal and nonzero exit.
 
@@ -66,10 +71,15 @@ Upstream already pins the direct root `esbuild` dependency to `0.26.0`. The fork
 - [pnpm-workspace.yaml](../pnpm-workspace.yaml)
 - [gui/react/pnpm-workspace.yaml](../gui/react/pnpm-workspace.yaml)
 
+<details>
+<summary>Show the workspace override</summary>
+
 ```yaml
 overrides:
     esbuild: 0.26.0
 ```
+
+</details>
 
 Keep the corresponding [root lockfile](../pnpm-lock.yaml) and [GUI lockfile](../gui/react/pnpm-lock.yaml) consistent. This covers transitive copies used by `tsx` and `@yao-pkg/pkg`, as applicable. The builder copies the root manifest and workspace configuration into `lib` before installing its dependencies; preserve that propagation.
 
@@ -245,17 +255,27 @@ In normal downloads, Crunchyroll, HIDIVE and ADN discover and select streams, re
 
 On Linux or macOS, replace `SEASON_ID` and run the download command. The first command is an optional simulation.
 
+<details>
+<summary>Show regular preview and download commands</summary>
+
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --dry-run
 ./aniDL --service crunchy -s SEASON_ID -e 1
 ```
 
+</details>
+
 To use the experimental Android phone download route, include `--offline-lic` in both commands:
+
+<details>
+<summary>Show offline preview and download commands</summary>
 
 ```sh
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic --dry-run
 ./aniDL --service crunchy -s SEASON_ID -e 1 --offline-lic
 ```
+
+</details>
 
 #### DASH preference and HLS fallback
 

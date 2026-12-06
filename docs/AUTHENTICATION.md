@@ -240,10 +240,15 @@ Run `anidl --service hidive --device android` to open the AniDL sign-in window. 
 
 Use `--vstream android` for video or `--astream android` for audio. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
 
+<details>
+<summary>Show Android phone preview and download commands</summary>
+
 ```sh
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android --dry-run
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android
 ```
+
+</details>
 
 ### HIDIVE Android TV activation
 
@@ -251,10 +256,15 @@ Run `anidl --service hidive --device androidtv` to display a TV PIN and open the
 
 `--device androidtv --dry-run` requests and displays a PIN. It skips the browser launch and approval. To preview and then download with the TV session for both tracks, use the same selectors in both commands.
 
+<details>
+<summary>Show Android TV preview and download commands</summary>
+
 ```sh
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv --dry-run
 anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv
 ```
+
+</details>
 
 ### Check your saved HIDIVE sign-in
 

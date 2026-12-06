@@ -93,10 +93,15 @@ Use `--skipUpdate` or set `skipUpdate: true` under `global:` in the CLI defaults
 
 For example, an installed Rev3 detecting published Rev4 prints:
 
+<details>
+<summary>Show an example update notice</summary>
+
 ```text
 Fork update available: 5.8.8 (Nightly) [Rev3] -> 5.8.8 (Nightly) [Rev4]
 	Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
 ```
+
+</details>
 
 A newer base version takes precedence; Rev is compared only when the base version is equal. The check follows the completed release built from `main`, so an in-progress build does not create an early notice. [Fork update behavior](fork-changes.md#fork-update-notices)
 

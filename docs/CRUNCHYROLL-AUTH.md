@@ -15,11 +15,16 @@ Start Crunchyroll CLI commands with `--service crunchy` and specify the service 
 
 Device sign-in previews **(Crunchyroll only)** show the terminal prompts and then cancel automatically.
 
+<details>
+<summary>Show device sign-in preview commands</summary>
+
 ```sh
 aniDL --service crunchy --device android --dry-run
 aniDL --service crunchy --device androidtv --dry-run
 aniDL --service crunchy --device web --dry-run
 ```
+
+</details>
 
 Phone and web previews cancel before preparing the window runtime. TV preview requests a real device code and reports its initial expiry, then cancels before opening the activation page or polling for approval. All three previews leave the saved sessions untouched.
 
@@ -27,9 +32,14 @@ Phone and web previews cancel before preparing the window runtime. TV preview re
 
 The following example shows the URL shape. Both values are placeholders.
 
+<details>
+<summary>Show an example Android callback URL</summary>
+
 ```text
 https://sso.crunchyroll.com/android/oauth-callback?code=EXAMPLE_CODE&state=ENCODED_STATE
 ```
+
+</details>
 
 - **Address.** AniDL expects the HTTPS origin `https://sso.crunchyroll.com` and the exact path `/android/oauth-callback`. It rejects embedded usernames or passwords, a fragment, and an OAuth `error` parameter.
 - **Query.** There must be exactly one `code` and one `state`. The decoded code must contain 1–2,048 printable ASCII characters, excluding spaces. The callback is limited to 8,192 bytes.
@@ -78,6 +88,9 @@ Compare the first failing stage with the corresponding implementation above. For
 
 Run these checks from the repository root after installing its dependencies.
 
+<details>
+<summary>Show sign-in regression test commands</summary>
+
 ```sh
 node tests/crunchy-token-input.mjs
 node tests/crunchy-signin-lock.mjs
@@ -86,6 +99,8 @@ node tests/crunchy-oauth-errors.mjs
 node tests/crunchy-qall-args.mjs
 node tests/crunchy-status-import.mjs
 ```
+
+</details>
 
 The offline fixtures cover callback parsing, provider rejection, TV approval and expiry, cookie imports, and preservation of saved sessions. A fresh sign-in with the affected client confirms current provider behavior. [Auth fixtures](../tests/crunchy-token-input.mjs) · [CLI parser tests](../tests/crunchy-qall-args.mjs) · [Entry-point tests](../tests/crunchy-status-import.mjs) · [Saved session format](../modules/module.crunchy-session-store.ts)
 
