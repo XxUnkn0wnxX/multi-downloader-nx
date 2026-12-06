@@ -8,6 +8,7 @@ import { copyFontGuides } from './module.archive-fonts';
 import { dataArchiveName } from './module.data-archive';
 import { stageReleaseUserData } from './module.user-config';
 import { copyReleaseDocs } from './module.archive-docs';
+import { copyTerminalLaunchers } from './module.archive-launchers';
 import { stagePhoneRuntimeArchive } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
 import { execFileSync, execSync } from 'child_process';
@@ -89,7 +90,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	}
 
 	// Moving required default files/folders into build dir
-	fs.copyFileSync('./modules/powershell-here.bat', `${buildDir}/powershell-here.bat`);
+	copyTerminalLaunchers('.', buildDir);
 	copyFontGuides('./config-defaults/fonts', path.join(buildDir, 'fonts'));
 	fs.copyFileSync('./package.json', `${buildDir}/package.json`);
 	copyReleaseDocs('.', buildDir);

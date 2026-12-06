@@ -135,7 +135,7 @@ function checkPowerShellLauncher(root, cwd) {
 	const result = path.join(cwd, 'launcher-location.txt');
 	const shell = spawnSync(process.env.ComSpec, ['/d', '/c', 'call "%ANIDL_TEST_LAUNCHER%"'], {
 		cwd,
-		env: { ...process.env, ANIDL_TEST_LAUNCHER: path.join(root, 'powershell-here.bat'), ANIDL_TEST_RESULT: result },
+		env: { ...process.env, ANIDL_TEST_LAUNCHER: path.join(root, 'open-powershell-here.bat'), ANIDL_TEST_RESULT: result },
 		input: '[IO.File]::WriteAllText($env:ANIDL_TEST_RESULT, (Get-Location).Path)\r\nexit\r\n',
 		encoding: 'utf8',
 		windowsHide: true,
@@ -144,7 +144,7 @@ function checkPowerShellLauncher(root, cwd) {
 	});
 	assert(shell.status === 0 && fs.existsSync(result), 'Packaged launcher did not accept a PowerShell command.');
 	assert(fs.readFileSync(result, 'utf8').toLowerCase() === root.toLowerCase(), 'PowerShell opened outside the AniDL folder.');
-	console.log('PASS: powershell-here.bat opened PowerShell in the extracted package folder.');
+	console.log('PASS: open-powershell-here.bat opened PowerShell in the extracted package folder.');
 }
 
 function main() {

@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import ignoreFactory from 'ignore';
 import { copyBundledFonts, copyFontGuides } from './modules/module.archive-fonts';
+import { copyTerminalLaunchers } from './modules/module.archive-launchers';
 import { developerDataFolder } from './modules/module.user-config';
 import { copyWidevineGuides, isPublicDocEntry, privateDeviceFile } from './modules/module.archive-docs';
 
@@ -141,9 +142,7 @@ export { ignore };
 		const { stagePhoneRuntimeArchive } = await import('./modules/module.crunchy-phone-runtime');
 		await stagePhoneRuntimeArchive(path.join(__dirname, 'lib'));
 	}
-	if (process.platform === 'win32') {
-		fs.copyFileSync(path.join(__dirname, 'modules', 'powershell-here.bat'), path.join(__dirname, 'lib', 'powershell-here.bat'));
-	}
+	copyTerminalLaunchers(__dirname, path.join(__dirname, 'lib'));
 })();
 
 function readDir(

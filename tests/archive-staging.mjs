@@ -12,6 +12,7 @@ import { require as requireTs } from 'tsx/cjs/api';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyReleaseDocs } = requireTs('../modules/module.archive-docs.ts', import.meta.url);
 const { copyBundledFonts } = requireTs('../modules/module.archive-fonts.ts', import.meta.url);
+const { copyTerminalLaunchers } = requireTs('../modules/module.archive-launchers.ts', import.meta.url);
 const { stageReleaseUserData } = requireTs('../modules/module.user-config.ts', import.meta.url);
 const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-archive-staging-')));
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-developer-profile-')));
@@ -26,6 +27,7 @@ try {
 	for (const module of [
 		'module.archive-docs.ts',
 		'module.archive-fonts.ts',
+		'module.archive-launchers.ts',
 		'module.fontsData.ts',
 		'module.user-config.ts',
 		'module.data-archive.ts',
@@ -41,7 +43,8 @@ try {
 	);
 	fs.mkdirSync(path.join(fixture, 'config-defaults'), { recursive: true });
 	fs.cpSync(path.join(root, 'config-defaults'), path.join(fixture, 'config-defaults'), { recursive: true });
-	fs.copyFileSync(path.join(root, 'modules', 'powershell-here.bat'), path.join(fixture, 'modules', 'powershell-here.bat'));
+	const launchers = ['open-powershell-here.bat', 'open-here-linux.sh', 'open-here-macos.command'];
+	for (const name of launchers) fs.copyFileSync(path.join(root, 'modules', name), path.join(fixture, 'modules', name));
 	const sourceFonts = path.join(fixture, 'fonts');
 	const expectedFonts = fs
 		.readFileSync(path.join(fixture, '.gitignore'), 'utf8')
@@ -164,12 +167,23 @@ try {
 		expectedFonts
 	);
 	assert.deepEqual(fs.readdirSync(path.join(fixture, 'lib', 'fonts')).sort(), ['DejaVu-LICENSE.txt', 'OFL.txt', 'README.md']);
+	for (const name of launchers) {
+		const target = path.join(fixture, 'lib', name);
+		assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(root, 'modules', name)));
+		if (process.platform !== 'win32' && name !== 'open-powershell-here.bat') assert.equal(fs.statSync(target).mode & 0o777, 0o755);
+	}
 	for (const filename of expectedFonts) assert.deepEqual(fs.readFileSync(path.join(stagedFonts, filename)), fs.readFileSync(path.join(sourceFonts, filename)));
 
 	// Exercise final packaging with unfiltered inputs, including files introduced after staging.
 	fs.writeFileSync(path.join(fixture, 'LICENSE.md'), 'Fixture license');
 	const bundle = path.join(fixture, 'bundle');
 	copyReleaseDocs(fixture, bundle);
+	copyTerminalLaunchers(path.join(fixture, 'lib'), bundle);
+	for (const name of launchers) {
+		const target = path.join(bundle, name);
+		assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(root, 'modules', name)));
+		if (process.platform !== 'win32' && name !== 'open-powershell-here.bat') assert.equal(fs.statSync(target).mode & 0o777, 0o755);
+	}
 	fs.writeFileSync(path.join(stagedFonts, 'arial.ttf'), 'synthetic font added after staging');
 	const payload = path.join(fixture, '_builds', 'starter');
 	const templates = path.join(fixture, 'lib', 'config-defaults');

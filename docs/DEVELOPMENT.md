@@ -24,6 +24,8 @@ pnpm run prebuild-cli
 node lib/index.js --help
 ```
 
+The CLI build copies the public guides from `docs/` into `lib/docs/`. The TypeScript compiler used by the pre-commit hook only emits code. If you changed CLI options, [regenerate the CLI reference](#update-the-cli-docs) before rebuilding.
+
 On supported platforms, `pnpm run prebuild-cli` stages the verified Crunchyroll Electron ZIP directly in `lib/`. Local builds reuse verified downloads from `.tmp/electron-archives/` in the checkout. Set `ANIDL_CRUNCHY_ARCHIVE_CACHE` to an absolute path to share that build cache. The `build-*-cli` scripts stage the target ZIP directly in the package destination; the ZIP is separate from the extracted runtime in `electron-runtime/`. Alpine packages have no desktop sign-in archive.
 
 For first-time sign-in on Windows, we use the built-in ZIP support in Windows PowerShell 5.0 or newer (`Expand-Archive`). macOS uses `/usr/bin/ditto`, and glibc Linux uses `unzip` from `PATH`.
@@ -50,7 +52,9 @@ Extracted release/
 ├── crunchyroll-phone-signin.cjs
 ├── hidive-api-signin.cjs
 ├── hidive-web-signin.cjs
-├── powershell-here.bat         # Windows launcher
+├── open-powershell-here.bat    # Windows PowerShell
+├── open-here-macos.command     # Opens Terminal from Finder
+├── open-here-linux.sh          # Shared Linux and macOS shell launcher
 ├── docs/
 ├── fonts/                      # Font guide and licenses
 └── widevine/                   # CDM setup guide
@@ -63,7 +67,10 @@ Developer lib/
 ├── electron-v*.zip             # On supported local CLI builds
 ├── electron-runtime/           # Created on first real desktop sign-in
 ├── *-signin.cjs
-├── powershell-here.bat         # On Windows
+├── open-powershell-here.bat    # Windows PowerShell
+├── open-here-macos.command     # Opens Terminal from Finder
+├── open-here-linux.sh          # Shared Linux and macOS shell launcher
+├── docs/                       # Public guides and CLI reference
 └── .AniDL/                     # Local developer data, initialized at startup
 
 AniDL data root/                # Launch-specific default or override

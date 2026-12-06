@@ -17,7 +17,13 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
    To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux. Rev10 packages also support `shasum -a 256 -c FILE.7z.sha256` or `sha256sum -c FILE.7z.sha256` beside the archive.
 
 2. Extract the archive into a folder you can find again. Keep the executable and accompanying files together. Releases that include `anidl-data.zip` use the persistent data layout described below. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
-3. Open a terminal in the extracted folder. On Windows, double-click `powershell-here.bat` (called `cmd-here.bat` in older releases) to open PowerShell there. On Linux or macOS, open Terminal and use `cd` to change to the folder containing `aniDL`.
+3. Open a terminal in the extracted folder using the launcher for your system.
+
+   - **Windows** — Double-click `open-powershell-here.bat`, or run `.\open-powershell-here.bat` from PowerShell. Older archives used `powershell-here.bat` or `cmd-here.bat`.
+   - **macOS** — Double-click `open-here-macos.command` in Finder, or run `./open-here-macos.command` from Terminal. The wrapper uses the same shell script as Linux.
+   - **Linux** — Run `./open-here-linux.sh` from a terminal in the extracted folder. You can also launch it from a file manager that supports running scripts.
+
+   If your archive has no launcher for your system, open a terminal and use `cd` to enter the extracted folder.
 4. Choose the command for your computer. Windows PowerShell uses `.\aniDL.exe` (the same command works in Command Prompt). On Linux and macOS, `./aniDL` runs the executable in the current folder. The command below lists the Crunchyroll options.
 
 <details>
@@ -42,7 +48,7 @@ Use `--help` for shared options. Add `--service crunchy` or `--service hidive` t
 
 Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
-If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied,” run `chmod +x ./aniDL` and try again.
+If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied” for `aniDL`, run `chmod +x ./aniDL`. For the launcher, run `chmod +x ./open-here-linux.sh` on Linux or `chmod +x ./open-here-macos.command ./open-here-linux.sh` on macOS, then try again.
 
 These examples use the standalone CLI. From a checkout, run `pnpm exec tsx index.ts` directly or use `node lib/index.js` after building. Pass the same service and options. [Build from source](DEVELOPMENT.md#build-from-source)
 
@@ -297,6 +303,31 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 ### Configuration folder
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
+
+<details>
+<summary>Open the default AniDL data folder in your file manager</summary>
+
+Run the packaged CLI with `--help` once to create its data folder. Then copy the command for your system. If you selected a different folder with `--home` or `ANIDL_HOME`, replace the quoted path with that folder.
+
+**Windows (PowerShell)**
+
+```powershell
+explorer.exe "$env:APPDATA\AniDL"
+```
+
+**macOS (Finder)**
+
+```sh
+open "$HOME/.AniDL"
+```
+
+**Linux (desktop file manager)**
+
+```sh
+xdg-open "$HOME/.AniDL"
+```
+
+</details>
 
 On startup, a packaged release uses the adjacent `anidl-data.zip` to fill a new data root or restore missing starter settings and bundled fonts. Existing files and links are preserved. To restore a damaged starter file, move it aside and restart AniDL. Keep the ZIP beside the executable for future repairs. If the ZIP is unavailable or damaged, an existing profile can still start with its saved files and built-in settings. If first-run setup was interrupted, retry the same command to finish it.
 
