@@ -14,7 +14,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const languages = [
 	{ code: 'eng', cr_locale: 'en-US' },
-	{ code: 'jpn', cr_locale: 'ja-JP' }
+	{ code: 'jpn', cr_locale: 'ja-JP' },
+	{ code: 'eng', cr_locale: 'en-IN' }
 ];
 const languageData = { dubLanguageCodes: ['eng', 'hin', 'zho', 'chi', 'deu', 'jpn'], languages, searchLocales: ['en-US'], subtitleLanguagesFilter: ['all', 'eng', 'jpn'] };
 const enums = {
@@ -915,7 +916,9 @@ for (const [argv, cfg, crunchy] of [
 }
 const generalHelp = help(['--help']);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
-assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, hin, zho, chi, deu, jpn/);
+assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, jpn(?:\s|$)/);
+assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--dubLang .*Crunchy Only: eng, jpn Separate language tags/);
+assert.deepEqual(Array.from(qallOption.choices), Array.from(args.find((arg) => arg.name === 'dubLang').choices));
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /all, series, video, playlist or live_event.*Defaults to all/);

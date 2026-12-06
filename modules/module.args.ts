@@ -4,6 +4,7 @@ import { dubLanguageCodes, languages, searchLocales, subtitleLanguagesFilter } f
 import { CrunchyVideoPlayStreams, CrunchyAudioPlayStreams } from '../@types/enums';
 
 export const cliServices = ['crunchy', 'hidive', 'adn'];
+const crunchyDubLanguageCodes = [...new Set(languages.filter((language) => language.cr_locale).map((language) => language.code))];
 
 const groups = {
 	auth: 'Authentication:',
@@ -271,7 +272,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		describe:
 			'Scan all Crunchyroll languages and show all video qualities (slower; may cause rate limits). Optional comma- or space-separated tags add video languages to selected dubs: ' +
-			dubLanguageCodes.join(', '),
+			crunchyDubLanguageCodes.join(', '),
 		docDescribe:
 			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional CLI language tags (the same as `--dubLang`, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
 		default: { default: false },
@@ -681,12 +682,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		sharedHelp: 'Choose audio languages by tag. Separate tags with spaces or commas, for example --dubLang jpn,fra.',
 		describe:
 			'Set the language to download: ' +
-			`\nCrunchy Only: ${languages
-				.filter((a) => a.cr_locale)
-				.map((a) => a.code)
-				.join(
-					', '
-				)}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.`,
+			`\nCrunchy Only: ${crunchyDubLanguageCodes.join(', ')}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.`,
 		docDescribe: true,
 		group: 'dl',
 		choices: dubLanguageCodes,
