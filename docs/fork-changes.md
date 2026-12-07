@@ -16,6 +16,8 @@ The fork revision is set manually. CI reads it from the target manifest. The pub
 
 Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. Developer runs use `.AniDL/` beside their source or compiled entry point. The build preserves that directory. `ANIDL_HOME` selects a different data root and the CLI-only `--home` option takes precedence. On startup, AniDL recreates missing directories and fills missing starter settings and bundled fonts while preserving existing files and links. Developer runs read loose templates. Packaged runs read the adjacent `anidl-data.zip` and can continue with an existing profile if the ZIP is unavailable or damaged. GUI assets and Electron sign-in files resolve from the installation. [AniDL data layout](DEVELOPMENT.md#anidl-data-layout)
 
+When a binary path is not configured, search `PATH`, the active data root's `bin/`, then beside the executable. Recognize both `shaka-packager` and `packager` (with `.exe` on Windows), preferring the existing `shaka-packager` name within each location. Explicit paths and empty-string disable settings retain their precedence. [Download tools](GET-STARTED.md#download-tools)
+
 ### Disable manual update requests on the fork
 
 Keep `--update` recognized after a leading service so a manual request receives the fork-specific release location instead of invoking the upstream updater. The CLI exits with a nonzero status and prints this plain-text notice before authentication, provider, archive, or download actions:

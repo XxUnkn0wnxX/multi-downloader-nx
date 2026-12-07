@@ -235,6 +235,53 @@ Use these steps when bringing upstream work into the fork.
 2. Plan which changes to adopt, which need adaptation, and which to leave out until conflicts are resolved. Include affected providers, CLI and GUI paths, Big Sur compatibility, validation, docs, rollback and decisions that need review.
 3. Check the final diff and record what was adopted, adapted, excluded or retired. When upstream replaces a fork change, verify equivalent behavior and dependency versions, then record the upstream commit and evidence before removing redundant fork code. Keep unresolved changes listed as active.
 
+## Verify a downloaded archive
+
+Download the CLI archive and its matching `.sha256` file from the [Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) into the same folder. Open a terminal in that folder. Replace `FILE.7z` with the exact archive filename in the commands below.
+
+Compare the calculated SHA-256 hash with the first value in the matching `.sha256` file. Rev10 packages and newer also include the archive filename in the checksum file, allowing the automatic checks on macOS and Linux below. If the values do not match or an automatic check fails, do not use the archive; download it again.
+
+<details>
+<summary>🪟 Windows — PowerShell</summary>
+
+```powershell
+Get-FileHash -Algorithm SHA256 ".\FILE.7z"
+```
+
+Compare the displayed `Hash` value with the checksum file.
+
+</details>
+
+<details>
+<summary>🍎 macOS — Terminal</summary>
+
+```sh
+shasum -a 256 "FILE.7z"
+```
+
+For Rev10 or newer, you can verify the match automatically instead:
+
+```sh
+shasum -a 256 -c "FILE.7z.sha256"
+```
+
+</details>
+
+<details>
+<summary>🐧 Linux — Terminal</summary>
+
+```sh
+sha256sum "FILE.7z"
+```
+
+For Rev10 or newer, you can verify the match automatically instead:
+
+```sh
+sha256sum -c "FILE.7z.sha256"
+```
+
+</details>
+
 ## Publish a Nightly release
 
 Set `fork.revision` in the root manifest for the next fork revision. Keep that number through fixes and rebuilds on `develop` until it is promoted. Regenerate the CLI reference after changing the revision. A manifest change requires fresh Tests. [Revision metadata](fork-changes.md#nightly-revision-metadata)

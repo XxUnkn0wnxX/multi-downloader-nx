@@ -192,9 +192,9 @@ const loadBinCfg = async () => {
 		binCfg[key] = undefined;
 		if (configured === '') continue;
 		const name = defaultBin[key];
-		const candidates = [name];
-		if (extension) candidates.push(path.basename(name, extension)); // Allow PATH tools with another PATHEXT suffix.
-		candidates.push(path.join(workingDir, 'bin', name), path.join(applicationDir, name));
+		const names = key === 'shaka' ? [name, `packager${extension}`] : [name];
+		const candidates = extension ? names.flatMap((name) => [name, path.basename(name, extension)]) : [...names]; // Allow PATH tools with another PATHEXT suffix.
+		candidates.push(...names.map((name) => path.join(workingDir, 'bin', name)), ...names.map((name) => path.join(applicationDir, name)));
 		if (typeof configured === 'string') {
 			const filename = configured.replace(/^\$\{wdir\}[/\\]?/, '');
 			candidates.unshift(...(path.isAbsolute(filename) ? [filename] : [path.join(workingDir, filename), path.join(applicationDir, filename)]));

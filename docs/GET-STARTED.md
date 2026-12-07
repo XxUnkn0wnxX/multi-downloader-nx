@@ -14,7 +14,7 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
    - **Linux** — Choose `linux-x64` or `linux-arm64` to match your processor. For Alpine Linux, choose the matching `alpine` archive.
    - **macOS** — Choose `macos-arm64` for Apple silicon or `macos-x64` for Intel. You can check under **Apple menu → About This Mac**.
 
-   To verify the archive, compare the first value in its matching `.sha256` file with the hash you calculate. Replace `FILE.7z` with your archive name. Use `Get-FileHash -Algorithm SHA256 .\FILE.7z` in Windows PowerShell, `shasum -a 256 FILE.7z` on macOS or `sha256sum FILE.7z` on Linux. Rev10 packages also support `shasum -a 256 -c FILE.7z.sha256` or `sha256sum -c FILE.7z.sha256` beside the archive.
+   The `.7z` archive is the file you need to install AniDL. The matching `.sha256` file is for checking the download. [Optional download verification](DEVELOPMENT.md#verify-a-downloaded-archive)
 
 2. Extract the archive into a folder you can find again. Keep the executable and accompanying files together. Releases that include `anidl-data.zip` use the persistent data layout described below. If you have existing settings or sign-ins, follow the [upgrade steps](#upgrade-an-existing-installation).
 3. Open a terminal in the extracted folder using the launcher for your system.
@@ -50,26 +50,151 @@ Keep this terminal open for the commands below. Each data root allows one CLI co
 
 If the command cannot be found, check that the terminal is in the folder containing the executable. If Linux or macOS reports “Permission denied” for `aniDL`, run `chmod +x ./aniDL`. For the launcher, run `chmod +x ./open-here-linux.sh` on Linux or `chmod +x ./open-here-macos.command ./open-here-linux.sh` on macOS, then try again.
 
-These examples use the standalone CLI. From a checkout, run `pnpm exec tsx index.ts` directly or use `node lib/index.js` after building. Pass the same service and options. [Build from source](DEVELOPMENT.md#build-from-source)
+These examples use the standalone CLI. If you run AniDL from a checkout, follow the [developer guide's build and run steps](DEVELOPMENT.md#build-from-source) and pass the same service and options.
 
 ## Download tools
 
-Before downloading your first video, install the tools for your operating system and processor. For Widevine or PlayReady streams, you’ll also need your own [CDM device files](../widevine/README.md).
+Before downloading your first video, choose the tools you need:
 
-| Tool | What to download |
-| --- | --- |
-| [FFmpeg](https://ffmpeg.org/download.html) | Under **Get packages & executable files**, choose your platform. AniDL uses the `ffmpeg` program to combine tracks and write MP4 files. |
-| [MKVToolNix](https://mkvtoolnix.download/downloads.html) | Choose Windows, macOS or your Linux distribution. The included `mkvmerge` program combines tracks into an MKV file. If you already have FFmpeg, AniDL can use that for MKV too. |
-| [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | For Widevine or PlayReady streams, open **Assets** and choose the `packager-` file for your platform (`win`, `linux` or `osx`) and processor (`x64` or `arm64`). Rename it to `shaka-packager.exe` on Windows or `shaka-packager` on Linux and macOS. |
+- **MP4 or MKV files:** FFmpeg combines video and audio into either format. MKVToolNix (`mkvmerge`) is another option for MKV.
+- **Widevine or PlayReady streams:** You’ll also need your own [CDM device files](../widevine/README.md) and **either Shaka Packager or Bento4's `mp4decrypt`**. You do not need both.
+- **Optional aria2c:** Enables multithreaded downloads for eligible Crunchyroll and HIDIVE tracks. `--threads` sets connections per segment. When aria2c is unavailable or a track is ineligible, AniDL uses its built-in downloader. [Connection options](ARGUMENTS.md#--threads)
 
-**Where do the tools go?** AniDL checks your system’s `PATH` first, then `bin/` under your [AniDL data root](#configuration-folder), then beside the executable. All binary paths in the shipped `bin-path.yml` are commented out so automatic detection works out of the box. Put FFmpeg and MKVToolNix in the folder with their dependencies if they need DLLs or other libraries.
+Open the instructions for your operating system. The [direct download links](#direct-downloads) are listed below.
 
-Use `ffmpeg.exe`, `mkvmerge.exe` and `shaka-packager.exe` on Windows. On Linux and macOS, use `ffmpeg`, `mkvmerge` and `shaka-packager`. A downloaded binary needs permission to run. For example, use `chmod +x shaka-packager` in the folder where you placed it.
+<details>
+<summary>🪟 Windows</summary>
+
+**Chocolatey (recommended)**
+
+Follow the [Chocolatey installation guide](https://docs.chocolatey.org/en-us/choco/setup/) if you don't already have it, then open PowerShell using **Run as administrator**. Run the commands for the tools you need.
+
+[FFmpeg (MP4 or MKV)](https://community.chocolatey.org/packages/ffmpeg):
+
+```powershell
+choco install ffmpeg
+```
+
+[MKVToolNix (MKV)](https://community.chocolatey.org/packages/mkvtoolnix):
+
+```powershell
+choco install mkvtoolnix
+```
+
+[aria2c (optional)](https://community.chocolatey.org/packages/aria2):
+
+```powershell
+choco install aria2
+```
+
+When installation finishes, close the administrator PowerShell window and reopen PowerShell normally in your AniDL folder so it picks up the updated `PATH`.
+
+**Manual downloads**
+
+Use the [direct downloads](#direct-downloads) for your chosen Shaka Packager or Bento4 tool, or for any other tool you prefer to install manually. Choose Windows files for your processor. For Shaka Packager, select the `win` asset and rename it to `packager.exe` or `shaka-packager.exe`. Use the executable names listed below with the `.exe` extension.
+
+Put manually downloaded binaries in `%APPDATA%\AniDL\bin` for the packaged release (paste the path into File Explorer's address bar). If you set `ANIDL_HOME` in PowerShell, use `$env:ANIDL_HOME\bin` instead.
+
+</details>
+
+<details>
+<summary>🍎 macOS</summary>
+
+**Homebrew or MacPorts (recommended)**
+
+Choose one package manager and run the commands for the tools you need. Package availability depends on your macOS version; use compatible direct downloads if a package is not available for your system.
+
+**Homebrew** ([installation guide](https://docs.brew.sh/Installation))
+
+FFmpeg (MP4 or MKV):
+
+```sh
+brew install ffmpeg
+```
+
+MKVToolNix (MKV):
+
+```sh
+brew install mkvtoolnix
+```
+
+aria2c (optional):
+
+```sh
+brew install aria2
+```
+
+**MacPorts** ([installation guide](https://guide.macports.org/chunked/installing.macports.html))
+
+FFmpeg (MP4 or MKV):
+
+```sh
+sudo port install ffmpeg
+```
+
+MKVToolNix (MKV):
+
+```sh
+sudo port install mkvtoolnix
+```
+
+aria2c (optional):
+
+```sh
+sudo port install aria2
+```
+
+**Manual downloads**
+
+Use the [direct downloads](#direct-downloads) for your chosen Shaka Packager or Bento4 tool, or for any other tool you prefer to install manually. Choose macOS files for your processor (Apple silicon `arm64` or Intel `x64`). For Shaka Packager, select the `osx` asset and rename it to `packager` or `shaka-packager`. Use the executable names listed below without a file extension.
+
+Put manually downloaded binaries in `~/.AniDL/bin/` for the packaged release, or `$ANIDL_HOME/bin/` if you set `ANIDL_HOME`. If a downloaded binary needs permission to run, use `chmod +x packager` in its folder as an example, substituting its filename.
+
+</details>
+
+<details>
+<summary>🐧 Linux</summary>
+
+**Manual downloads**
+
+Use the [direct downloads](#direct-downloads). Choose files for your Linux distribution and processor. For Shaka Packager, select the `linux` asset and rename it to `packager` or `shaka-packager`. Use the executable names listed below without a file extension.
+
+Put manually downloaded binaries in `~/.AniDL/bin/` for the packaged release, or `$ANIDL_HOME/bin/` if you set `ANIDL_HOME`. If a downloaded binary needs permission to run, use `chmod +x packager` in its folder as an example, substituting its filename.
+
+**Optional aria2c — package managers**
+
+Debian or Ubuntu ([APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/)):
+
+```sh
+sudo apt install aria2
+```
+
+Fedora ([DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html)):
+
+```sh
+sudo dnf install aria2
+```
+
+</details>
+
+### Direct downloads
+
+| Tool | Executable name | What to download |
+| --- | --- | --- |
+| [FFmpeg](https://ffmpeg.org/download.html) | `ffmpeg` | Under **Get packages & executable files**, choose your platform. |
+| [MKVToolNix](https://mkvtoolnix.download/downloads.html) | `mkvmerge` | Choose your platform or Linux distribution. |
+| [Shaka Packager](https://github.com/stratumadev/shaka-packager/releases) | `packager` or `shaka-packager` | The release files are named `packager-...`. Open **Assets**, choose your platform and processor (`x64` or `arm64`), and rename the file as shown in your OS section for automatic detection. |
+| [Bento4](https://www.bento4.com/downloads/) | `mp4decrypt` | Alternative to Shaka Packager. Choose the download for your platform and use its `mp4decrypt` executable. |
+| [aria2c](https://github.com/aria2/aria2/releases) (optional) | `aria2c` | On Windows, extract `aria2c.exe` from the Windows ZIP. On macOS or Linux, use the package-manager command in your OS section above. |
+
+**Where do the tools go?** Manual downloads belong in `bin/` under your active [AniDL data root](#configuration-folder). If you use `--home`, use the `bin/` folder under that location instead. Developer builds default to `.AniDL/bin/` beside the source entry point or `lib/.AniDL/bin/` for the compiled checkout. [Developer data layout](DEVELOPMENT.md#anidl-data-layout)
+
+By default, AniDL checks your system’s `PATH` first, then the AniDL home's `bin/` folder, then beside the executable. There is no need to copy tools already available on `PATH`. All binary paths in the shipped `bin-path.yml` are commented out so automatic detection works out of the box. Keep FFmpeg and MKVToolNix with any DLLs or other libraries they require.
 
 <details>
 <summary>My tools are in another folder or have different names</summary>
 
-Open `bin-path.yml` in your [configuration folder](#configuration-folder). Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the AniDL data root. Here are two common examples.
+Open `bin-path.yml` in your [configuration folder](#configuration-folder). Change the entry for the tool you want to use. Give the path to its **executable file**, including the filename. A relative path starts from the data root. Here are two common examples.
 
 | Example | Entry in `bin-path.yml` |
 | --- | --- |
@@ -78,24 +203,7 @@ Open `bin-path.yml` in your [configuration folder](#configuration-folder). Chang
 
 Use the path on your computer. For a full Windows path, keep the backslashes and single quotes shown above. If you already have `bin-path.user.yml`, edit that file instead. AniDL reads it in place of `bin-path.yml`.
 
-</details>
-
-Already using Bento4? Its `mp4decrypt` tool is an alternative to Shaka Packager for Widevine or PlayReady streams. The same placement rules apply. Use `mp4decrypt.exe` on Windows or `mp4decrypt` on Linux and macOS. Its config key is `mp4decrypt`. [Bento4 downloads](https://www.bento4.com/downloads/)
-
-<details>
-<summary>Optional aria2c for multithreaded downloads</summary>
-
-If a compatible aria2c is installed, AniDL automatically uses it for eligible Crunchyroll and HIDIVE tracks. `--threads` sets aria2c connections per segment for those tracks. If aria2c is missing or a track is ineligible, AniDL uses its built-in downloader. [Connection options](ARGUMENTS.md#--threads)
-
-| Platform | Install aria2c | Package manager guide |
-| --- | --- | --- |
-| macOS | `brew install aria2` | [Homebrew installation](https://docs.brew.sh/Installation) |
-| macOS | `sudo port install aria2` | [MacPorts installation](https://guide.macports.org/chunked/installing.macports.html) |
-| Windows | `choco install aria2` | [Chocolatey installation](https://docs.chocolatey.org/en-us/choco/setup/) |
-| Linux (Debian or Ubuntu) | `sudo apt install aria2` | [APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/) |
-| Linux (Fedora) | `sudo dnf install aria2` | [DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) |
-
-aria2c follows the same lookup order as the other tools. For a custom path, set `aria2c` in `bin-path.yml`, or in `bin-path.user.yml` if you use that file. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
+The config keys for Bento4 and aria2c are `mp4decrypt` and `aria2c`, respectively. To keep using the built-in downloader, set `aria2c: ""` with both quotes.
 
 </details>
 

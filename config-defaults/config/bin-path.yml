@@ -3,7 +3,8 @@
 # ffmpeg: 'bin/ffmpeg'
 # mkvmerge: 'bin/mkvmerge'
 # mp4decrypt: 'bin/mp4decrypt'
-# shaka: 'bin/shaka-packager'
+# Both shaka-packager and packager are discovered automatically when the path is omitted.
+# shaka: 'bin/packager'
 # aria2c: 'bin/aria2c'
 # Use an empty string to disable aria2c and use the built-in downloader.
 # aria2c: ""

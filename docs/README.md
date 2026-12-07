@@ -14,7 +14,7 @@ This fork follows [anidl/multi-downloader-nx](https://github.com/anidl/multi-dow
 
 ## Setup
 
-Download the **Nightly Fork** CLI archive for your operating system and processor, then extract the whole archive. Builds target Windows, macOS, Linux and Alpine on x64 and arm64. Each includes its Node.js runtime. The macOS package uses Node 22 for Big Sur compatibility, and the other packages use Node 24. [Download the Nightly CLI](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
+Download the **Nightly Fork** CLI archive (ending in `-cli.7z`) for your operating system and processor, then extract the whole archive. Builds target Windows, macOS, Linux and Alpine on x64 and arm64. Each includes its Node.js runtime, so you do not need to install Node.js separately. The macOS package uses Node 22 for Big Sur compatibility, and the other packages use Node 24. [Download the Nightly CLI](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
 
 Start with **Getting Started** to open a terminal, sign in and download a Crunchyroll episode. The guide covers the tools and commands for Windows, Linux and macOS. [Open the first-download walkthrough](GET-STARTED.md)
 
@@ -81,7 +81,7 @@ For developers and advanced users, the [developer guide](DEVELOPMENT.md#build-fr
 
 ## Fork builds and releases
 
-On the release page, open **Assets** and download the file ending in `-cli.7z` for your platform. Its matching `.sha256` file lets you verify the download. [Nightly Fork downloads](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
+Each CLI archive under **Assets** on the [Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) has a matching `.sha256` file if you want to check the download. [Optional download verification](DEVELOPMENT.md#verify-a-downloaded-archive)
 
 The release title shows the fork revision. To check your installed revision, look for the number after `Rev` in the AniDL startup banner. [Fork changelog](CHANGELOG.md)
 

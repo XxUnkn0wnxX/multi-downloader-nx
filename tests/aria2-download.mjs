@@ -214,6 +214,28 @@ try {
 	assert.equal(resolved.shaka, pathTools.shaka, 'PATH wins even with a matching tool in bin/');
 	fs.writeFileSync(binConfig, `shaka: 'bin/${defaults.shaka}'\n`);
 	assert.equal((await loadBinCfg()).shaka, rootShaka, 'an explicit configured path wins over PATH');
+	const nativeShaka = `packager${ext}`;
+	const pathNativeShaka = makeTool(path.join(pathBin, nativeShaka));
+	fs.writeFileSync(binConfig, '{}\n');
+	assert.equal((await loadBinCfg()).shaka, pathTools.shaka, 'the existing Shaka name wins when both names are on PATH');
+	fs.unlinkSync(pathTools.shaka);
+	assert.equal((await loadBinCfg()).shaka, pathNativeShaka, 'the native packager name on PATH wins over the data-root tool');
+	fs.writeFileSync(binConfig, `shaka: 'bin/${defaults.shaka}'\n`);
+	assert.equal((await loadBinCfg()).shaka, rootShaka, 'an explicit Shaka path still wins over the native name on PATH');
+	fs.writeFileSync(binConfig, 'shaka: ""\n');
+	assert.equal((await loadBinCfg()).shaka, undefined, 'an empty setting disables both Shaka names');
+	fs.writeFileSync(binConfig, '{}\n');
+	fs.unlinkSync(pathNativeShaka);
+	const rootNativeShaka = makeTool(path.join(work, 'bin', nativeShaka));
+	const installedShaka = makeTool(path.join(install, defaults.shaka));
+	assert.equal((await loadBinCfg()).shaka, rootShaka, 'the existing name wins when both names are in the data root');
+	fs.unlinkSync(rootShaka);
+	assert.equal((await loadBinCfg()).shaka, rootNativeShaka, 'the native name in the data root wins over the installation tool');
+	fs.unlinkSync(rootNativeShaka);
+	assert.equal((await loadBinCfg()).shaka, installedShaka);
+	fs.unlinkSync(installedShaka);
+	const installedNativeShaka = makeTool(path.join(install, nativeShaka));
+	assert.equal((await loadBinCfg()).shaka, installedNativeShaka, 'the native name is detected beside the executable');
 
 	assert.equal(aria2.isAria2Url(uri(0)), true);
 	for (const invalid of ['file:///test', 'https://user:pass@media.example.invalid/a', `${uri(0)}\n  out=unsafe`, `${uri(0)}\t${uri(1)}`]) {
