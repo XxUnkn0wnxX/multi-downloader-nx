@@ -8,13 +8,52 @@ Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animat
 
 ## Build from source
 
-Install Node.js 22.19.0 or newer and pnpm 10 or newer. The following commands clone the fork’s working branch and open CLI help. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
+Install Node.js 22.19.0 or newer and pnpm 10 or newer. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
+
+Choose HTTPS or SSH and clone one repository below. To work on your own fork, replace `YOURNAME` with its GitHub owner. When creating your fork on GitHub, leave **Copy the main branch only** unchecked so it includes `develop`.
 
 <details>
-<summary>Clone, install and open CLI help</summary>
+<summary>Clone using HTTPS</summary>
+
+Clone this fork:
 
 ```sh
 git clone --branch develop https://github.com/XxUnkn0wnxX/multi-downloader-nx.git
+```
+
+Or clone your own fork:
+
+```sh
+git clone --branch develop https://github.com/YOURNAME/multi-downloader-nx.git
+```
+
+</details>
+
+<details>
+<summary>Clone using SSH</summary>
+
+Use an SSH key configured for GitHub. [SSH setup guide](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/about-ssh)
+
+Clone this fork:
+
+```sh
+git clone --branch develop git@github.com:XxUnkn0wnxX/multi-downloader-nx.git
+```
+
+Or clone your own fork:
+
+```sh
+git clone --branch develop git@github.com:YOURNAME/multi-downloader-nx.git
+```
+
+</details>
+
+<details>
+<summary>Install dependencies and open CLI help</summary>
+
+After cloning, run:
+
+```sh
 cd multi-downloader-nx
 pnpm install --frozen-lockfile
 pnpm exec tsx index.ts --help
@@ -133,18 +172,20 @@ pnpm run prettier
 
 On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including the data-recovery fixture when present. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
 
-For optional cross-platform data-recovery checks, open **Actions → Developer tests → Run workflow** and select `develop`. This manual-only workflow runs `tests/user-config.mjs` on macOS (Node 22) and Windows (Node 24); it does not run automatically or count as release proof. [Developer tests workflow](../.github/workflows/developer-tests.yml)
+If GitHub prompts you on a new fork, enable workflows in its **Actions** tab first. To run the workflows below from a terminal, install the [GitHub CLI (`gh`)](https://cli.github.com/) and sign in with `gh auth login`. Replace `YOURNAME` in the commands with the GitHub user or organization that owns your fork.
+
+For optional cross-platform data-recovery checks, open **Actions → Developer tests → Run workflow** in your fork and select `develop`. This manual-only workflow runs `tests/user-config.mjs` on macOS (Node 22) and Windows (Node 24); it does not run automatically or count as release proof. [Developer tests workflow](../.github/workflows/developer-tests.yml)
 
 <details>
 <summary>Run developer data-recovery tests using GitHub CLI</summary>
 
 ```sh
-gh workflow run developer-tests.yml --repo XxUnkn0wnxX/multi-downloader-nx --ref develop
+gh workflow run developer-tests.yml --repo YOURNAME/multi-downloader-nx --ref develop
 ```
 
 </details>
 
-For a control build, open **Actions → Tests → Run workflow**, select the branch, and pick one **Optional CLI package**. All package targets are available on `develop` and `main`; on other branches, only `windows-x64` is available. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
+For a control build, open **Actions → Tests → Run workflow** in your fork, select the branch, and pick one **Optional CLI package**. All package targets are available on `develop` and `main`; on other branches, only `windows-x64` is available. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside.
 
 For Windows x64, the archive is available as soon as the build uploads it. Check the following **Test packaged Windows sign-in** job for the result on Windows. It opens the Android and web sign-in windows on an exFAT volume with synthetic inputs and checks first-use extraction and runtime reuse. Account sign-in and a full episode download require separate verification.
 
@@ -152,9 +193,7 @@ GitHub requires sign-in to download an Actions artifact. For a public run, teste
 
 Leave **Optional CLI package** at `none` for tests only. A passing ordinary run on `main` can trigger [Nightly publication](#publish-a-nightly-release).
 
-To use the commands below, install the [GitHub CLI (`gh`)](https://cli.github.com/) and sign in with `gh auth login`.
-
-To request a CLI package for your current branch, push the commit you want to test, then replace `YOURNAME` with the owner of your fork and `TARGET` with a supported package target.
+To request a CLI package for your current branch, push the commit you want to test, then replace `TARGET` with a supported package target.
 
 <details>
 <summary>Show the generic GitHub CLI command</summary>
@@ -248,7 +287,7 @@ Use these steps when bringing upstream work into the fork.
 
 ## Verify a downloaded archive
 
-Download the CLI archive and its matching `.sha256` file from the [Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) into the same folder. Open a terminal in that folder. Replace `FILE.7z` with the exact archive filename in the commands below.
+Download the CLI archive and its matching `.sha256` file from the release you want to verify (for example, [this fork’s Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)) into the same folder. Open a terminal in that folder. Replace `FILE.7z` with the exact archive filename in the commands below.
 
 Compare the calculated SHA-256 hash with the first value in the matching `.sha256` file. Rev10 packages and newer also include the archive filename in the checksum file, allowing the automatic checks on macOS and Linux below. If the values do not match or an automatic check fails, do not use the archive; download it again.
 
@@ -301,7 +340,7 @@ Once an ordinary **Tests** run passes on the current `main` revision, **Nightly 
 
 **Which Tests run counts?** The workflow accepts successful **Tests** runs from pushes to `main` and ordinary manual runs on `main` in the same repository. Runs named **Control build** are excluded from both automatic publication and release verification. A manual release can reuse a passing ancestor when the entire diff is limited to documentation, the release controller or its focused test. Validate controller changes locally first. Application code, dependencies, workflows, build tooling and other tests require fresh passing Tests. A newer applicable failure or unfinished run blocks release. [Release controller](../.github/scripts/fork-release.mjs) · [Release tests](../tests/fork-release.mjs)
 
-**How do I verify the release?** Follow the x64 and arm64 build jobs, then the publisher. Open the **Latest** release at the fixed `nightly-fork` tag. Check the revision in the title, the built and tested commits in the notes, and the eight CLI archives with matching SHA-256 files under **Assets**. GitHub also supplies source archives. [Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
+**How do I verify the release?** Follow the x64 and arm64 build jobs, then the publisher. In your repository, open the **Latest** release at the fixed `nightly-fork` tag. Check the revision in the title, the built and tested commits in the notes, and the eight CLI archives with matching SHA-256 files under **Assets**. GitHub also supplies source archives. [Example: this fork’s Nightly Fork release](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
 
 <details>
 <summary>Build provenance, caching and publication recovery</summary>

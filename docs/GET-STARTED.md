@@ -155,25 +155,79 @@ Put manually downloaded binaries in `~/.AniDL/bin/` for the packaged release, or
 <details>
 <summary>🐧 Linux</summary>
 
-**Manual downloads**
+**Package managers (recommended)**
 
-Use the [direct downloads](#direct-downloads). Choose files for your Linux distribution and processor. For Shaka Packager, select the `linux` asset and rename it to `packager` or `shaka-packager`. Use the executable names listed below without a file extension.
+Choose your Linux distribution and run the commands for the tools you need.
 
-Put manually downloaded binaries in `~/.AniDL/bin/` for the packaged release, or `$ANIDL_HOME/bin/` if you set `ANIDL_HOME`. If a downloaded binary needs permission to run, use `chmod +x packager` in its folder as an example, substituting its filename.
+**Debian or Ubuntu** ([APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/))
 
-**Optional aria2c — package managers**
+FFmpeg (MP4 or MKV):
 
-Debian or Ubuntu ([APT guide](https://ubuntu.com/server/docs/how-to/software/package-management/)):
+```sh
+sudo apt install ffmpeg
+```
+
+MKVToolNix (MKV):
+
+```sh
+sudo apt install mkvtoolnix
+```
+
+aria2c (optional):
 
 ```sh
 sudo apt install aria2
 ```
 
-Fedora ([DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html)):
+**Fedora** ([DNF guide](https://dnf5.readthedocs.io/en/latest/commands/install.8.html))
+
+FFmpeg (MP4 or MKV):
+
+```sh
+sudo dnf install ffmpeg-free
+```
+
+Fedora's [FFmpeg package](https://packages.fedoraproject.org/pkgs/ffmpeg/ffmpeg-free/) has limited codec support. Use a compatible full FFmpeg build from the direct downloads if you need additional codecs.
+
+MKVToolNix (MKV):
+
+```sh
+sudo dnf install mkvtoolnix
+```
+
+aria2c (optional):
 
 ```sh
 sudo dnf install aria2
 ```
+
+**Alpine** ([APK guide](https://docs.alpinelinux.org/user-handbook/0.1a/Working/apk.html))
+
+Run these commands as root with the community repository available.
+
+FFmpeg (MP4 or MKV):
+
+```sh
+apk add ffmpeg
+```
+
+MKVToolNix (MKV):
+
+```sh
+apk add mkvtoolnix
+```
+
+aria2c (optional):
+
+```sh
+apk add aria2
+```
+
+**Manual downloads**
+
+Use the [direct downloads](#direct-downloads) for your chosen Shaka Packager or Bento4 tool, or for any other tool you prefer to install manually. Choose files for your Linux distribution and processor. For Shaka Packager, select the `linux` asset and rename it to `packager` or `shaka-packager`. Use the executable names listed below without a file extension.
+
+Put manually downloaded binaries in `~/.AniDL/bin/` for the packaged release, or `$ANIDL_HOME/bin/` if you set `ANIDL_HOME`. If a downloaded binary needs permission to run, use `chmod +x packager` in its folder as an example, substituting its filename.
 
 </details>
 
