@@ -87,6 +87,7 @@ jobs:
               with:
                   path: ~/.pkg-cache/**/fetched-*
                   key: fork-cli-runtime-v2-${{ runner.os }}-${{ matrix.arch }}-windows-macos-linuxstatic-alpine-${{ hashFiles('source/pnpm-lock.yaml', 'source/modules/build.ts') }}
+                  restore-keys: fork-cli-runtime-target-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('source/pnpm-lock.yaml', 'source/modules/build.ts') }}-
             - name: Restore Electron archive cache
               id: electron-cache
               uses: actions/cache/restore@v6

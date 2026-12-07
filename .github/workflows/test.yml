@@ -53,43 +53,16 @@ jobs:
                       node "$test_file"
                   done
             - name: Verify generated CLI reference
+              id: generated-reference
               run: |
                   pnpm run docs
                   git diff --exit-code -- docs/ARGUMENTS.md
-    eslint:
-        needs: tsc
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v6
-            - uses: pnpm/action-setup@v5
-              with:
-                  version: latest
-            - name: Set up Node.js
-              uses: actions/setup-node@v6
-              with:
-                  node-version: 24
-                  cache: pnpm
-                  cache-dependency-path: pnpm-lock.yaml
-                  check-latest: true
-            - run: pnpm install --frozen-lockfile
-            - run: pnpm run eslint
-    prettier:
-        needs: tsc
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v6
-            - uses: pnpm/action-setup@v5
-              with:
-                  version: latest
-            - name: Set up Node.js
-              uses: actions/setup-node@v6
-              with:
-                  node-version: 24
-                  cache: pnpm
-                  cache-dependency-path: pnpm-lock.yaml
-                  check-latest: true
-            - run: pnpm install --frozen-lockfile
-            - run: pnpm run prettier
+            - name: Check ESLint
+              run: pnpm run eslint
+            - name: Check formatting
+              if: ${{ !cancelled() && steps.generated-reference.outcome == 'success' }}
+              run: pnpm run prettier
+
     node22:
         runs-on: ubuntu-latest
         steps:
@@ -114,8 +87,11 @@ jobs:
 
     cli-preview:
         name: Build CLI package (manual)
-        needs: [tsc, node22, eslint, prettier]
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.cli_target != 'none'
+        needs: [tsc, node22]
+        if: >-
+            github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') &&
+            inputs.cli_target != 'none' &&
+            (inputs.cli_target == 'windows-x64' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
         runs-on: ${{ endsWith(inputs.cli_target, '-arm64') && 'macos-latest' || 'ubuntu-latest' }}
         timeout-minutes: 30
         env:
@@ -133,10 +109,12 @@ jobs:
                   cache: pnpm
                   cache-dependency-path: pnpm-lock.yaml
             - name: Restore verified packager runtimes
+              id: pkg-cache
               uses: actions/cache/restore@v6
               with:
                   path: ~/.pkg-cache/**/fetched-*
-                  key: fork-cli-runtime-v2-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-windows-macos-linuxstatic-alpine-${{ hashFiles('pnpm-lock.yaml', 'modules/build.ts') }}
+                  key: fork-cli-runtime-target-v1-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-${{ hashFiles('pnpm-lock.yaml', 'modules/build.ts') }}-${{ inputs.cli_target }}
+                  restore-keys: fork-cli-runtime-v2-${{ runner.os }}-${{ endsWith(inputs.cli_target, '-arm64') && 'arm64' || 'x64' }}-windows-macos-linuxstatic-alpine-${{ hashFiles('pnpm-lock.yaml', 'modules/build.ts') }}
             - name: Restore Electron archive cache
               id: electron-cache
               if: ${{ !startsWith(inputs.cli_target, 'alpine-') }}
@@ -167,6 +145,12 @@ jobs:
                   test "$filename" = "$archive"
                   printf '%s  %s\n' "$digest" "$filename" | shasum -a 256 -c -
                   7z t "$archive"
+            - name: Save verified target pkg runtime
+              if: steps.pkg-cache.outputs.cache-matched-key == ''
+              uses: actions/cache/save@v6
+              with:
+                  path: ~/.pkg-cache/**/fetched-*
+                  key: ${{ steps.pkg-cache.outputs.cache-primary-key }}
             - name: Save verified Electron archives
               if: ${{ !startsWith(inputs.cli_target, 'alpine-') && steps.electron-cache.outputs.cache-hit != 'true' }}
               uses: actions/cache/save@v6

@@ -231,7 +231,7 @@ async function validateAssets(directory, arch) {
 		const hashFile = `${file}.sha256`;
 		await regularFile(file);
 		await regularFile(hashFile);
-		const expected = (await readFile(hashFile, 'utf8')).trim().match(/^([0-9a-f]{64}) ([^\r\n]+)$/);
+		const expected = (await readFile(hashFile, 'utf8')).trim().match(/^([0-9a-f]{64}) {1,2}([^\r\n]+)$/);
 		if (!expected || expected[2] !== name || expected[1] !== (await checksum(file))) throw new Error(`Checksum mismatch: ${name}`);
 		hashes[name] = expected[1];
 	}
