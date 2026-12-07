@@ -131,7 +131,18 @@ pnpm run prettier
 
 </details>
 
-On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24. The data recovery fixture also runs on macOS and Windows. Node 24 checks types, lint, formatting and the generated CLI reference. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
+On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including the data-recovery fixture when present. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
+
+For optional cross-platform data-recovery checks, open **Actions → Developer tests → Run workflow** and select `develop`. This manual-only workflow runs `tests/user-config.mjs` on macOS (Node 22) and Windows (Node 24); it does not run automatically or count as release proof. [Developer tests workflow](../.github/workflows/developer-tests.yml)
+
+<details>
+<summary>Run developer data-recovery tests using GitHub CLI</summary>
+
+```sh
+gh workflow run developer-tests.yml --repo XxUnkn0wnxX/multi-downloader-nx --ref develop
+```
+
+</details>
 
 For a control build, open **Actions → Tests → Run workflow**, select the branch, and pick one **Optional CLI package**. All package targets are available on `develop` and `main`; on other branches, only `windows-x64` is available. After the tests pass, download the ZIP under **Artifacts** within 14 days. Extract the ZIP, then the `.7z` inside. [Tests on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/actions/workflows/test.yml)
 
@@ -297,7 +308,7 @@ Once an ordinary **Tests** run passes on the current `main` revision, **Nightly 
 
 - **Source selection.** The controller comes from the default branch. Each build checks out the exact target commit, including its docs. The workflow checks that it is still current before preparation and publication, and records both commits, the Tests run ID and attempt, and each host’s build attempt. It rejects incomplete comparison data or ambiguous ancestry and checks for newer applicable Tests before publishing. Only the gate and publisher need Actions read access for these lookups.
 - **Build hosts.** Ubuntu builds x64 and macOS builds arm64. Each installs the frozen lockfile and prepares the CLI once, then packages Windows, macOS, Linux static and Alpine sequentially. Each Windows, macOS and Linux static release archive includes one Electron ZIP for its target at the package root; extraction places its executable in the neighboring `electron-runtime/` folder. Both Mac packages use the Big Sur-compatible Electron pin. The macOS CLI uses Node 22 for Big Sur and the other targets use Node 24. Local macOS x64 startup and help were verified on Big Sur. Other targets need their own runtime checks. [Pinned runtimes](../modules/crunchyroll-signin-runtimes.json)
-- **Caches.** The pnpm download cache is keyed by the lockfile. The `pkg` runtime cache stores verified `fetched-*` files. Release and control builds cache Electron ZIPs by architecture and pinned runtime manifest, including the minimum macOS version. They verify each ZIP’s SHA-256 before use. GitHub’s branch scope also affects reuse.
+- **Caches.** Workflows share pnpm's lockfile-keyed download cache where GitHub's branch and platform scope permits. Control builds save verified target-specific `pkg` runtimes on a cache miss and can reuse the compatible full release runtime cache; release builds can seed their full cache from a matching target cache. Electron ZIPs use the pinned runtime manifest and architecture: control builds keep smaller target-specific caches, and release builds can use compatible target caches to seed their full cache. Each Electron ZIP is SHA-256-verified before use. Builds still install from the frozen lockfile and validate outputs on both cache hits and misses.
 - **Publication.** The publisher validates the target manifest, provenance and all sixteen asset files before replacing the previous release with a fresh draft. After upload it rechecks Tests and current `main`, advances the fixed tag and marks the release **Latest**. The title uses the target’s fork revision. Notes link to the changelog at that commit and identify the tested source separately.
 - **Failed publication.** Replacing the release page is a multi-step operation. If upload fails after the previous page was removed, the new draft stays unpublished. Rerun the workflow while the source is still current. The retry replaces the draft and can reuse retained build artifacts from a successful host. If GitHub rejects a tag update because workflow definitions differ from the default branch, review those definitions and the reported permissions before retrying.
 

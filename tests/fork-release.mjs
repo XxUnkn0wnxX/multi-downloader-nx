@@ -44,6 +44,17 @@ const selected = { sha, testedSha: sha, testsRunId: 101, testsAttempt: 2 };
 assert.deepEqual(eligibleEvent(base, repo), selected);
 const changed = (part, values) => ({ ...base, [part]: { ...base[part], ...values } });
 assert.deepEqual(eligibleEvent(changed('workflow_run', { event: 'workflow_dispatch', display_title: 'Tests' }), repo), selected);
+assert.equal(
+	eligibleEvent(
+		{
+			...base,
+			workflow: { ...base.workflow, name: 'Developer tests', path: '.github/workflows/developer-tests.yml' },
+			workflow_run: { ...base.workflow_run, event: 'workflow_dispatch', display_title: 'Developer tests · develop', head_branch: 'develop' }
+		},
+		repo
+	),
+	null
+);
 assert.equal(eligibleEvent(changed('workflow_run', { event: 'workflow_dispatch', display_title: 'Control build · windows-x64' }), repo), null);
 assert.equal(eligibleEvent(changed('workflow_run', { event: 'workflow_dispatch' }), repo), null);
 assert.equal(eligibleEvent(changed('workflow_run', { event: 'workflow_dispatch', display_title: '' }), repo), null);
@@ -269,11 +280,23 @@ try {
 		for (const name of assetNames(arch)) {
 			const data = `fixture ${name}`;
 			await writeFile(path.join(source, name), data);
-			await writeFile(path.join(source, `${name}.sha256`), `${createHash('sha256').update(data).digest('hex')} ${name}\n`);
+			const separator = arch === 'x64' ? ' ' : '  '; // Legacy and standard sha256sum sidecars.
+			await writeFile(path.join(source, `${name}.sha256`), `${createHash('sha256').update(data).digest('hex')}${separator}${name}\n`);
 		}
 		await recordBundle(source, path.join(root, 'bundles', arch), arch, provenance);
 	}
 	assert.equal((await verifyBundles(path.join(root, 'bundles'), provenance)).length, 16);
+
+	const malformedSource = path.join(root, 'source', 'arm64');
+	const malformedName = assetNames('arm64')[0];
+	const malformedSidecar = path.join(malformedSource, `${malformedName}.sha256`);
+	const originalSidecar = await readFile(malformedSidecar, 'utf8');
+	const digest = originalSidecar.slice(0, 64);
+	for (const contents of [`${digest}   ${malformedName}\n`, `${digest}  wrong-${malformedName}\n`, `${'0'.repeat(64)}  ${malformedName}\n`]) {
+		await writeFile(malformedSidecar, contents);
+		await assert.rejects(recordBundle(malformedSource, path.join(root, 'invalid'), 'arm64', provenance), /Checksum mismatch/);
+	}
+	await writeFile(malformedSidecar, originalSidecar);
 
 	const reusedProvenance = { ...provenance, sha: otherSha, testedSha: sha };
 	for (const arch of ['x64', 'arm64']) {
