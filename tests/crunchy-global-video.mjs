@@ -3203,6 +3203,11 @@ assert.equal(allWithStaleOptions.value[0].data.length, 2, 'allDubs selects all a
 resetGlobal();
 assert.equal(await service.downloadEpisode(allWithStaleOptions.value[0], { ...mediaOptions, qall: false, dryRun: true }), true);
 assert(mediaRequests.some((r) => r.target.includes('/EN/video/play')) && mediaRequests.some((r) => r.target.includes('/JA/video/play')));
+assert.deepEqual(
+	await captureDiscoveryWarning(mediaData, { qall: true, qallLanguages: ['jpn'], queueRecovery: { used: false } }, 2),
+	['Multi-stream discovery scans more sources, is slower, and can trigger rate limits affecting normal viewing.'],
+	'filtered qall warns once with the multi-stream label even with one selected dub'
+);
 const combinedBudget = { used: false };
 const combinedWarnings = await captureDiscoveryWarning(allWithStaleOptions.value[0], { qall: true, queueRecovery: combinedBudget }, 2);
 assert.deepEqual(

@@ -163,7 +163,7 @@ Set the ASS subtitle font size. On Crunchyroll and HIDIVE, set `originalFontSize
 | --- | --- | --- | --- | --- | --- |
 | All services | `--allDubs` | `boolean` | `No` | `—` | `—` |
 
-Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. Crunchyroll always prints a multi-stream discovery warning, even when only one or two dubs are available. --qall instead uses the full-stream warning. Warnings are printed only once per command. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.
+Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. Crunchyroll always prints a multi-stream discovery warning, even when only one or two dubs are available. Unfiltered --qall instead uses the full-stream warning. Warnings are printed only once per command. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.
 #### `--but`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

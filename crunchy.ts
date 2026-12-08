@@ -3475,7 +3475,7 @@ export default class Crunchy implements ServiceClass {
 		const broadDiscoveryWarning = options.qall || !!allDubs || new Set(data.requiredDubLang ?? []).size > 2 || selectedLocales.size > 2;
 		if (broadDiscoveryWarning && !state.budget.qallWarned) {
 			console.warn(
-				options.qall
+				options.qall && !extraLanguages?.length
 					? 'Full stream discovery scans more sources, is slower, and can trigger rate limits affecting normal viewing.'
 					: 'Multi-stream discovery scans more sources, is slower, and can trigger rate limits affecting normal viewing.'
 			);
