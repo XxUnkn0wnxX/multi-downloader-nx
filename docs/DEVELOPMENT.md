@@ -378,4 +378,11 @@ The folder, ignore rules and separation from application checks/builds are prepa
 
 </details>
 
+<details>
+<summary>⭐ TODO: Desktop GUI rework (very low priority)</summary>
+
+See the [rough GUI rework outline](../todo/GUI-REWORK.md) for the deferred desktop launch, packaging and shared data-root ideas. This is not part of the current CLI release scope.
+
+</details>
+
 [Back to the project README](README.md#build-from-source) · [Fork changes](fork-changes.md) · [Changelog](CHANGELOG.md)
