@@ -84,7 +84,7 @@ Select a season ID on Crunchyroll or HIDIVE, or a show ID on ADN. On Crunchyroll
 Set the episode(s) to download from any given show.
 For multiple selection: 1-4 OR 1,2,3,4 
 For special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter.
-On Crunchyroll and HIDIVE, spaces around commas and hyphens are optional. With a season or series selector, examples include `-e 1 - 10` and `-e 1, 4, 6-10`. Invalid selectors stop the command. A direct HIDIVE download takes one numeric content ID.
+On Crunchyroll and HIDIVE, use whole episode numbers. Spaces around commas and hyphens are optional. With a season or series selector, examples include `-e 1 - 10` and `-e 1, 4, 6-10`. Invalid selectors stop the command. A direct HIDIVE download takes one numeric content ID.
 #### `-q`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |

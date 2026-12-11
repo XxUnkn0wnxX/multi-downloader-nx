@@ -240,7 +240,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			'Set the episode(s) to download from any given show.' +
 			'\nFor multiple selection: 1-4 OR 1,2,3,4 ' +
 			'\nFor special episodes: S1-4 OR S1,S2,S3,S4 where S is the special letter.' +
-			'\nOn Crunchyroll and HIDIVE, spaces around commas and hyphens are optional. With a season or series selector, examples include `-e 1 - 10` and `-e 1, 4, 6-10`. Invalid selectors stop the command. A direct HIDIVE download takes one numeric content ID.',
+			'\nOn Crunchyroll and HIDIVE, use whole episode numbers. Spaces around commas and hyphens are optional. With a season or series selector, examples include `-e 1 - 10` and `-e 1, 4, 6-10`. Invalid selectors stop the command. A direct HIDIVE download takes one numeric content ID.',
 		service: ['all'],
 		type: 'string',
 		usage: '${selection}',

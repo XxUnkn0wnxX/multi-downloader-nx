@@ -201,8 +201,8 @@ await run(['--service', 'crunchy', '--check-status'], {
 await run(['--service', 'hidive', '--check-status'], { defaults: 'dubLang: [fixture-invalid]\nupdate: true\n' });
 for (const service of ['crunchy', 'hidive']) {
 	for (const mode of [['--dry-run'], ['--checklangs', '--offline-lic']]) {
-		await run(['--service', service, '-s', '123456789', '-e', '1,', '4-', ...mode], {
-			page: /Invalid episode selection for -e.*-e 1, 4, 6-10/,
+		await run(['--service', service, '-s', '123456789', '-e.5', ',', '2', ...mode], {
+			page: /Invalid episode selection for -e.*whole episode numbers.*-e 1, 4, 6-10/,
 			commanderError: true
 		});
 	}

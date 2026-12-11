@@ -132,16 +132,16 @@ const compactEpisodeSelector = (value: string) =>
 		.trim()
 		.replace(/\s*([,-])\s*/g, '$1')
 		.replace(/\s+/g, ' ');
-const episodeSelectorUsage = 'Invalid episode selection for -e. For a season or series, use a list, a range, or both, for example -e 1, 4, 6-10.';
-const episodeSelectorTerm = /^(?:[A-Za-z]*(?:\d+(?:\.\d+)?|\.\d+)|[A-Z0-9]{9,})$/;
+const episodeSelectorUsage = 'Invalid episode selection for -e. For a season or series, use whole episode numbers, for example -e 1, 4, 6-10.';
+const episodeSelectorTerm = /^(?:[A-Za-z]*\d+|[A-Z0-9]{9,})$/;
 
 function validEpisodeSelector(value: string): boolean {
 	return value.split(value.includes(',') ? ',' : ' ').every((part) => {
 		if (episodeSelectorTerm.test(part)) return true;
-		const range = /^[A-Za-z]*(\d+(?:\.\d+)?|\.\d+)-(\d+(?:\.\d+)?|\.\d+)$/.exec(part);
+		const range = /^[A-Za-z]*(\d+)-(\d+)$/.exec(part);
 		if (!range) return false;
 		const end = Number(range[2]);
-		return Number.isSafeInteger(Math.trunc(end)) && Number(range[1]) <= end;
+		return Number.isSafeInteger(end) && Number(range[1]) <= end;
 	});
 }
 
@@ -201,7 +201,7 @@ const processArgv = (program: Command, requireSingleService = false, service?: s
 
 		const next = process.argv[i + 1];
 		if (!requiredOperand && supportsSpacedEpisodeSelectors(service)) {
-			const attached = /^(?:--episode=|-e(?=[A-Z\d]))(.*)$/.exec(arg)?.[1];
+			const attached = /^(?:--episode=|-e(?=[A-Z\d.]|[A-Za-z]+[.\d]))(.*)$/.exec(arg)?.[1];
 			if (attached !== undefined || arg === '-e' || arg === '--episode') {
 				if (attached === undefined && (next === undefined || /^-\D/.test(next))) program.error(episodeSelectorUsage);
 				const selection = readEpisodeSelector(program, process.argv, attached ?? next, attached === undefined ? i + 1 : i);

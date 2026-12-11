@@ -319,6 +319,10 @@ for (const service of ['crunchy', 'hidive']) {
 			['1', '3', '4']
 		],
 		[
+			['-es1', ',', '2'],
+			['s1', '2']
+		],
+		[
 			['-e', '1, 3 - 4'],
 			['1', '3', '4']
 		],
@@ -346,7 +350,12 @@ for (const service of ['crunchy', 'hidive']) {
 		['-e', '1 2,3'],
 		['-e', '1', '3'],
 		['-e', '3-1,5'],
-		['-e', '1-', '-e', '3']
+		['-e', '1-', '-e', '3'],
+		['-e.5', ',', '2'],
+		['-e', '.5', ',', '2'],
+		['-es.5', ',', '2'],
+		['-e', '1.4,2'],
+		['-e', '2-3.5']
 	]) {
 		const diagnostic = throwsCliError(() => parse(['-s', '123456789', ...flags], {}, undefined, false, false, service), /exit 1/);
 		assert.match(diagnostic, /Invalid episode selection for -e.*-e 1, 4, 6-10/);
