@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import output from 'node:console';
@@ -15,7 +16,7 @@ function compile(file, deps = {}) {
 }
 const languages = compile('modules/module.langsData.ts');
 const fonts = compile('modules/module.fontsData.ts');
-const Crunchy = compile('crunchy.ts', { './modules/module.langsData': languages }).default;
+const Crunchy = compile('crunchy.ts', { 'node:async_hooks': { AsyncLocalStorage }, './modules/module.langsData': languages }).default;
 const handler = Object.create(Crunchy.prototype);
 const subtitles = {
 	signs: { language: 'en-US', format: 'ass', url: 'https://subtitle.example.test/signs.ass' },

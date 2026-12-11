@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import output from 'node:console';
@@ -44,6 +45,7 @@ const languages = [
 ];
 const deps = {
 	path,
+	'node:async_hooks': { AsyncLocalStorage },
 	'./modules/log': {
 		console: { ...output, info: (message) => messages.push(message), error: (message) => messages.push(message), debug: (message) => debugMessages.push(message) }
 	},
