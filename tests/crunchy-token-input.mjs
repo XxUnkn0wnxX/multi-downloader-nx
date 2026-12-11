@@ -265,7 +265,8 @@ try {
 	]);
 	function requireCrunchy(id) {
 		if (id === 'child_process') return { spawnSync: () => assert.fail('sign-in must not inspect a media file') };
-		if (id === 'path' || id === 'fs' || id === 'node:crypto') return id === 'node:crypto' ? stubs[id] : require(id);
+		if (id === 'node:crypto') return stubs[id];
+		if (id === 'path' || id === 'fs' || id === 'node:async_hooks') return require(id);
 		if (Object.hasOwn(stubs, id)) return stubs[id];
 		if (ignoredImports.has(id)) return {};
 		throw new Error(`Unexpected import ${id}`);

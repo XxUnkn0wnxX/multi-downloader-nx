@@ -4949,6 +4949,50 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				!sameDevice
 			);
 		}
+		const storedRefresh = service.refreshStoredSession;
+		const cmsBeforeFailure = service.signedCms;
+		try {
+			const configDir = path.join(dir, 'config');
+			const cmsScope = { provider: 'cr', scope: 'cms-androidtv' };
+			const profileScope = { provider: 'cr', scope: 'profile-androidtv' };
+			stored.observeRateLimit(configDir, 'status-account', profileScope, new Response(null, { status: 429, headers: { 'Retry-After': '91' } }));
+			service.refreshToken = Crunchy.prototype.refreshToken;
+			service.refreshStoredSession = async (previous) => {
+				assert.equal(previous.device_id, olderTv.device_id);
+				return { ...olderTv, access_token: 'fixture-renewed-status-tv', account_id: 'status-account' };
+			};
+			for (const cmsStatus of [429, 503]) {
+				service.token = { ...olderTv, expires: new Date(0) };
+				const reads = [];
+				service.req.getData = async (target, options) => {
+					reads.push(target);
+					assert.equal(options.headers.Authorization, 'Bearer fixture-renewed-status-tv');
+					if (target === 'https://api.example.test/profile') return { ok: true, res: Response.json({ account_id: 'status-account' }) };
+					assert.equal(target, 'https://api.example.test/cms-auth');
+					return { ok: false, res: new Response(null, { status: cmsStatus, headers: { 'Retry-After': '20' } }) };
+				};
+				mediaLogs.length = 0;
+				assert.equal(await service.cli(), false);
+				assert.deepEqual(reads, ['https://api.example.test/profile', 'https://api.example.test/cms-auth']);
+				const live = mediaLogs.filter(([line]) => String(line).includes('Crunchyroll authentication rate limited (HTTP 429). Retry-After: 20s.'));
+				assert.equal(live.length, cmsStatus === 429 ? 1 : 0);
+				assert.equal(
+					mediaLogs.some(([line]) => String(line).startsWith('Last cms-androidtv HTTP 429:')),
+					cmsStatus !== 429,
+					'status shows CMS history only when it did not already report a live CMS refusal'
+				);
+				assert(
+					mediaLogs.some(([line]) => String(line).startsWith('Last profile-androidtv HTTP 429:')),
+					'other scopes keep their historical observations'
+				);
+				assert(mediaLogs.some(([line]) => String(line).includes('Last observed playback wait: 01:01 remaining.')));
+				const cmsWait = stored.readRateLimit(configDir, 'status-account', cmsScope);
+				assert.equal(cmsWait?.retryAt - cmsWait?.observed, 20_000, 'the CMS refusal stays cached for later commands');
+			}
+		} finally {
+			service.refreshStoredSession = storedRefresh;
+			service.signedCms = cmsBeforeFailure;
+		}
 		service.refreshToken = refreshBeforeFailure;
 		service.token = olderTv;
 		for (const { profile, status, message } of [

@@ -2,6 +2,7 @@
 import path from 'path';
 import fs from 'fs';
 import { spawnSync } from 'child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 // package program
 import packageJson from './package.json';
@@ -165,6 +166,7 @@ type SavedAuthStatus = {
 	clientSettingsNotice?: string;
 };
 type RefreshOutcome = boolean | 'sign-in-pending';
+const statusAuthNotices = new AsyncLocalStorage<Set<string>>();
 type RefreshOptions = {
 	onSignInPending?: () => void;
 	onRejected?: () => void;
@@ -741,9 +743,11 @@ export default class Crunchy implements ServiceClass {
 		const owner = sessionAccountId(original.account_id);
 		const loadSaved = (identity: string | undefined) => new Map(crunchyRateScopes.map((scope) => [scope, readRateLimit(directory, identity, { provider: 'cr', scope })]));
 		let saved = loadSaved(owner);
+		const printedAuthNotices = new Set<string>();
 		const showSaved = (identity: string | undefined) => {
 			for (const [scope, record] of saved) {
-				if (record) console.info(`Last ${scope} HTTP 429: ${new Date(record.observed).toLocaleString()} (local), ${savedRateWait(record) ?? 'Retry-After unknown'}.`);
+				if (record && !printedAuthNotices.has(`${scope}:${identity}`))
+					console.info(`Last ${scope} HTTP 429: ${new Date(record.observed).toLocaleString()} (local), ${savedRateWait(record) ?? 'Retry-After unknown'}.`);
 			}
 			if (!identity) {
 				console.info('Playback wait history is unavailable because the active account could not be verified.');
@@ -759,13 +763,7 @@ export default class Crunchy implements ServiceClass {
 				);
 			} else console.info('No recorded playback wait; current playback is unverified.');
 		};
-		if (!(await this.refreshToken(true, true))) {
-			// An auth, profile or CMS refusal may already have printed its live or cached wait.
-			for (const [scope, prior] of saved) {
-				if (!prior) continue;
-				const latest = readRateLimit(directory, owner, { provider: 'cr', scope });
-				if (latest && (latest.observed !== prior.observed || latest.retryAt !== prior.retryAt)) saved.delete(scope);
-			}
+		if (!(await statusAuthNotices.run(printedAuthNotices, () => this.refreshToken(true, true)))) {
 			// A refresh can install a confirmed session before CMS authorization fails.
 			const current = this.token;
 			const deviceId = original.device_id;
@@ -1293,10 +1291,11 @@ export default class Crunchy implements ServiceClass {
 		const response = result.res ?? result.error?.res;
 		if (response?.status === 429) {
 			const operation = url === api.profile ? 'profile' : url === api.cms_auth ? 'cms' : 'refresh';
-			const observation =
-				owner &&
-				observeRateLimit(this.rateLimitDirectory(), sessionAccountId(owner.account_id), { provider: 'cr', scope: `${operation}-${crunchySessionSlot(owner)}` }, response);
+			const account = owner && sessionAccountId(owner.account_id);
+			const scope = owner && (`${operation}-${crunchySessionSlot(owner)}` as const);
+			const observation = scope && observeRateLimit(this.rateLimitDirectory(), account, { provider: 'cr', scope }, response);
 			console.warn(rateLimitNotice('Crunchyroll authentication', response.headers.get('retry-after'), response.headers.get('date'), savedRateWait(observation)));
+			if (scope && account) statusAuthNotices.getStore()?.add(`${scope}:${account}`);
 			return { ...result, res: response };
 		}
 		return result;
