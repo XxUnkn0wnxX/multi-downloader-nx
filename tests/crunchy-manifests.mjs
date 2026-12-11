@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, URL } from 'node:url';
 import ts from 'typescript';
 
-const { AbortController, AbortSignal } = globalThis;
+const { AbortController, AbortSignal, Response } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const logs = [];
@@ -357,6 +357,40 @@ for (const response of [
 assert.equal(logs.length, 0);
 await helper.optionalManifests({ getData: async () => ({ ok: false, res: { status: 403 } }) }, url, () => ({}), { code: 'en' }, true);
 assert(logs.some((args) => String(args[0]).includes('403')));
+const limitedResponse = new Response(null, { status: 429, headers: { 'Retry-After': '20' } });
+for (const [reply, starts] of [
+	[() => ({ ok: false, res: limitedResponse }), 2],
+	[() => ({ ok: false, error: { res: limitedResponse } }), 2],
+	[
+		(options) => {
+			options.onResponse(limitedResponse);
+			throw new Error('transport closed after the headers');
+		},
+		1
+	]
+]) {
+	const attempted = [];
+	const signals = [];
+	await assert.rejects(
+		helper.optionalManifests(
+			{
+				getData: async (candidate, options) => {
+					attempted.push(candidate);
+					signals.push(options.signal);
+					assert.equal(options.skipErrorBody, true);
+					return reply(options);
+				}
+			},
+			url,
+			() => ({}),
+			{ code: 'en' },
+			false
+		),
+		(error) => error instanceof helper.LegacyManifestRateLimit && error.response === limitedResponse
+	);
+	assert.deepEqual(attempted, legacyUrls(url).slice(0, starts));
+	assert(signals.every((signal) => signal.aborted));
+}
 const sidx = `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S"><BaseURL>https://cdn.example.test/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><Representation id="v" bandwidth="8000000" width="1920" height="1080"><BaseURL>video.mp4</BaseURL><SegmentBase indexRange="100-200"><Initialization range="0-99"/></SegmentBase></Representation></AdaptationSet></Period></MPD>`;
 assert.equal(
 	(await helper.optionalManifests({ getData: async () => ({ ok: true, res: { status: 200, text: async () => sidx } }) }, url, () => ({}), { code: 'en' }, false)).length,
@@ -371,9 +405,9 @@ const timedHelper = compile(
 const timedSignals = [];
 const expired = await timedHelper.optionalManifests(
 	{
-		getData: async (_, options) => {
+		getData: async (candidate, options) => {
 			timedSignals.push(options.signal);
-			return { ok: true, res: { status: 200, text: () => new Promise(() => {}) } };
+			return { ok: true, res: { status: 200, text: async () => (candidate.includes('/1/clean/') ? manifest('one') : new Promise(() => {})) } };
 		}
 	},
 	url,
@@ -381,9 +415,28 @@ const expired = await timedHelper.optionalManifests(
 	{ code: 'en' },
 	false
 );
-assert.equal(expired.length, 0);
+assert.equal(expired.length, 1);
+assert.equal(expired[0].family, 'Legacy 1', 'the healthy candidate remains available when its peer times out');
 assert.equal(timedSignals.length, 2);
 assert(timedSignals.every((signal) => signal.aborted));
+let limitedStarts = 0;
+await assert.rejects(
+	timedHelper.optionalManifests(
+		{
+			getData: async (_candidate, options) => {
+				limitedStarts++;
+				options.onResponse(limitedResponse);
+				return new Promise(() => {});
+			}
+		},
+		url,
+		() => ({}),
+		{ code: 'en' },
+		false
+	),
+	(error) => error instanceof timedHelper.LegacyManifestRateLimit && error.response === limitedResponse
+);
+assert.equal(limitedStarts, 1, 'a received 429 stays terminal when response disposal stalls until the shared deadline');
 
 const originalTrack = current['cdn.example.test'].video[0];
 const makeFamily = (name, count, baseBandwidth, server) => ({

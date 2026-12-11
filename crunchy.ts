@@ -56,6 +56,7 @@ import {
 	dashAudioQualities,
 	formatDashAudioQualities,
 	formatHlsAudio,
+	LegacyManifestRateLimit,
 	legacyManifestCandidates,
 	type LegacyPlaybackManifest,
 	optionalManifests,
@@ -153,7 +154,7 @@ function skipReason(options: CrunchyDownloadOptions, name: keyof CrunchyDownload
 	return options.configuredSkipOptions?.includes(name) ? `(config: ${name}=${value ?? 'true'})` : `(--${name}${value ? ' ' + value : ''})`;
 }
 type PlaybackAuthFailure = 'invalid' | 'unavailable' | 'account' | 'playback-rejected';
-type PlaybackSessionCheck = { session: CrunchySession } | { failure: PlaybackAuthFailure } | { clientSettingsNotice: string };
+type PlaybackSessionCheck = { session: CrunchySession; verifiedAccountId?: string } | { failure: PlaybackAuthFailure } | { clientSettingsNotice: string };
 type SavedAuthStatus = {
 	message: string;
 	session?: CrunchySession;
@@ -173,6 +174,7 @@ type RefreshOptions = {
 	showProfile?: boolean;
 	onRetryableDeviceFailure?: () => void;
 	requireSaved?: boolean;
+	expectedAccountId?: string;
 	signal?: AbortSignal;
 };
 function hlsQualities(body: string, manifestUrl: string, serverOrdinal: number) {
@@ -327,7 +329,9 @@ type PlaybackAuth = {
 	slot: CrunchySessionSlot;
 	origin: string;
 	prefix: string;
+	verifiedAccountId?: string;
 };
+const playbackAccountId = (auth: PlaybackAuth): string | undefined => sessionAccountId(auth.session.account_id) ?? auth.verifiedAccountId;
 type ManifestFormat = 'DASH' | 'HLS';
 function dashPlaybackRoute(auth: PlaybackAuth): string | undefined {
 	if (auth.slot === 'legacy') return;
@@ -1457,7 +1461,13 @@ export default class Crunchy implements ServiceClass {
 	private async verifySavedAuth(
 		slot: PlaybackSlot,
 		session: CrunchySession | undefined,
-		{ online = true, refresh: forceRefresh = false, maxAttempts = 3, signal }: { online?: boolean; refresh?: boolean; maxAttempts?: number; signal?: AbortSignal } = {}
+		{
+			online = true,
+			refresh: forceRefresh = false,
+			maxAttempts = 3,
+			expectedAccountId,
+			signal
+		}: { online?: boolean; refresh?: boolean; maxAttempts?: number; expectedAccountId?: string; signal?: AbortSignal } = {}
 	): Promise<SavedAuthStatus> {
 		if (signal?.aborted) return { message: 'Unverified (auth check cancelled)' };
 		if (!session) return { message: 'Not present', failure: 'invalid' };
@@ -1489,6 +1499,7 @@ export default class Crunchy implements ServiceClass {
 			try {
 				updated = await this.refreshStoredSession(session, false, {
 					requireSaved: forceRefresh,
+					expectedAccountId,
 					signal,
 					onRequest: () => {
 						dispatched = true;
@@ -1593,19 +1604,20 @@ export default class Crunchy implements ServiceClass {
 			return typeof session.access_token === 'string' && session.access_token.trim() ? { session } : { failure: 'invalid' };
 		}
 		const access = await this.verifySavedAuth(slot, session);
-		if (access.session) return { session: access.session };
+		if (access.session) return { session: access.session, verifiedAccountId: access.accountId };
 		if (access.clientSettingsNotice) return { clientSettingsNotice: access.clientSettingsNotice };
 		return { failure: access.failure ?? 'unavailable' };
 	}
 
-	private playbackAuth(endpoint: VideoEndpoint, session: CrunchySession): PlaybackAuth {
+	private playbackAuth(endpoint: VideoEndpoint, session: CrunchySession, verifiedAccountId?: string): PlaybackAuth {
 		const phonePlayback = session.auth_type === 'android' && endpoint === 'android';
 		return {
 			endpoint,
 			session,
 			slot: crunchySessionSlot(session),
 			origin: phonePlayback ? domain.cr_www : domain.cr_playback,
-			prefix: phonePlayback ? '/playback' : ''
+			prefix: phonePlayback ? '/playback' : '',
+			verifiedAccountId
 		};
 	}
 
@@ -1620,8 +1632,9 @@ export default class Crunchy implements ServiceClass {
 	private async refreshPlaybackOwner(auth: PlaybackAuth): Promise<boolean> {
 		if (!auth.session.refresh_token || auth.slot === 'legacy' || this.sessionIsCurrent(auth.session)) return true;
 		let refreshed: CrunchySession | undefined;
+		const expectedAccountId = playbackAccountId(auth);
 		try {
-			refreshed = await this.refreshStoredSession(auth.session, true);
+			refreshed = await this.refreshStoredSession(auth.session, true, { expectedAccountId });
 		} catch (error) {
 			const notice = clientSettingsNotice(error);
 			if (!notice) throw error;
@@ -1633,18 +1646,26 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 		auth.session = refreshed;
+		auth.verifiedAccountId = sessionAccountId(refreshed.account_id) ? undefined : expectedAccountId;
 		return true;
 	}
 
 	private async verifyPlaybackOwner(auth: PlaybackAuth, role: PlaybackRole, maxAttempts = 3, signal?: AbortSignal): Promise<boolean> {
 		if (auth.slot === 'legacy') return true;
-		const access = await this.verifySavedAuth(auth.slot, auth.session, { maxAttempts, signal });
+		const expectedAccountId = playbackAccountId(auth);
+		const access = await this.verifySavedAuth(auth.slot, auth.session, { maxAttempts, expectedAccountId, signal });
 		if (signal?.aborted) return false;
 		if (!access.session) {
 			if (access.clientSettingsNotice) reportPlaybackAuthError(access.clientSettingsNotice);
 			else playbackAuthError(role, auth.endpoint, access.failure ?? 'unavailable');
 			return false;
 		}
+		const verifiedAccountId = access.accountId ?? sessionAccountId(access.session.account_id);
+		if (expectedAccountId && verifiedAccountId && expectedAccountId !== verifiedAccountId) {
+			playbackAuthError(role, auth.endpoint, 'account');
+			return false;
+		}
+		if (verifiedAccountId || auth.session.access_token !== access.session.access_token) auth.verifiedAccountId = verifiedAccountId;
 		auth.session = access.session;
 		return true;
 	}
@@ -1664,7 +1685,7 @@ export default class Crunchy implements ServiceClass {
 			playbackOrigin: owner.origin,
 			contentId,
 			assetId: stream.assetId,
-			accountId: owner.session.account_id
+			accountId: playbackAccountId(owner)
 		};
 	}
 
@@ -1732,8 +1753,8 @@ export default class Crunchy implements ServiceClass {
 		}
 		if ('failure' in audioCheck && !options.noaudio) playbackAuthError('Audio', audioEndpoint, audioCheck.failure);
 		if ('failure' in videoCheck || 'failure' in audioCheck) return;
-		const video = this.playbackAuth(videoEndpoint, videoCheck.session);
-		const audio = videoEndpoint === audioEndpoint ? video : this.playbackAuth(audioEndpoint, audioCheck.session);
+		const video = this.playbackAuth(videoEndpoint, videoCheck.session, videoCheck.verifiedAccountId);
+		const audio = videoEndpoint === audioEndpoint ? video : this.playbackAuth(audioEndpoint, audioCheck.session, audioCheck.verifiedAccountId);
 		if (video.slot !== audio.slot && (!video.session.account_id || video.session.account_id !== audio.session.account_id)) {
 			reportPlaybackAuthError('Crunchyroll video and audio sessions must belong to the same account.');
 			return;
@@ -2503,12 +2524,30 @@ export default class Crunchy implements ServiceClass {
 						return;
 					}
 					const current = saved ?? previous;
-					if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current))
+					const storedAccountId = sessionAccountId(current.account_id);
+					if (storedAccountId && options.expectedAccountId && storedAccountId !== options.expectedAccountId) {
+						options.onProfile?.({ message: 'Invalid (stored account does not match the verified playback account)', failure: 'account' });
+						return;
+					}
+					if ((ifNeeded || current.refresh_token !== previous.refresh_token || current.access_token !== previous.access_token) && this.sessionIsCurrent(current)) {
+						if (options.expectedAccountId && !storedAccountId && current.access_token !== previous.access_token) {
+							const verified = await this.savedAuthStatus(current, signal);
+							if (verified.accountId !== options.expectedAccountId) {
+								options.onProfile?.(
+									verified.accountId
+										? { message: 'Invalid (replacement account does not match)', failure: 'account' }
+										: { message: 'Unverified (could not confirm the replacement playback account)', rateLimited: verified.rateLimited }
+								);
+								return;
+							}
+							options.onProfile?.(verified);
+						}
 						return current;
+					}
 					// A bounded exchange may rotate the credential even if the current command stops.
 					const updated = await this.requestRefreshedSession(current, { ...options, signal });
 					if (!updated) return;
-					const expected = sessionAccountId(current.account_id);
+					const expected = storedAccountId ?? options.expectedAccountId;
 					const issued = sessionAccountId(updated.account_id);
 					if (expected && issued && expected !== issued) {
 						options.onProfile?.({ message: 'Invalid (refreshed account does not match)', failure: 'account' });
@@ -3555,7 +3594,7 @@ export default class Crunchy implements ServiceClass {
 					if (!(await this.refreshToken(true, true)) || offlineController?.signal.aborted) return false;
 					const headers = this.playbackHeaders(routing.video);
 					const preferred = [...new Set(requested.map((version) => version!.guid))];
-					const playbackBinding = accountBinding(routing.video.session.account_id);
+					const playbackBinding = accountBinding(playbackAccountId(routing.video));
 					const observePlayback = (response: Response) => observePlaybackWait(this.rateLimitDirectory(), playbackBinding, response);
 					const initial = state.initial;
 					const controller = initial?.controller ?? offlineController ?? new AbortController();
@@ -4428,14 +4467,16 @@ export default class Crunchy implements ServiceClass {
 			const firstRole = globalPass?.kind === 'audio' || (options.novids && !options.noaudio) ? 'Audio' : options.novids ? 'Subtitle metadata' : 'Video';
 			if (!(await verifyOwner(videoAuth, firstRole))) return undefined;
 			if (!options.noaudio && globalPass?.kind !== 'video' && audioAuth !== videoAuth) {
-				if (audioAuth.slot === videoAuth.slot) audioAuth.session = videoAuth.session;
-				else if (!(await verifyOwner(audioAuth, 'Audio'))) return undefined;
+				if (audioAuth.slot === videoAuth.slot) {
+					audioAuth.session = videoAuth.session;
+					audioAuth.verifiedAccountId = videoAuth.verifiedAccountId;
+				} else if (!(await verifyOwner(audioAuth, 'Audio'))) return undefined;
 			}
 			if (!(await this.refreshToken(true, true))) return undefined;
 			let currentVersion: EpisodeVersion | undefined;
 			let isPrimary = mMeta.isSubbed;
 			const AuthHeaders = this.playbackHeaders(videoAuth);
-			const playbackBinding = accountBinding(videoAuth.session.account_id);
+			const playbackBinding = accountBinding(playbackAccountId(videoAuth));
 			const observePlayback = (response: Response) => observePlaybackWait(this.rateLimitDirectory(), playbackBinding, response);
 
 			//Get Media GUID
@@ -5081,10 +5122,16 @@ export default class Crunchy implements ServiceClass {
 				}
 				console.info('Downloading...');
 				const audioManifestOwner = audioStream && astreams !== vstreams ? audioAuth : videoAuth;
-				const fetchManifest = async (url: string, auth: PlaybackAuth) => {
+				const fetchManifest = async (url: string, auth: PlaybackAuth, family: 'Current' | 'Audio' = 'Current') => {
 					const headers = this.manifestHeaders(url, auth);
 					if (preview && auth === preview.owner && url === preview.stream.url) return { ok: true, res: { text: async () => preview.body } };
-					if (!globalPass) return this.req.getData(url, { ...headers, signal: routing.offline ? acquisitionController.signal : undefined });
+					if (!globalPass) {
+						const debug = this.debug || !!this.req.argv?.debug;
+						if (debug) console.debug(`[DEBUG] ${family} manifest request: ${url}`);
+						const result = await this.req.getData(url, { ...headers, signal: routing.offline ? acquisitionController.signal : undefined });
+						if (debug) console.debug(`[DEBUG] ${family} manifest status: ${result.res?.status ?? result.error?.res?.status ?? 'request failed'}`);
+						return result;
+					}
 					try {
 						if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Selected manifest request: ${url}`);
 						return await boundedRequest(async (signal) => {
@@ -5106,7 +5153,7 @@ export default class Crunchy implements ServiceClass {
 					} catch (error) { if (this.debug || this.req.argv?.debug) console.debug(`[DEBUG] Manifest request failed: ${String(error)}`); return { ok: false }; }
 				};
 				const vstreamPlaylistsReq = globalPass?.kind === 'audio' && vcurStream.url === acurStream.url ? undefined : await fetchManifest(videoUrl, videoAuth);
-				const astreamPlaylistsReq = globalPass?.kind === 'video' ? undefined : globalPass?.kind === 'audio' || vcurStream.url !== acurStream.url || (audioStream && audioAuth !== videoAuth) ? await fetchManifest(acurStream.url, audioManifestOwner) : vstreamPlaylistsReq;
+				const astreamPlaylistsReq = globalPass?.kind === 'video' ? undefined : globalPass?.kind === 'audio' || vcurStream.url !== acurStream.url || (audioStream && audioAuth !== videoAuth) ? await fetchManifest(acurStream.url, audioManifestOwner, 'Audio') : vstreamPlaylistsReq;
 				const failedVideo = (globalPass?.kind !== 'audio' || !!vstreamPlaylistsReq) && (!vstreamPlaylistsReq?.ok || !vstreamPlaylistsReq.res);
 				const failedAudio = globalPass?.kind !== 'video' && (!astreamPlaylistsReq?.ok || !astreamPlaylistsReq.res);
 				if (failedVideo || failedAudio) {
@@ -5364,15 +5411,28 @@ export default class Crunchy implements ServiceClass {
 							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true }) : vstreamPlaylists;
 						const dashAudio = dashAudioQualities(astreamPlaylists, options.x, globalPass ? 0 : options.q);
 						const { audios, selected: chosenAudioQuality } = dashAudio;
-						const extra = !globalPass && !options.novids && vcurStream.hardsub_lang === '-' && !(dlVideoOnce && options.dlVideoOnce)
-							? await optionalManifests(
-								this.req,
-								vcurStream.url,
-								(url) => this.manifestHeaders(url, videoAuth),
-								langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || ''),
-								this.debug || !!this.req.argv?.debug,
-								legacyPlayback
-							) : [];
+						let extra: Awaited<ReturnType<typeof optionalManifests>> = [];
+						if (!globalPass && !options.novids && vcurStream.hardsub_lang === '-' && !(dlVideoOnce && options.dlVideoOnce)) {
+							try {
+								extra = await optionalManifests(
+									this.req,
+									vcurStream.url,
+									(url) => this.manifestHeaders(url, videoAuth),
+									langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || ''),
+									this.debug || !!this.req.argv?.debug,
+									legacyPlayback
+								);
+							} catch (error) {
+								if (!(error instanceof LegacyManifestRateLimit)) throw error;
+								terminalPlayback429 = true;
+								observePlayback(error.response);
+								if (!state.noticeShown) {
+									this.playbackRateNotice(state.resetPerformed, state.permitClear || state.budget.used);
+									state.noticeShown = true;
+								}
+								return undefined;
+							}
+						}
 						const videos = videoQualities(vstreamPlaylists, extra, globalPass ? 1 : options.x, this.debug || !!this.req.argv?.debug, vcurStream.audio_lang);
 
 						let chosenVideoQuality = globalPass || options.q === 0 ? videos.length : options.q;

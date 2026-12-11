@@ -169,6 +169,12 @@ export function legacyManifestCandidates(url: string, playback?: LegacyPlaybackM
 		.filter((candidate) => candidate.url !== url);
 }
 
+export class LegacyManifestRateLimit extends Error {
+	constructor(readonly response: Response) {
+		super('Legacy manifest rate limited');
+	}
+}
+
 export async function optionalManifests(
 	req: Req,
 	currentUrl: string,
@@ -177,51 +183,61 @@ export async function optionalManifests(
 	debug: boolean,
 	playback?: LegacyPlaybackManifest
 ): Promise<{ family: Family; playlists: MPDParsed }[]> {
-	const results = await Promise.all(
-		legacyManifestCandidates(currentUrl, playback).map(async ({ family, url }) => {
-			const controller = new AbortController();
-			let timer: ReturnType<typeof setTimeout> | undefined;
+	const candidates = legacyManifestCandidates(currentUrl, playback);
+	if (!candidates.length) return [];
+
+	const controller = new AbortController();
+	let limited: Response | undefined;
+	const results: ({ family: Family; playlists: MPDParsed } | undefined)[] = [];
+	const cutoff = new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve(), { once: true }));
+	const timer = setTimeout(() => controller.abort(), VIDEO_SELECTION_DEFAULTS.requestTimeoutMs);
+	try {
+		const requests = candidates.map(async ({ family, url }, index) => {
+			if (controller.signal.aborted) return;
+			const observeResponse = (response: Response) => {
+				if (response.status !== 429 || controller.signal.aborted) return;
+				limited = response;
+				if (debug) console.debug(`[DEBUG] ${family} manifest status: 429`);
+				controller.abort();
+			};
 			try {
 				if (debug) console.debug(`[DEBUG] ${family} manifest request: ${url}`);
-				const timeout = new Promise<never>((_, reject) => {
-					timer = setTimeout(() => {
-						controller.abort();
-						reject(new Error('deadline exceeded'));
-					}, VIDEO_SELECTION_DEFAULTS.requestTimeoutMs);
+				const response = await req.getData(url, { ...headers(url), quietErrors: true, skipErrorBody: true, signal: controller.signal, onResponse: observeResponse });
+				const http = response.res ?? response.error?.res;
+				if (http) observeResponse(http);
+				if (controller.signal.aborted) return;
+				if (debug) console.debug(`[DEBUG] ${family} manifest status: ${http?.status ?? 'request failed'}`);
+				if (!response.ok || !response.res) throw new Error('request failed');
+				const body = await response.res.text();
+				if (controller.signal.aborted) return;
+				const fail = (message: string) => {
+					throw new Error(message);
+				};
+				const doc = new DOMParser({ errorHandler: { warning: fail, error: fail, fatalError: fail } }).parseFromString(body, 'application/xml');
+				if (doc.documentElement?.localName !== 'MPD') throw new Error('not an MPD');
+				const playlists = await parse(body, language, url.match(/.*\.urlset\//)?.[0], {
+					manifestUrl: url,
+					videoOnly: true,
+					noNetwork: true,
+					onSkipped: (reason) => {
+						if (debug) console.debug(`[DEBUG] ${family} track excluded: ${reason}`);
+					}
 				});
-				const work = (async () => {
-					const response = await req.getData(url, { ...headers(url), quietErrors: true, signal: controller.signal });
-					if (debug) console.debug(`[DEBUG] ${family} manifest status: ${response.res?.status ?? response.error?.res?.status ?? 'request failed'}`);
-					if (!response.ok || !response.res) throw new Error('request failed');
-					const body = await response.res.text();
-					const fail = (message: string) => {
-						throw new Error(message);
-					};
-					const doc = new DOMParser({ errorHandler: { warning: fail, error: fail, fatalError: fail } }).parseFromString(body, 'application/xml');
-					if (doc.documentElement?.localName !== 'MPD') throw new Error('not an MPD');
-					const playlists = await parse(body, language, url.match(/.*\.urlset\//)?.[0], {
-						manifestUrl: url,
-						videoOnly: true,
-						noNetwork: true,
-						onSkipped: (reason) => {
-							if (debug) console.debug(`[DEBUG] ${family} track excluded: ${reason}`);
-						}
-					});
-					if (!Object.values(playlists).some((server) => server.video.length)) throw new Error('no usable video tracks (including unresolved SIDX)');
-					return { family, playlists };
-				})();
-				const result = await Promise.race([work, timeout]);
+				if (controller.signal.aborted) return;
+				if (!Object.values(playlists).some((server) => server.video.length)) throw new Error('no usable video tracks (including unresolved SIDX)');
+				results[index] = { family, playlists };
 				if (debug) console.debug(`[DEBUG] ${family} manifest parsed successfully`);
-				return result;
 			} catch (error) {
-				if (debug) console.debug(`[DEBUG] ${family} manifest excluded: ${String(error)}`);
-				return undefined;
-			} finally {
-				if (timer) clearTimeout(timer);
+				if (debug && !controller.signal.aborted) console.debug(`[DEBUG] ${family} manifest excluded: ${String(error)}`);
 			}
-		})
-	);
-	return results.filter((result): result is NonNullable<typeof result> => !!result);
+		});
+		await Promise.race([Promise.all(requests), cutoff]);
+		if (limited) throw new LegacyManifestRateLimit(limited);
+		if (debug && controller.signal.aborted) console.debug('[DEBUG] Legacy manifest checks timed out');
+		return results.filter((result): result is NonNullable<typeof result> => !!result);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 export function videoQualities(current: MPDParsed, optional: { family: Family; playlists: MPDParsed }[], ordinal: number, debug = false, languageCode = 'und'): Quality[] {

@@ -1388,6 +1388,7 @@ const mediaDeps = {
 		cfgDir: undefined,
 		loadBinCfg: async () => ({ ffmpeg: 'fake', mp4decrypt: 'fake' }),
 		loadCRSessions: () => ({ sessions: {} }),
+		saveRefreshedCRToken: () => assert.fail('unexpected saved session write'),
 		withCRTokenRefreshLock: (_slot, fn) => fn()
 	},
 	'./modules/module.api-urls': {
@@ -5776,6 +5777,13 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		device_user_agent: 'FixtureAndroid/1',
 		access_token: 'fixture-phone-access'
 	};
+	const oldTv = {
+		auth_type: 'device',
+		device_id: 'fixture-older-tv',
+		access_token: 'fixture-older-tv-access',
+		refresh_token: 'fixture-older-tv-refresh',
+		expires: new Date(4e12)
+	};
 	const loader = mediaDeps['./modules/module.cfg-loader'];
 	const keys = mediaDeps['./modules/cdm'];
 	const executable = mediaDeps['./modules/module.helper'].default;
@@ -5785,6 +5793,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		bin: service.cfg.bin,
 		domain: endpoints.domain,
 		load: loader.loadCRSessions,
+		config: loader.cfgDir,
 		play: keys.getKeysWVD,
 		offline: keys.getOfflineKeysWVD,
 		exec: executable.exec
@@ -5808,8 +5817,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	};
 	try {
 		endpoints.domain = { cr_www: webOrigin, cr_playback: playOrigin };
-		loader.loadCRSessions = () => ({ sessions: { web: firefox, android: phone } });
-		service.token = firefox;
+		loader.loadCRSessions = () => ({ sessions: { web: firefox, android: phone, androidtv: oldTv } });
 		service.cfg.bin = { ...original.bin, shaka: '/fixture/shaka-packager' };
 		keys.getKeysWVD = async (...args) => {
 			await original.play(...args);
@@ -5823,8 +5831,23 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			const result = original.exec(...args);
 			return failDecrypt && decrypterCalls.at(-1)?.role === 'video' ? { isOk: false, err: { code: 1 } } : result;
 		};
-		const run = async ({ offlineLic = false, dryRun = false, keepAllVideos = false, missingLegacy = false, failTransfer = false } = {}) => {
+		const run = async ({
+			offlineLic = false,
+			dryRun = false,
+			keepAllVideos = false,
+			missingLegacy = false,
+			failTransfer = false,
+			olderTv = false,
+			wrongPlaylistAccount = false,
+			missingProfileAccount = false,
+			rateLimited = false,
+			staticPlay = false
+		} = {}) => {
 			resetGlobal({ failTransferFor: failTransfer ? '0' : undefined });
+			service.token = olderTv ? oldTv : firefox;
+			const videoOwner = offlineLic ? phone : service.token;
+			const audioOwner = olderTv ? oldTv : phone;
+			const legacyAvailable = !missingLegacy && !wrongPlaylistAccount && !missingProfileAccount;
 			const leases = new Map();
 			const requested = [];
 			const closed = [];
@@ -5836,7 +5859,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				async getData(target, options = {}) {
 					const url = new URL(target);
 					const bearer = options.headers?.Authorization;
-					if (target === 'https://api.example.test/profile') return { ok: true, res: Response.json({ account_id: firefox.account_id }) };
+					if (target === 'https://api.example.test/profile')
+						return { ok: true, res: Response.json({ username: 'fixture-profile', account_id: missingProfileAccount ? undefined : firefox.account_id }) };
 					if (target === licenseUrl) {
 						assert.equal(options.method, 'POST');
 						const token = options.headers['x-cr-video-token'];
@@ -5859,18 +5883,22 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						const download = url.pathname.endsWith('/download');
 						assert.equal(download, offlineLic);
 						assert(url.pathname.includes('/JA/'));
-						const owner = bearer === `Bearer ${firefox.access_token}` ? firefox : phone;
+						const owner = bearer === `Bearer ${phone.access_token}` ? phone : videoOwner;
 						assert.equal(bearer, `Bearer ${owner.access_token}`);
-						assert.equal(url.origin, owner === firefox ? playOrigin : webOrigin);
+						assert.equal(url.origin, owner === phone ? webOrigin : playOrigin);
 						const token = `fixture-token-${leases.size + 1}`;
 						const binding = `fixture-binding-${leases.size + 1}`;
 						const resolution = download ? Number(url.searchParams.get('resolution')) : 1080;
 						const path = download
 							? '/playback/v2/manifest/download/JA/static/majin/fixture-asset/clean/cenc/dash/manifest.mpd'
-							: owner === firefox
-								? '/playlist/v1/manifest/header.payload.signature/dash/manifest.mpd'
-								: '/audio-fixture.mpd';
-						const manifestUrl = `${webOrigin}${path}?${download ? 'downloadGuid' : 'playbackGuid'}=${binding}&accountid=${owner.account_id}&extra=fixture`;
+							: owner === phone
+								? '/audio-fixture.mpd'
+								: staticPlay
+									? '/v2/manifest/JA/static/majin/fixture-asset/clean/cenc/dash/manifest.mpd'
+									: '/playlist/v1/manifest/header.payload.signature/dash/manifest.mpd';
+						const origin = staticPlay && owner !== phone ? playOrigin : webOrigin;
+						const account = wrongPlaylistAccount ? 'different-account' : firefox.account_id;
+						const manifestUrl = `${origin}${path}?${download ? 'downloadGuid' : 'playbackGuid'}=${binding}&accountid=${account}&extra=fixture`;
 						leases.set(token, { owner, download, binding, resolution, manifestUrl });
 						return {
 							ok: true,
@@ -5899,18 +5927,22 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					const [token, lease] = [...leases].find(([, entry]) => entry.binding === binding) ?? [];
 					assert(lease && !closed.includes(token), 'manifest uses the current open lease');
 					assert.equal(bearer, `Bearer ${lease.owner.access_token}`);
-					assert.equal(url.searchParams.get('accountid'), lease.owner.account_id);
 					const family = /\/([01])\/clean\/dash\//.exec(url.pathname)?.[1] ?? 'current';
 					requested.push({ token, family });
 					if (family === 'current') assert.equal(target, lease.manifestUrl);
-					else if (offlineLic) {
+					else if (offlineLic || staticPlay) {
 						assert.equal(target, lease.manifestUrl.replace('/majin/', '/').replace('/clean/cenc/', `/${family}/clean/`));
 					} else {
-						assert.equal(lease.owner, firefox);
+						assert.equal(lease.owner, videoOwner);
 						assert.equal(
 							target,
 							`${playOrigin}/v2/manifest/JA/static/fixture-asset/${family}/clean/dash/manifest.mpd?playbackGuid=${binding}&accountid=${firefox.account_id}`
 						);
+					}
+					if (family !== 'current' && rateLimited) {
+						const res = new Response(null, { status: 429, headers: { 'Retry-After': '20' } });
+						options.onResponse?.(res);
+						return { ok: false, res };
 					}
 					if (family === '1' || (missingLegacy && family === '0')) return { ok: false, res: new Response(null, { status: 404 }) };
 					let body = mediaMpd('JA', family).replace('width="1920" height="1080"', `width="${Math.round((lease.resolution * 16) / 9)}" height="${lease.resolution}"`);
@@ -5920,8 +5952,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			};
 			const ok = await service.downloadEpisode(japanese, {
 				...mediaOptions,
-				vstream: 'firefox',
-				astream: 'android',
+				vstream: olderTv ? 'androidtv' : 'firefox',
+				astream: olderTv ? 'androidtv' : 'android',
 				dubLang: ['jpn'],
 				qall: false,
 				offlineLic,
@@ -5934,7 +5966,27 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				noASSConv: true
 			});
 			assert.deepEqual([...closed].sort(), [...leases.keys()].sort(), 'close only the sessions acquired in this run');
-			if (dryRun || failTransfer || failDecrypt) {
+			if (wrongPlaylistAccount || missingProfileAccount)
+				assert(
+					requested.every(({ family }) => family === 'current'),
+					'no trusted account match means no signed Legacy requests'
+				);
+			if (rateLimited) {
+				assert.equal(ok, false, 'requested-version Legacy 429 must stop the download');
+				assert.deepEqual(
+					requested.filter(({ family }) => family !== 'current').map(({ family }) => family),
+					['0']
+				);
+				assert.equal(licenseRequests.length + downloads.length + decrypterCalls.length + subtitleFetches + muxCalls.length + archiveWrites.length, 0);
+				const debugLines = mediaLogs.map(([line]) => String(line));
+				assert(debugLines.some((line) => line.startsWith('[DEBUG] Current manifest request: ')));
+				assert(debugLines.includes('[DEBUG] Current manifest status: 200'));
+				assert(debugLines.some((line) => line.startsWith('[DEBUG] Legacy 0 manifest request: ')));
+				assert(debugLines.includes('[DEBUG] Legacy 0 manifest status: 429'));
+				const wait = statusModule.readPlaybackWait(loader.cfgDir, statusModule.accountBinding(firefox.account_id));
+				assert.equal(wait.deadline - wait.observed, 20_000);
+				assert.equal(mediaLogs.filter(([line]) => String(line).includes('Rate limited (429)')).length, 1);
+			} else if (dryRun || failTransfer || failDecrypt) {
 				assert.equal(muxCalls.length + archiveWrites.length + subtitleFetches, 0);
 				if (dryRun) assert.equal(licenseRequests.length + licenseCalls.length + downloads.length + fileWrites.size + decrypterCalls.length, 0);
 				assert.equal(ok, dryRun);
@@ -5944,17 +5996,17 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				assert.deepEqual(
 					licenseCalls.map(({ pssh, headers }) => [pssh, headers['x-cr-content-id'], headers['x-cr-video-token'], headers.Authorization]),
 					[
-						[missingLegacy ? fakePssh : legacyPssh, 'JA', last[0], `Bearer ${(offlineLic ? phone : firefox).access_token}`],
-						[fakePssh, 'JA', last[1], `Bearer ${phone.access_token}`]
+						[legacyAvailable ? legacyPssh : fakePssh, 'JA', last[0], `Bearer ${videoOwner.access_token}`],
+						[fakePssh, 'JA', last[1], `Bearer ${audioOwner.access_token}`]
 					]
 				);
-				assert.match(downloads[0].m3u8json.segments[0].uri, missingLegacy ? /\/JA\/current\// : /\/JA\/0\//);
+				assert.match(downloads[0].m3u8json.segments[0].uri, legacyAvailable ? /\/JA\/0\// : /\/JA\/current\//);
 				assert.match(downloads[1].m3u8json.segments[0].uri, /\/JA\/current\//);
 				assert.deepEqual(licenseRequests, [
-					{ token: last[0], pssh: missingLegacy ? fakePssh : legacyPssh },
+					{ token: last[0], pssh: legacyAvailable ? legacyPssh : fakePssh },
 					{ token: last[1], pssh: fakePssh }
 				]);
-				assert.match(decrypterCalls[0].command, new RegExp(missingLegacy ? currentKey : legacyKey));
+				assert.match(decrypterCalls[0].command, new RegExp(legacyAvailable ? legacyKey : currentKey));
 				assert.match(decrypterCalls[1].command, new RegExp(currentKey));
 				for (const { binary, executable, command, role } of decrypterCalls) {
 					assert.equal(binary, 'shaka-packager');
@@ -5976,7 +6028,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					Array.from(muxCalls[0].data, (item) => item.type),
 					['Video', 'Audio', 'Subtitle']
 				);
-				if (!missingLegacy && !keepAllVideos) {
+				if (legacyAvailable && !keepAllVideos) {
 					const legacyLeases = requested.filter(({ family }) => family === '0').map(({ token }) => token);
 					assert(legacyLeases.length > 1 && new Set(legacyLeases).size === legacyLeases.length);
 					assert.equal(legacyLeases.at(-1), last[0], 'download uses the fresh video lease to replay Legacy');
@@ -5990,6 +6042,69 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			assert.deepEqual(await run(options), preview);
 		}
 		assert((await run({ missingLegacy: true })).some((row) => row.includes('[Current M]')));
+		assert((await run({ keepAllVideos: true, missingLegacy: true })).some((row) => row.includes('[Current M]')));
+		const retryDir = statusFixtureDir('anidl-legacy-retry-');
+		try {
+			loader.cfgDir = retryDir;
+			await run({ keepAllVideos: true, rateLimited: true });
+			await run({ keepAllVideos: true, rateLimited: true, olderTv: true });
+			await run({ keepAllVideos: true, rateLimited: true, staticPlay: true, dryRun: true });
+		} finally {
+			loader.cfgDir = original.config;
+			fs.rmSync(retryDir, { recursive: true, force: true });
+		}
+		const olderPreview = await run({ olderTv: true, dryRun: true });
+		assert(olderPreview.some((row) => row.includes('[Legacy M]')));
+		assert.deepEqual(await run({ olderTv: true }), olderPreview);
+		assert.equal(oldTv.account_id, undefined, 'profile account stays separate from the stored sign-in');
+		for (const options of [{ wrongPlaylistAccount: true }, { missingProfileAccount: true }])
+			assert((await run({ ...options, olderTv: true })).some((row) => row.includes('[Current M]')));
+		const exchange = service.requestRefreshedSession;
+		const profile = service.savedAuthStatus;
+		const load = loader.loadCRSessions;
+		const save = loader.saveRefreshedCRToken;
+		const oldExpiry = oldTv.expires;
+		const savedAccounts = [];
+		try {
+			oldTv.expires = new Date(0);
+			loader.saveRefreshedCRToken = async (updated, previous) => {
+				assert.equal(previous, oldTv);
+				savedAccounts.push(updated.account_id);
+				return true;
+			};
+			const owner = service.playbackAuth('androidtv', oldTv, firefox.account_id);
+			service.requestRefreshedSession = async () => ({ ...oldTv, account_id: 'different-account', expires: oldExpiry });
+			assert.equal(await service.refreshPlaybackOwner(owner), false);
+			assert.equal(owner.session, oldTv);
+			assert.deepEqual(savedAccounts, []);
+			service.requestRefreshedSession = async () => ({ ...oldTv, account_id: firefox.account_id, expires: oldExpiry });
+			assert.equal(await service.refreshPlaybackOwner(owner), true);
+			assert.deepEqual(savedAccounts, [firefox.account_id]);
+			const replacement = { ...oldTv, expires: oldExpiry, access_token: 'fixture-replacement-access' };
+			loader.loadCRSessions = () => ({ sessions: { androidtv: replacement } });
+			service.requestRefreshedSession = async () => assert.fail('a current replacement should be verified through its profile, without a refresh exchange');
+			for (const accountId of ['unexpected-account', undefined, firefox.account_id]) {
+				service.savedAuthStatus = async (candidate) => {
+					assert.equal(candidate, replacement);
+					return { session: candidate, accountId };
+				};
+				const replacedOwner = service.playbackAuth('androidtv', oldTv, firefox.account_id);
+				const matches = accountId === firefox.account_id;
+				assert.equal(await service.refreshPlaybackOwner(replacedOwner), matches);
+				assert.equal(replacedOwner.session, matches ? replacement : oldTv);
+				assert.equal(replacedOwner.verifiedAccountId, firefox.account_id);
+			}
+			const currentOwner = service.playbackAuth('androidtv', { ...oldTv, expires: oldExpiry }, firefox.account_id);
+			service.savedAuthStatus = async (session) => ({ session, accountId: 'unexpected-account' });
+			assert.equal(await service.verifyPlaybackOwner(currentOwner, 'Video'), false);
+			assert.equal(currentOwner.verifiedAccountId, firefox.account_id);
+		} finally {
+			service.requestRefreshedSession = exchange;
+			service.savedAuthStatus = profile;
+			loader.loadCRSessions = load;
+			loader.saveRefreshedCRToken = save;
+			oldTv.expires = oldExpiry;
+		}
 		await run({ failTransfer: true });
 		assert.equal(decrypterCalls.length, 0);
 		failDecrypt = true;
