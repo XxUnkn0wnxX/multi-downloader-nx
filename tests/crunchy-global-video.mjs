@@ -4920,6 +4920,72 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		assert(mediaLogs.some(([s]) => /Last sessions HTTP 429:.*retry in \d+s/.test(s)));
 		assert(mediaLogs.some(([s]) => s.includes('Last observed playback wait:')));
 		service.refreshToken = refreshBeforeFailure;
+		const knownOwner = service.token;
+		const olderTv = {
+			auth_type: 'device',
+			access_token: 'fixture-old-status-tv',
+			refresh_token: 'fixture-status-refresh',
+			device_id: 'fixture-status-device',
+			expires: new Date(4e12)
+		};
+		for (const { deviceId, replacementDeviceId, sameDevice } of [
+			{ deviceId: olderTv.device_id, replacementDeviceId: olderTv.device_id, sameDevice: true },
+			{ deviceId: olderTv.device_id, replacementDeviceId: 'fixture-other-device', sameDevice: false },
+			{ deviceId: undefined, replacementDeviceId: undefined, sameDevice: false }
+		]) {
+			service.token = { ...olderTv, device_id: deviceId };
+			service.refreshToken = async () => {
+				service.token = { ...olderTv, device_id: replacementDeviceId, access_token: 'fixture-renewed-status-tv', account_id: 'status-account' };
+				return false;
+			};
+			mediaLogs.length = 0;
+			assert.equal(await service.cli(), false);
+			assert.equal(
+				mediaLogs.some(([line]) => String(line).includes('Last observed playback wait:')),
+				sameDevice
+			);
+			assert.equal(
+				mediaLogs.some(([line]) => String(line).includes('Playback wait history is unavailable')),
+				!sameDevice
+			);
+		}
+		service.refreshToken = refreshBeforeFailure;
+		service.token = olderTv;
+		for (const { profile, status, message } of [
+			{ profile: { account_id: 'status-account' }, status: 200, message: 'Last observed playback wait: 01:01 remaining.' },
+			{ profile: { account_id: 'different-account' }, status: 200, message: 'No recorded playback wait' },
+			{ profile: { username: 'fixture-profile' }, status: 200, message: 'Playback wait history is unavailable' },
+			{ profile: {}, status: 429, message: 'Playback wait history is unavailable' }
+		]) {
+			mediaLogs.length = 0;
+			const reads = [];
+			service.req.getData = async (target, options) => {
+				assert.equal(options.headers.Authorization, 'Bearer ' + olderTv.access_token);
+				assert.equal(options.method, undefined, 'status only reads');
+				reads.push(target);
+				if (target === 'https://api.example.test/profile') {
+					assert.equal(options.requireHttp2, true);
+					return { ok: status === 200, res: Response.json(profile, { status }) };
+				}
+				if (target === 'https://api.example.test/me') return { ok: true, res: Response.json({ external_id: 'synthetic' }) };
+				if (target.includes('/benefits')) return { ok: true, res: Response.json({ items: [{ benefit: 'concurrent_streams.4' }] }) };
+				assert.equal(target, 'https://api.example.test/sessions');
+				return { ok: true, res: Response.json({ items: [] }) };
+			};
+			assert.equal(await service.cli(), status === 200);
+			assert(
+				mediaLogs.some(([line]) => String(line).includes(message)),
+				message
+			);
+			assert.equal(
+				mediaLogs.some(([line]) => String(line).includes('Last observed playback wait:')),
+				profile.account_id === 'status-account'
+			);
+			assert.equal(reads[0], 'https://api.example.test/profile');
+			assert.equal(reads.length, status === 200 ? 4 : 1);
+			assert.equal(olderTv.account_id, undefined, 'status must keep the saved sign-in untouched');
+		}
+		service.token = knownOwner;
 		let pendingStart;
 		const started = new Promise((resolve) => {
 			pendingStart = resolve;
@@ -5784,6 +5850,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		refresh_token: 'fixture-older-tv-refresh',
 		expires: new Date(4e12)
 	};
+	const untyped = { ...oldTv, auth_type: undefined, access_token: 'fixture-untyped-access' };
 	const loader = mediaDeps['./modules/module.cfg-loader'];
 	const keys = mediaDeps['./modules/cdm'];
 	const executable = mediaDeps['./modules/module.helper'].default;
@@ -5792,6 +5859,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		token: service.token,
 		bin: service.cfg.bin,
 		domain: endpoints.domain,
+		defaultHeaders: endpoints.api.crunchyDefHeader,
 		load: loader.loadCRSessions,
 		config: loader.cfgDir,
 		play: keys.getKeysWVD,
@@ -5809,6 +5877,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		requiredDubLang: ['jpn']
 	};
 	let failDecrypt = false;
+	let legacyProfileRequests = 0;
 	const readFixtureLicense = async (pssh, url, headers, request, signal) => {
 		assert.equal(request, service.req);
 		const result = await request.getData(url, { method: 'POST', headers, signal, body: JSON.stringify({ pssh }) });
@@ -5817,7 +5886,6 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	};
 	try {
 		endpoints.domain = { cr_www: webOrigin, cr_playback: playOrigin };
-		loader.loadCRSessions = () => ({ sessions: { web: firefox, android: phone, androidtv: oldTv } });
 		service.cfg.bin = { ...original.bin, shaka: '/fixture/shaka-packager' };
 		keys.getKeysWVD = async (...args) => {
 			await original.play(...args);
@@ -5838,15 +5906,19 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			missingLegacy = false,
 			failTransfer = false,
 			olderTv = false,
+			untypedLegacy = false,
 			wrongPlaylistAccount = false,
 			missingProfileAccount = false,
 			rateLimited = false,
 			staticPlay = false
 		} = {}) => {
 			resetGlobal({ failTransferFor: failTransfer ? '0' : undefined });
-			service.token = olderTv ? oldTv : firefox;
+			const activeLegacy = missingProfileAccount ? { ...untyped, access_token: 'fixture-untyped-without-profile-id' } : untyped;
+			loader.loadCRSessions = () => ({ sessions: untypedLegacy ? { legacy: activeLegacy } : { web: firefox, android: phone, androidtv: oldTv } });
+			service.token = untypedLegacy ? activeLegacy : olderTv ? oldTv : firefox;
+			const tvRoute = olderTv || untypedLegacy;
 			const videoOwner = offlineLic ? phone : service.token;
-			const audioOwner = olderTv ? oldTv : phone;
+			const audioOwner = tvRoute ? service.token : phone;
 			const legacyAvailable = !missingLegacy && !wrongPlaylistAccount && !missingProfileAccount;
 			const leases = new Map();
 			const requested = [];
@@ -5859,8 +5931,15 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				async getData(target, options = {}) {
 					const url = new URL(target);
 					const bearer = options.headers?.Authorization;
-					if (target === 'https://api.example.test/profile')
+					if (target === 'https://api.example.test/profile') {
+						if (untypedLegacy) {
+							legacyProfileRequests++;
+							assert.equal(bearer, 'Bearer ' + activeLegacy.access_token);
+							assert.equal(options.headers.Cookie, undefined);
+						}
+						assert.equal(options.requireHttp2, true);
 						return { ok: true, res: Response.json({ username: 'fixture-profile', account_id: missingProfileAccount ? undefined : firefox.account_id }) };
+					}
 					if (target === licenseUrl) {
 						assert.equal(options.method, 'POST');
 						const token = options.headers['x-cr-video-token'];
@@ -5950,10 +6029,10 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					return { ok: true, res: new Response(body) };
 				}
 			};
-			const ok = await service.downloadEpisode(japanese, {
+			const options = {
 				...mediaOptions,
-				vstream: olderTv ? 'androidtv' : 'firefox',
-				astream: olderTv ? 'androidtv' : 'android',
+				vstream: tvRoute ? 'androidtv' : 'firefox',
+				astream: tvRoute ? 'androidtv' : 'android',
 				dubLang: ['jpn'],
 				qall: false,
 				offlineLic,
@@ -5964,7 +6043,13 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				nosubs: false,
 				dlsubs: ['all'],
 				noASSConv: true
-			});
+			};
+			if (untypedLegacy) {
+				const before = legacyProfileRequests;
+				assert.equal(await service.prepareMediaDownload(options), true);
+				assert.equal(legacyProfileRequests, before, 'catalogue preflight does not verify the legacy profile');
+			}
+			const ok = await service.downloadEpisode(japanese, options);
 			assert.deepEqual([...closed].sort(), [...leases.keys()].sort(), 'close only the sessions acquired in this run');
 			if (wrongPlaylistAccount || missingProfileAccount)
 				assert(
@@ -6053,6 +6138,32 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			loader.cfgDir = original.config;
 			fs.rmSync(retryDir, { recursive: true, force: true });
 		}
+		endpoints.api.crunchyDefHeader = { ...original.defaultHeaders, Cookie: 'fixture-unrelated-cookie' };
+		const untypedPreview = await run({ untypedLegacy: true, dryRun: true });
+		assert(
+			untypedPreview.some((row) => row.includes('[Legacy M]')),
+			'untyped legacy gets an independently verified binding'
+		);
+		assert.deepEqual(await run({ untypedLegacy: true }), untypedPreview);
+		assert.equal(legacyProfileRequests, 1, 'preview and download in one instance reuse the same verified bearer and device');
+		assert.equal(untyped.account_id, undefined);
+		for (const options of [{ wrongPlaylistAccount: true }, { missingProfileAccount: true }])
+			assert((await run({ ...options, untypedLegacy: true })).some((row) => row.includes('[Current M]')));
+		assert.equal(legacyProfileRequests, 2, 'a different bearer requires its own profile');
+		const refused = { ...untyped, access_token: 'fixture-profile-refused' };
+		service.token = refused;
+		loader.loadCRSessions = () => ({ sessions: { legacy: refused } });
+		let refusedReads = 0;
+		service.req.getData = async (target, options) => {
+			refusedReads++;
+			assert.equal(target, 'https://api.example.test/profile');
+			assert.equal(options.headers.Authorization, 'Bearer ' + refused.access_token);
+			assert.equal(options.headers.Cookie, undefined);
+			return { ok: false, res: new Response(null, { status: 429 }) };
+		};
+		assert.equal(await service.downloadEpisode(japanese, { ...mediaOptions, vstream: 'androidtv', astream: 'androidtv', dubLang: ['jpn'], dryRun: true }), false);
+		assert.equal(refusedReads, 1, 'a legacy profile refusal stops before playback and is not retried');
+		endpoints.api.crunchyDefHeader = original.defaultHeaders;
 		const olderPreview = await run({ olderTv: true, dryRun: true });
 		assert(olderPreview.some((row) => row.includes('[Legacy M]')));
 		assert.deepEqual(await run({ olderTv: true }), olderPreview);
@@ -6111,6 +6222,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		await run({ offlineLic: true });
 		assert.equal(decrypterCalls.length, 1);
 	} finally {
+		endpoints.api.crunchyDefHeader = original.defaultHeaders;
 		endpoints.domain = original.domain;
 		loader.loadCRSessions = original.load;
 		keys.getKeysWVD = original.play;

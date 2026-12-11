@@ -457,6 +457,7 @@ export default class Crunchy implements ServiceClass {
 	private req: reqModule.Req;
 	private refreshInFlight?: Promise<RefreshOutcome>;
 	private signedCms?: Record<string, string>;
+	private verifiedLegacyAccount?: { accessToken: string; deviceId?: string; accountId: string };
 	private experimentalNoticeShown = false;
 	private temporarySignIn = false;
 
@@ -736,11 +737,17 @@ export default class Crunchy implements ServiceClass {
 			return false;
 		}
 		const directory = this.rateLimitDirectory();
-		const owner = sessionAccountId(this.token.account_id);
-		const saved = new Map(crunchyRateScopes.map((scope) => [scope, readRateLimit(directory, owner, { provider: 'cr', scope })]));
+		const original = this.token;
+		const owner = sessionAccountId(original.account_id);
+		const loadSaved = (identity: string | undefined) => new Map(crunchyRateScopes.map((scope) => [scope, readRateLimit(directory, identity, { provider: 'cr', scope })]));
+		let saved = loadSaved(owner);
 		const showSaved = (identity: string | undefined) => {
 			for (const [scope, record] of saved) {
 				if (record) console.info(`Last ${scope} HTTP 429: ${new Date(record.observed).toLocaleString()} (local), ${savedRateWait(record) ?? 'Retry-After unknown'}.`);
+			}
+			if (!identity) {
+				console.info('Playback wait history is unavailable because the active account could not be verified.');
+				return;
 			}
 			const record = readPlaybackWait(directory, accountBinding(identity));
 			if (record) {
@@ -759,19 +766,20 @@ export default class Crunchy implements ServiceClass {
 				const latest = readRateLimit(directory, owner, { provider: 'cr', scope });
 				if (latest && (latest.observed !== prior.observed || latest.retryAt !== prior.retryAt)) saved.delete(scope);
 			}
-			showSaved(owner);
+			// A refresh can install a confirmed session before CMS authorization fails.
+			const current = this.token;
+			const deviceId = original.device_id;
+			const sameDevice = typeof deviceId === 'string' && !!deviceId.trim() && current.device_id === deviceId;
+			const renewedOwner = !owner && sameDevice && crunchySessionSlot(current) === crunchySessionSlot(original) ? sessionAccountId(current.account_id) : undefined;
+			if (renewedOwner) saved = loadSaved(renewedOwner);
+			showSaved(renewedOwner ?? owner);
 			return false;
 		}
-		const account = sessionAccountId(this.token.account_id);
-		if (owner !== account) {
-			for (const scope of crunchyRateScopes) saved.set(scope, readRateLimit(directory, account, { provider: 'cr', scope }));
-		}
-		const headers: FetchParams = {
-			headers: {
-				Authorization: `Bearer ${this.token.access_token}`,
-				...this.deviceHeaders()
-			}
-		};
+		const session = this.token;
+		let account = sessionAccountId(session.account_id);
+		if (owner !== account) saved = loadSaved(account);
+		const headers: Record<string, string> = { ...this.deviceHeaders(), Authorization: `Bearer ${session.access_token}` };
+		if (!account) delete headers.Cookie;
 		const controller = new AbortController();
 		const onSignal = () => controller.abort();
 		const cli = process.env.isGUI !== 'true';
@@ -793,6 +801,18 @@ export default class Crunchy implements ServiceClass {
 		try {
 			await boundedRequest(
 				async (signal) => {
+					if (!account) {
+						const profile = await this.playbackAccountStatus(session, signal);
+						if (signal.aborted) throw new Error('status cancelled');
+						if (profile.rateLimited) {
+							failed = true;
+							return;
+						}
+						if (profile.accountId) {
+							account = profile.accountId;
+							saved = loadSaved(account);
+						}
+					}
 					const get = async (name: Stage['name'], url: string): Promise<any> => {
 						if (signal.aborted) throw new Error('status cancelled');
 						const stage: Stage = { name };
@@ -809,7 +829,7 @@ export default class Crunchy implements ServiceClass {
 						stages.push(stage);
 						try {
 							const response = await this.req.getData(url, {
-								...headers,
+								headers,
 								signal,
 								quietErrors: true,
 								quietDebug: true,
@@ -1458,6 +1478,12 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
+	private playbackAccountStatus(session: CrunchySession, signal?: AbortSignal): Promise<SavedAuthStatus> {
+		const headers = { ...this.sessionHeaders(session) };
+		delete headers.Cookie;
+		return this.savedAuthStatus(session, signal, false, headers);
+	}
+
 	private async verifySavedAuth(
 		slot: PlaybackSlot,
 		session: CrunchySession | undefined,
@@ -1597,11 +1623,23 @@ export default class Crunchy implements ServiceClass {
 		return { session };
 	}
 
-	private async checkPlaybackSession(slot: PlaybackSlot, selected = this.lookupPlaybackSession(slot)): Promise<PlaybackSessionCheck> {
+	private async checkPlaybackSession(slot: PlaybackSlot, selected = this.lookupPlaybackSession(slot), verifyLegacyAccount = false): Promise<PlaybackSessionCheck> {
 		if (!('session' in selected)) return selected;
 		const { session } = selected;
 		if (crunchySessionSlot(session) === 'legacy') {
-			return typeof session.access_token === 'string' && session.access_token.trim() ? { session } : { failure: 'invalid' };
+			const accessToken = session.access_token;
+			const deviceId = session.device_id;
+			if (typeof accessToken !== 'string' || !accessToken.trim()) return { failure: 'invalid' };
+			const refreshToken = session.refresh_token;
+			if (!verifyLegacyAccount || sessionAccountId(session.account_id) || typeof refreshToken !== 'string' || !refreshToken.trim() || !this.sessionIsCurrent(session))
+				return { session };
+			const cached = this.verifiedLegacyAccount;
+			if (cached?.accessToken === accessToken && cached.deviceId === deviceId) return { session, verifiedAccountId: cached.accountId };
+			const profile = await this.playbackAccountStatus(session);
+			if (profile.rateLimited) return { failure: 'unavailable' };
+			if (session.access_token !== accessToken || session.device_id !== deviceId) return { session };
+			if (profile.accountId) this.verifiedLegacyAccount = { accessToken, deviceId, accountId: profile.accountId };
+			return { session, verifiedAccountId: profile.accountId };
 		}
 		const access = await this.verifySavedAuth(slot, session);
 		if (access.session) return { session: access.session, verifiedAccountId: access.accountId };
@@ -1693,7 +1731,7 @@ export default class Crunchy implements ServiceClass {
 		return `${auth.origin}${auth.prefix}/v1/token/${contentId}/${encodeURIComponent(token)}`;
 	}
 
-	private async resolvePlaybackRouting(options: PlaybackSelection): Promise<PlaybackRouting | undefined> {
+	private async resolvePlaybackRouting(options: PlaybackSelection, verifyLegacyAccount = !options.novids && options.hslang === 'none'): Promise<PlaybackRouting | undefined> {
 		if (options.offlineLic && !(this.commandRecovery?.experimentalNoticeShown || this.experimentalNoticeShown)) {
 			console.info('Experimental Crunchyroll pipeline enabled. Both tracks use the saved Android phone login. --vstream, --astream and --cstream are overridden.');
 			this.experimentalNoticeShown = true;
@@ -1734,7 +1772,7 @@ export default class Crunchy implements ServiceClass {
 				return;
 			}
 		}
-		const videoCheck = await this.checkPlaybackSession(videoSlot, selectedVideo);
+		const videoCheck = await this.checkPlaybackSession(videoSlot, selectedVideo, verifyLegacyAccount);
 		if ('clientSettingsNotice' in videoCheck) {
 			reportPlaybackAuthError(videoCheck.clientSettingsNotice);
 			return;
@@ -1743,7 +1781,7 @@ export default class Crunchy implements ServiceClass {
 			playbackAuthError('Video', videoEndpoint, videoCheck.failure);
 			return;
 		}
-		const audioCheck = videoSlot === audioSlot ? videoCheck : await this.checkPlaybackSession(audioSlot, selectedAudio);
+		const audioCheck = videoSlot === audioSlot ? videoCheck : await this.checkPlaybackSession(audioSlot, selectedAudio, false);
 		if ('clientSettingsNotice' in audioCheck) {
 			reportPlaybackAuthError(audioCheck.clientSettingsNotice);
 			return;
@@ -1977,7 +2015,8 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	private async prepareMediaDownload(options: PlaybackSelection): Promise<boolean> {
-		const routing = await this.resolvePlaybackRouting(options);
+		// Verify the legacy account during playback, using the credential that survives preflight refresh.
+		const routing = await this.resolvePlaybackRouting(options, false);
 		if (!routing) return false;
 		const selected = routing.video.session;
 		if (
