@@ -940,16 +940,18 @@ export default class Crunchy implements ServiceClass {
 			if (!(await this.refreshToken())) return false;
 			await this.doSearch({ ...argv, search: argv.search as string });
 		} else if (argv.series && argv.series.match(/^[0-9A-Z]{9,}$/)) {
-			if (!(await (argv.e || argv.all || argv.but ? this.prepareMediaDownload(argv) : this.refreshToken()))) return false;
+			const selectingEpisodes = argv.e || argv.all || argv.but;
+			if (!(await (selectingEpisodes ? this.prepareMediaDownload(argv) : this.refreshToken()))) return false;
 			await this.logSeriesById(argv.series as string);
 			const selected = await this.downloadFromSeriesID(argv.series, { ...argv });
-			if (!selected.isOk) return false;
-			if (selected.isOk) {
-				for (const select of selected.value) {
-					if (!(await this.downloadEpisode(select, { ...argv, skipsubs: false, queueRecovery: this.commandRecovery }, true))) {
-						console.error(`Unable to download selected episode ${select.episodeNumber}`);
-						return false;
-					}
+			if (!selected.isOk) {
+				if (selectingEpisodes) console.error(selected.reason.message);
+				return false;
+			}
+			for (const select of selected.value) {
+				if (!(await this.downloadEpisode(select, { ...argv, skipsubs: false, queueRecovery: this.commandRecovery }, true))) {
+					console.error(`Unable to download selected episode ${select.episodeNumber}`);
+					return false;
 				}
 			}
 			return true;
@@ -6691,7 +6693,12 @@ export default class Crunchy implements ServiceClass {
 			);
 		}
 		const value = Object.values(selected);
-		if (!value.length) return { isOk: false, reason: new Error('No episodes selected.') };
+		if (!value.length) {
+			let message = 'No episodes matched the selection.';
+			if (!Object.keys(episodes).length) message = 'No episodes were available for this Crunchyroll series.';
+			else if (data.absolute) message += ' With --absolute, AniDL uses Crunchyroll’s episode numbers. Omit --absolute to use AniDL’s series-wide index.';
+			return { isOk: false, reason: new Error(message) };
+		}
 		return { isOk: true, value };
 	}
 

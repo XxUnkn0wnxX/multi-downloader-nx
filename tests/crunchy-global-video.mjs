@@ -3536,6 +3536,52 @@ resetGlobal();
 assert.equal(await service.downloadEpisode(legacySelection.value[0], { ...mediaOptions, novids: true, dryRun: true }), true, 'legacy null versions pass selection preflight');
 service.listSeriesID = async () => ({ data: seriesEpisodes([episode('JA', 1)], [languageItems[1]]) });
 assert.equal((await selectSeries(['jpn'], { e: '99' })).isOk, false, 'empty episode selection fails');
+{
+	const original = {
+		args: cliArgs,
+		prepareMediaDownload: service.prepareMediaDownload,
+		logSeriesById: service.logSeriesById,
+		downloadEpisode: service.downloadEpisode
+	};
+	const episodes = { E25: { items: [episode('JA', 1)], langs: [languageItems[1]] } };
+	const selected = [];
+	service.prepareMediaDownload = async () => true;
+	service.logSeriesById = async () => {};
+	service.downloadEpisode = async (selection, options) => {
+		assert.equal(options.dryRun, true);
+		selected.push(selection.episodeNumber);
+		return true;
+	};
+	try {
+		const options = { ...mediaOptions, series: 'SERIES001', dubLang: ['jpn'], dryRun: true, debug: false };
+		for (const { e, absolute, catalogue, diagnostic } of [
+			{ e: '25', absolute: true, catalogue: episodes, diagnostic: 'Omit --absolute to use AniDL’s series-wide index.' },
+			{ e: '99', absolute: false, catalogue: episodes, diagnostic: 'No episodes matched the selection.' },
+			{ e: '25', absolute: true, catalogue: {}, diagnostic: 'No episodes were available for this Crunchyroll series.' }
+		]) {
+			resetGlobal();
+			service.listSeriesID = async () => ({ data: catalogue });
+			cliArgs = { ...options, e, absolute };
+			assert.equal(await service.cli(), false);
+			assert(
+				mediaLogs.some(([line]) => String(line).includes(diagnostic)),
+				diagnostic
+			);
+			assert.deepEqual(selected, []);
+			assert.equal(mediaRequests.length + licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
+		}
+		resetGlobal();
+		service.listSeriesID = async () => ({ data: episodes });
+		cliArgs = { ...options, e: '25', absolute: false };
+		assert.equal(await service.cli(), true);
+		assert.deepEqual(selected, ['25']);
+	} finally {
+		cliArgs = original.args;
+		service.prepareMediaDownload = original.prepareMediaDownload;
+		service.logSeriesById = original.logSeriesById;
+		service.downloadEpisode = original.downloadEpisode;
+	}
+}
 delete service.listSeriesID;
 resetGlobal();
 assert.equal(await service.downloadEpisode(missingSelectedEnglish, { ...mediaOptions, noaudio: true, qall: false }), true);
