@@ -7,6 +7,8 @@ import { MPDParsed, parse } from './module.transform-mpd';
 import { VIDEO_SELECTION_DEFAULTS } from './module.crunchy-video-catalog';
 
 type Family = 'Current' | 'Legacy 0' | 'Legacy 1';
+type LegacyManifestCandidate = { family: Exclude<Family, 'Current'>; url: string };
+export type LegacyPlaybackManifest = { url: string; playlistOrigin: string; playbackOrigin: string; contentId: string; assetId: string; accountId?: string };
 type Video = MPDParsed[string]['video'][number];
 export type Quality = Video & { family: Family; server: string; resolutionText: string };
 
@@ -129,23 +131,58 @@ export function parseHlsTransferPlaylist(body: string, playlistUrl: string): Man
 	return manifest;
 }
 
-export function legacyUrls(url: string): string[] {
-	const match = /^(https?:\/\/[^/?#]+)([^?#]*)([?#][\s\S]*)?$/.exec(url);
+function staticPlaybackManifest(url: string, playback?: LegacyPlaybackManifest): string | undefined {
+	if (playback?.url !== url || !URL.canParse(url)) return;
+	const playlist = new URL(url);
+	if (
+		playlist.protocol !== 'https:' ||
+		playlist.origin !== playback.playlistOrigin ||
+		playlist.username ||
+		playlist.password ||
+		playlist.hash ||
+		!/^\/playlist\/v1\/manifest\/[^./]+\.[^./]+\.[^./]+\/dash\/manifest\.mpd$/.test(playlist.pathname) ||
+		playlist.searchParams.has('downloadGuid') ||
+		!/^[A-Za-z0-9_-]+$/.test(playback.contentId) ||
+		typeof playback.assetId !== 'string' ||
+		!/^[A-Za-z0-9_-]+$/.test(playback.assetId)
+	)
+		return;
+
+	const guids = playlist.searchParams.getAll('playbackGuid');
+	const accounts = playlist.searchParams.getAll('accountid');
+	if (guids.length !== 1 || !guids[0].trim() || accounts.length !== 1 || !accounts[0] || accounts[0] !== playback.accountId) return;
+
+	// The playback service can serve the static families with the active play session's query.
+	const manifest = new URL(`/v2/manifest/${playback.contentId}/static/majin/${playback.assetId}/clean/cenc/dash/manifest.mpd`, playback.playbackOrigin);
+	manifest.searchParams.set('playbackGuid', guids[0]);
+	manifest.searchParams.set('accountid', accounts[0]);
+	return manifest.href;
+}
+
+export function legacyManifestCandidates(url: string, playback?: LegacyPlaybackManifest): LegacyManifestCandidate[] {
+	const match = /^(https?:\/\/[^/?#]+)([^?#]*)([?#][\s\S]*)?$/.exec(staticPlaybackManifest(url, playback) ?? url);
 	if (!match) return [];
 	const clean = /^(.*\/static\/)(?:majin\/)?([^/]+)\/(?:\d+\/)?clean\/(?:cenc\/)?dash\/(.*)$/.exec(match[2]);
 	if (!clean) return [];
-	return [...new Set([0, 1].map((n) => `${match[1]}${clean[1]}${clean[2]}/${n}/clean/dash/${clean[3]}${match[3] || ''}`).filter((candidate) => candidate !== url))];
+	return (['Legacy 0', 'Legacy 1'] as const)
+		.map((family, index) => ({ family, url: `${match[1]}${clean[1]}${clean[2]}/${index}/clean/dash/${clean[3]}${match[3] || ''}` }))
+		.filter((candidate) => candidate.url !== url);
 }
 
-export async function optionalManifests(req: Req, url: string, headers: FetchParams, language: LanguageItem, debug: boolean): Promise<{ family: Family; playlists: MPDParsed }[]> {
-	const urls = legacyUrls(url);
+export async function optionalManifests(
+	req: Req,
+	currentUrl: string,
+	headers: (url: string) => FetchParams,
+	language: LanguageItem,
+	debug: boolean,
+	playback?: LegacyPlaybackManifest
+): Promise<{ family: Family; playlists: MPDParsed }[]> {
 	const results = await Promise.all(
-		urls.map(async (candidate) => {
-			const family: Family = /\/0\/clean\/dash\//.test(candidate.split(/[?#]/, 1)[0]) ? 'Legacy 0' : 'Legacy 1';
+		legacyManifestCandidates(currentUrl, playback).map(async ({ family, url }) => {
 			const controller = new AbortController();
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
-				if (debug) console.debug(`[DEBUG] ${family} manifest request: ${candidate}`);
+				if (debug) console.debug(`[DEBUG] ${family} manifest request: ${url}`);
 				const timeout = new Promise<never>((_, reject) => {
 					timer = setTimeout(() => {
 						controller.abort();
@@ -153,7 +190,7 @@ export async function optionalManifests(req: Req, url: string, headers: FetchPar
 					}, VIDEO_SELECTION_DEFAULTS.requestTimeoutMs);
 				});
 				const work = (async () => {
-					const response = await req.getData(candidate, { ...headers, quietErrors: true, signal: controller.signal });
+					const response = await req.getData(url, { ...headers(url), quietErrors: true, signal: controller.signal });
 					if (debug) console.debug(`[DEBUG] ${family} manifest status: ${response.res?.status ?? response.error?.res?.status ?? 'request failed'}`);
 					if (!response.ok || !response.res) throw new Error('request failed');
 					const body = await response.res.text();
@@ -162,7 +199,8 @@ export async function optionalManifests(req: Req, url: string, headers: FetchPar
 					};
 					const doc = new DOMParser({ errorHandler: { warning: fail, error: fail, fatalError: fail } }).parseFromString(body, 'application/xml');
 					if (doc.documentElement?.localName !== 'MPD') throw new Error('not an MPD');
-					const playlists = await parse(body, language, candidate.match(/.*\.urlset\//)?.[0], {
+					const playlists = await parse(body, language, url.match(/.*\.urlset\//)?.[0], {
+						manifestUrl: url,
 						videoOnly: true,
 						noNetwork: true,
 						onSkipped: (reason) => {

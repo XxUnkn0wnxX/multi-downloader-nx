@@ -56,7 +56,8 @@ import {
 	dashAudioQualities,
 	formatDashAudioQualities,
 	formatHlsAudio,
-	legacyUrls,
+	legacyManifestCandidates,
+	type LegacyPlaybackManifest,
 	optionalManifests,
 	parseHlsTransferPlaylist,
 	selectHlsAudio,
@@ -1653,6 +1654,18 @@ export default class Crunchy implements ServiceClass {
 		const queue = auth.prefix ? 'false' : auth.slot === 'legacy' && audio ? '1' : '0';
 		const route = endpoint === 'web' ? 'web/' + savedWebAuthProfile(auth.session).browser : audio ? CrunchyAudioPlayStreams[endpoint] : CrunchyVideoPlayStreams[endpoint];
 		return `${auth.origin}${auth.prefix}/v3/${contentId}/${route}/play?queue=${queue}`;
+	}
+
+	private legacyPlaybackManifest(owner: PlaybackAuth, contentId: string, stream: CrunchyPlayStream): LegacyPlaybackManifest | undefined {
+		if (owner.origin !== domain.cr_playback || owner.prefix) return;
+		return {
+			url: stream.url,
+			playlistOrigin: domain.cr_www,
+			playbackOrigin: owner.origin,
+			contentId,
+			assetId: stream.assetId,
+			accountId: owner.session.account_id
+		};
 	}
 
 	private playbackTokenURL(auth: PlaybackAuth, contentId: string | undefined, token: string): string {
@@ -3681,7 +3694,7 @@ export default class Crunchy implements ServiceClass {
 								}
 								const stream = (await response.res.json()) as CrunchyPlayStream;
 								if (videoDashRoute && options.dryRun) playbackMetadata = { ...stream, token: '' };
-								return { token: stream.token, url: stream.url };
+								return { token: stream.token, url: stream.url, legacyPlayback: this.legacyPlaybackManifest(route.video, source.guid, stream) };
 							},
 							prepareDownload:
 								!route.offline && route.video.slot === 'legacy' && (options.vstream === 'android' || options.vstream === 'androidtab')
@@ -5058,11 +5071,11 @@ export default class Crunchy implements ServiceClass {
 
 			mediaSelection: if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(options.novids && options.noaudio)) {
 				let videoUrl = vcurStream.url as string;
+				const legacyPlayback = videoStream ? this.legacyPlaybackManifest(videoAuth, currentVersion?.guid ?? currentMediaId, videoStream) : undefined;
 				let legacyUnavailable = false;
 				if (globalPass?.kind === 'video' && globalPass.selected.family !== 'Current') {
-					const wanted = globalPass.selected.family === 'Legacy 0' ? 0 : 1;
-					const legacy = legacyUrls(videoUrl).find((candidate) => new RegExp(`/${wanted}/clean/dash/`).test(candidate.split(/[?#]/, 1)[0]));
-					if (legacy) videoUrl = legacy;
+					const legacy = legacyManifestCandidates(videoUrl, legacyPlayback).find((candidate) => candidate.family === globalPass.selected.family);
+					if (legacy) videoUrl = legacy.url;
 					else if (!routing.offline && videoDashRoute) legacyUnavailable = true;
 					else { globalPass.selectionLost = true; return undefined; }
 				}
@@ -5352,7 +5365,14 @@ export default class Crunchy implements ServiceClass {
 						const dashAudio = dashAudioQualities(astreamPlaylists, options.x, globalPass ? 0 : options.q);
 						const { audios, selected: chosenAudioQuality } = dashAudio;
 						const extra = !globalPass && !options.novids && vcurStream.hardsub_lang === '-' && !(dlVideoOnce && options.dlVideoOnce)
-							? await optionalManifests(this.req, vcurStream.url, this.manifestHeaders(vcurStream.url, videoAuth), langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || ''), this.debug || !!this.req.argv?.debug) : [];
+							? await optionalManifests(
+								this.req,
+								vcurStream.url,
+								(url) => this.manifestHeaders(url, videoAuth),
+								langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || ''),
+								this.debug || !!this.req.argv?.debug,
+								legacyPlayback
+							) : [];
 						const videos = videoQualities(vstreamPlaylists, extra, globalPass ? 1 : options.x, this.debug || !!this.req.argv?.debug, vcurStream.audio_lang);
 
 						let chosenVideoQuality = globalPass || options.q === 0 ? videos.length : options.q;

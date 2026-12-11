@@ -251,24 +251,69 @@ logs.length = 0;
 heads.length = 0;
 headResult = { ok: true, res: { headers: { get: () => '150' } } };
 
+const legacyUrls = (url) => Array.from(helper.legacyManifestCandidates(url), (candidate) => candidate.url);
 const url = 'https://example.test/static/majin/7/clean/cenc/dash/movie.mpd?x=%2f&x=+&sig=a%3Db';
-assert.deepEqual(
-	[...helper.legacyUrls(url)],
-	['https://example.test/static/7/0/clean/dash/movie.mpd?x=%2f&x=+&sig=a%3Db', 'https://example.test/static/7/1/clean/dash/movie.mpd?x=%2f&x=+&sig=a%3Db']
-);
+assert.deepEqual(legacyUrls(url), [
+	'https://example.test/static/7/0/clean/dash/movie.mpd?x=%2f&x=+&sig=a%3Db',
+	'https://example.test/static/7/1/clean/dash/movie.mpd?x=%2f&x=+&sig=a%3Db'
+]);
 const realShape = 'https://example.test/v2/manifest/GE00384054ENUS/static/majin/e00384054a00384700enus/clean/cenc/dash/manifest.mpd?x=%2f&x=+&sig=a%3Db';
+assert.deepEqual(legacyUrls(realShape), [
+	'https://example.test/v2/manifest/GE00384054ENUS/static/e00384054a00384700enus/0/clean/dash/manifest.mpd?x=%2f&x=+&sig=a%3Db',
+	'https://example.test/v2/manifest/GE00384054ENUS/static/e00384054a00384700enus/1/clean/dash/manifest.mpd?x=%2f&x=+&sig=a%3Db'
+]);
+assert.deepEqual(legacyUrls('https://example.test/v2/static/123456/0/clean/dash/manifest.mpd?sig=%2B'), [
+	'https://example.test/v2/static/123456/1/clean/dash/manifest.mpd?sig=%2B'
+]);
+assert.deepEqual(legacyUrls('https://example.test/hardsub/en/movie.mpd?clean/dash/'), []);
+const signedPlaylist = 'https://www.example.test/playlist/v1/manifest/header.payload.signature/dash/manifest.mpd?playbackGuid=lease%2B1&accountid=owner&extra=private';
+const signedPlayback = {
+	url: signedPlaylist,
+	playlistOrigin: 'https://www.example.test',
+	playbackOrigin: 'https://play.example.test',
+	contentId: 'EPISODE',
+	assetId: 'asset1',
+	accountId: 'owner'
+};
+const signedCandidates = Array.from(helper.legacyManifestCandidates(signedPlaylist, signedPlayback), ({ family, url }) => ({ family, url }));
 assert.deepEqual(
-	[...helper.legacyUrls(realShape)],
-	[
-		'https://example.test/v2/manifest/GE00384054ENUS/static/e00384054a00384700enus/0/clean/dash/manifest.mpd?x=%2f&x=+&sig=a%3Db',
-		'https://example.test/v2/manifest/GE00384054ENUS/static/e00384054a00384700enus/1/clean/dash/manifest.mpd?x=%2f&x=+&sig=a%3Db'
-	]
+	signedCandidates,
+	[0, 1].map((index) => ({
+		family: `Legacy ${index}`,
+		url: `https://play.example.test/v2/manifest/EPISODE/static/asset1/${index}/clean/dash/manifest.mpd?playbackGuid=lease%2B1&accountid=owner`
+	}))
 );
-assert.deepEqual(
-	[...helper.legacyUrls('https://example.test/v2/static/123456/0/clean/dash/manifest.mpd?sig=%2B')],
-	['https://example.test/v2/static/123456/1/clean/dash/manifest.mpd?sig=%2B']
+for (const rejected of [
+	signedPlaylist.replace('https://www.', 'https://other.'),
+	signedPlaylist.replace('/dash/manifest.mpd', '/hls/manifest.m3u8'),
+	signedPlaylist.replace('playbackGuid=lease%2B1', 'downloadGuid=lease%2B1'),
+	signedPlaylist.replace('accountid=owner', 'accountid=other'),
+	signedPlaylist + '&playbackGuid=other',
+	signedPlaylist + '&accountid=owner',
+	signedPlaylist + '&downloadGuid=other'
+])
+	assert.equal(helper.legacyManifestCandidates(rejected, { ...signedPlayback, url: rejected }).length, 0, rejected);
+assert.equal(helper.legacyManifestCandidates(signedPlaylist.replace('lease%2B1', 'new-lease'), signedPlayback).length, 0, 'only the original lease can supply context');
+assert.equal(helper.legacyManifestCandidates(signedPlaylist, { ...signedPlayback, assetId: undefined }).length, 0);
+assert.equal(helper.legacyManifestCandidates(signedPlaylist, { ...signedPlayback, contentId: '../other' }).length, 0);
+const signedExtras = await helper.optionalManifests(
+	{
+		async getData(url, options) {
+			assert.equal(options.headers['X-Synthetic-Manifest'], url);
+			return { ok: true, res: { status: 200, text: async () => manifest('relative').replace('https://cdn.example.test/relative/', 'media/') } };
+		}
+	},
+	signedPlaylist,
+	(url) => ({ headers: { 'X-Synthetic-Manifest': url } }),
+	{ code: 'en' },
+	false,
+	signedPlayback
 );
-assert.deepEqual([...helper.legacyUrls('https://example.test/hardsub/en/movie.mpd?clean/dash/')], []);
+assert.equal(signedExtras.length, 2);
+assert.equal(
+	signedExtras[0].playlists['play.example.test'].video[0].segments[0].map.uri,
+	'https://play.example.test/v2/manifest/EPISODE/static/asset1/0/clean/dash/media/init.mp4'
+);
 const current = await mpd.parse(manifest('current'), undefined, undefined, { videoOnly: true });
 const calls = [];
 const req = {
@@ -277,7 +322,7 @@ const req = {
 		return { ok: true, res: { status: 200, text: async () => manifest(candidate.includes('/0/') ? 'zero' : 'one', 9000000) } };
 	}
 };
-const extra = await helper.optionalManifests(req, url, {}, { code: 'en' }, false);
+const extra = await helper.optionalManifests(req, url, () => ({}), { code: 'en' }, false);
 assert.equal(calls.length, 2);
 assert(calls.every(([, options]) => options.quietErrors && options.signal));
 const qualities = helper.videoQualities(current, extra, 1);
@@ -307,13 +352,16 @@ for (const response of [
 	{ ok: true, res: { status: 200, text: async () => '<MPD><bad></MPD>' } },
 	{ ok: true, res: { status: 200, text: async () => '<MPD />' } }
 ]) {
-	assert.equal((await helper.optionalManifests({ getData: async () => response }, url, {}, { code: 'en' }, false)).length, 0);
+	assert.equal((await helper.optionalManifests({ getData: async () => response }, url, () => ({}), { code: 'en' }, false)).length, 0);
 }
 assert.equal(logs.length, 0);
-await helper.optionalManifests({ getData: async () => ({ ok: false, res: { status: 403 } }) }, url, {}, { code: 'en' }, true);
+await helper.optionalManifests({ getData: async () => ({ ok: false, res: { status: 403 } }) }, url, () => ({}), { code: 'en' }, true);
 assert(logs.some((args) => String(args[0]).includes('403')));
 const sidx = `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S"><BaseURL>https://cdn.example.test/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><Representation id="v" bandwidth="8000000" width="1920" height="1080"><BaseURL>video.mp4</BaseURL><SegmentBase indexRange="100-200"><Initialization range="0-99"/></SegmentBase></Representation></AdaptationSet></Period></MPD>`;
-assert.equal((await helper.optionalManifests({ getData: async () => ({ ok: true, res: { status: 200, text: async () => sidx } }) }, url, {}, { code: 'en' }, false)).length, 0);
+assert.equal(
+	(await helper.optionalManifests({ getData: async () => ({ ok: true, res: { status: 200, text: async () => sidx } }) }, url, () => ({}), { code: 'en' }, false)).length,
+	0
+);
 
 const timedHelper = compile(
 	'modules/module.crunchy-manifests.ts',
@@ -329,7 +377,7 @@ const expired = await timedHelper.optionalManifests(
 		}
 	},
 	url,
-	{},
+	() => ({}),
 	{ code: 'en' },
 	false
 );
@@ -608,7 +656,6 @@ const deps = {
 	'm3u8-parser': require('m3u8-parser'),
 	'./modules/module.crunchy-manifests': {
 		...helper,
-		legacyUrls: helper.legacyUrls,
 		optionalManifests: async (_req, _url, _headers, _lang, debug) => (
 			optionalUrls.push(_url),
 			optionalCalls++,

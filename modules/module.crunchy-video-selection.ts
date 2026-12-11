@@ -2,7 +2,7 @@ import { console } from './log';
 import { DiscoveryClock, DiscoveryScheduler } from './module.crunchy-discovery-scheduler';
 import { PlaybackRecoveryBudget, PlaybackRefusal } from './module.crunchy-playback-recovery';
 import { FetchParams, Req } from './module.fetch';
-import { legacyUrls } from './module.crunchy-manifests';
+import { legacyManifestCandidates, type LegacyPlaybackManifest } from './module.crunchy-manifests';
 import { CatalogVideo, inspectVideoManifest, rankVideoCandidates, timingCompatible, VideoFamily, VideoSource, VIDEO_SELECTION_DEFAULTS } from './module.crunchy-video-catalog';
 
 async function requestWithTimeout<T>(
@@ -114,7 +114,7 @@ export async function readLimitedManifest(response: Response): Promise<string> {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
-export type PlaybackLease = { token: string; url: string };
+export type PlaybackLease = { token: string; url: string; legacyPlayback?: LegacyPlaybackManifest };
 type ProbeInput = {
 	req: Req;
 	headers: FetchParams;
@@ -252,8 +252,7 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 				input.onAcquired?.();
 				if (downloadUrl && input.resolve) lease = { ...lease, url: input.resolve(source, lease, downloadUrl) };
 				if (!input.acceptCurrentManifest && !/\.mpd(?:[?#]|$)/i.test(lease.url)) throw new Error('unsupported playback manifest');
-				const candidates: { family: VideoFamily; url: string }[] = [{ family: 'Current', url: lease.url }];
-				for (const url of legacyUrls(lease.url)) candidates.push({ family: /\/0\/clean\/dash\//.test(url.split(/[?#]/, 1)[0]) ? 'Legacy 0' : 'Legacy 1', url });
+				const candidates: { family: VideoFamily; url: string }[] = [{ family: 'Current', url: lease.url }, ...legacyManifestCandidates(lease.url, lease.legacyPlayback)];
 				for (const candidate of candidates) {
 					try {
 						if (input.debug) console.debug(`[DEBUG] ${debugSource} ${candidate.family} manifest request: ${candidate.url}`);

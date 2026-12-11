@@ -5756,4 +5756,254 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		mediaDeps['./modules/module.cfg-loader'].loadCRSessions = previous.loader;
 	}
 }
+{
+	const endpoints = mediaDeps['./modules/module.api-urls'];
+	const webOrigin = 'https://playlist.example.test';
+	const playOrigin = 'https://playback.example.test';
+	const firefox = {
+		auth_type: 'web',
+		account_id: 'fixture-account',
+		device_id: 'fixture-firefox',
+		access_token: 'fixture-firefox-access',
+		refresh_token: 'fixture-firefox-refresh',
+		web_auth_profile: mediaDeps['./modules/module.crunchy-phone-auth'].webAuthProfile('firefox'),
+		expires: new Date(4e12)
+	};
+	const phone = {
+		...firefox,
+		auth_type: 'android',
+		device_id: 'fixture-phone',
+		device_user_agent: 'FixtureAndroid/1',
+		access_token: 'fixture-phone-access'
+	};
+	const loader = mediaDeps['./modules/module.cfg-loader'];
+	const keys = mediaDeps['./modules/cdm'];
+	const executable = mediaDeps['./modules/module.helper'].default;
+	const original = {
+		req: service.req,
+		token: service.token,
+		bin: service.cfg.bin,
+		domain: endpoints.domain,
+		load: loader.loadCRSessions,
+		play: keys.getKeysWVD,
+		offline: keys.getOfflineKeysWVD,
+		exec: executable.exec
+	};
+	const legacyPssh = Buffer.from('fixture-legacy-video-pssh').toString('base64');
+	const legacyKey = '00112233445566778899aabbccddeeff';
+	const currentKey = 'ffeeddccbbaa99887766554433221100';
+	const keyFor = (pssh) => [{ kid: 'synthetic', key: pssh === legacyPssh ? legacyKey : currentKey }];
+	const subtitleUrl = 'https://subtitle.example.test/issue4-jpn.vtt';
+	const japanese = {
+		...mediaData,
+		data: [{ ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1], versions: [versions[1]] }],
+		requiredDubLang: ['jpn']
+	};
+	let failDecrypt = false;
+	const readFixtureLicense = async (pssh, url, headers, request, signal) => {
+		assert.equal(request, service.req);
+		const result = await request.getData(url, { method: 'POST', headers, signal, body: JSON.stringify({ pssh }) });
+		assert.equal(result.ok, true);
+		return (await result.res.json()).keys;
+	};
+	try {
+		endpoints.domain = { cr_www: webOrigin, cr_playback: playOrigin };
+		loader.loadCRSessions = () => ({ sessions: { web: firefox, android: phone } });
+		service.token = firefox;
+		service.cfg.bin = { ...original.bin, shaka: '/fixture/shaka-packager' };
+		keys.getKeysWVD = async (...args) => {
+			await original.play(...args);
+			return readFixtureLicense(args[0], args[1], args[2], args[4]);
+		};
+		keys.getOfflineKeysWVD = async (...args) => {
+			await original.offline(...args);
+			return readFixtureLicense(args[0], args[1], args[2], args[6], args[3]);
+		};
+		executable.exec = (...args) => {
+			const result = original.exec(...args);
+			return failDecrypt && decrypterCalls.at(-1)?.role === 'video' ? { isOk: false, err: { code: 1 } } : result;
+		};
+		const run = async ({ offlineLic = false, dryRun = false, keepAllVideos = false, missingLegacy = false, failTransfer = false } = {}) => {
+			resetGlobal({ failTransferFor: failTransfer ? '0' : undefined });
+			const leases = new Map();
+			const requested = [];
+			const closed = [];
+			const licenseUrl = offlineLic ? endpoints.api.drm_widevine_offline : endpoints.api.drm_widevine;
+			const licenseRequests = [];
+			let subtitleFetches = 0;
+			service.req = {
+				argv: { debug: true },
+				async getData(target, options = {}) {
+					const url = new URL(target);
+					const bearer = options.headers?.Authorization;
+					if (target === 'https://api.example.test/profile') return { ok: true, res: Response.json({ account_id: firefox.account_id }) };
+					if (target === licenseUrl) {
+						assert.equal(options.method, 'POST');
+						const token = options.headers['x-cr-video-token'];
+						const lease = leases.get(token);
+						assert(lease && !closed.includes(token) && lease.download === offlineLic);
+						assert.equal(bearer, `Bearer ${lease.owner.access_token}`);
+						assert.equal(options.headers['x-cr-content-id'], 'JA');
+						if (offlineLic) assert.ok(options.signal);
+						const { pssh } = JSON.parse(options.body);
+						assert([fakePssh, legacyPssh].includes(pssh));
+						licenseRequests.push({ token, pssh });
+						return { ok: true, res: Response.json({ keys: keyFor(pssh) }) };
+					}
+					if (target === subtitleUrl) {
+						assert.equal(bearer, undefined);
+						subtitleFetches++;
+						return { ok: true, res: new Response('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSigns') };
+					}
+					if (url.pathname.endsWith('/play') || url.pathname.endsWith('/android/phone/download')) {
+						const download = url.pathname.endsWith('/download');
+						assert.equal(download, offlineLic);
+						assert(url.pathname.includes('/JA/'));
+						const owner = bearer === `Bearer ${firefox.access_token}` ? firefox : phone;
+						assert.equal(bearer, `Bearer ${owner.access_token}`);
+						assert.equal(url.origin, owner === firefox ? playOrigin : webOrigin);
+						const token = `fixture-token-${leases.size + 1}`;
+						const binding = `fixture-binding-${leases.size + 1}`;
+						const resolution = download ? Number(url.searchParams.get('resolution')) : 1080;
+						const path = download
+							? '/playback/v2/manifest/download/JA/static/majin/fixture-asset/clean/cenc/dash/manifest.mpd'
+							: owner === firefox
+								? '/playlist/v1/manifest/header.payload.signature/dash/manifest.mpd'
+								: '/audio-fixture.mpd';
+						const manifestUrl = `${webOrigin}${path}?${download ? 'downloadGuid' : 'playbackGuid'}=${binding}&accountid=${owner.account_id}&extra=fixture`;
+						leases.set(token, { owner, download, binding, resolution, manifestUrl });
+						return {
+							ok: true,
+							res: Response.json({
+								token,
+								url: manifestUrl,
+								assetId: 'fixture-asset',
+								hardSubs: {},
+								audioLocale: 'ja-JP',
+								subtitles: { signs: { language: 'ja-JP', format: 'vtt', url: subtitleUrl } },
+								captions: {}
+							})
+						};
+					}
+					if (options.method === 'DELETE' || options.method === 'PATCH') {
+						const token = url.pathname.split('/').at(options.method === 'PATCH' ? -2 : -1);
+						const lease = leases.get(token);
+						assert(lease && !closed.includes(token));
+						assert.equal(bearer, `Bearer ${lease.owner.access_token}`);
+						assert(url.pathname.includes('/JA/'));
+						if (options.method === 'DELETE') closed.push(token);
+						return { ok: true, res: new Response(null, { status: 204 }) };
+					}
+					if (!url.pathname.endsWith('.mpd')) return original.req.getData(target, options);
+					const binding = url.searchParams.get(offlineLic ? 'downloadGuid' : 'playbackGuid');
+					const [token, lease] = [...leases].find(([, entry]) => entry.binding === binding) ?? [];
+					assert(lease && !closed.includes(token), 'manifest uses the current open lease');
+					assert.equal(bearer, `Bearer ${lease.owner.access_token}`);
+					assert.equal(url.searchParams.get('accountid'), lease.owner.account_id);
+					const family = /\/([01])\/clean\/dash\//.exec(url.pathname)?.[1] ?? 'current';
+					requested.push({ token, family });
+					if (family === 'current') assert.equal(target, lease.manifestUrl);
+					else if (offlineLic) {
+						assert.equal(target, lease.manifestUrl.replace('/majin/', '/').replace('/clean/cenc/', `/${family}/clean/`));
+					} else {
+						assert.equal(lease.owner, firefox);
+						assert.equal(
+							target,
+							`${playOrigin}/v2/manifest/JA/static/fixture-asset/${family}/clean/dash/manifest.mpd?playbackGuid=${binding}&accountid=${firefox.account_id}`
+						);
+					}
+					if (family === '1' || (missingLegacy && family === '0')) return { ok: false, res: new Response(null, { status: 404 }) };
+					let body = mediaMpd('JA', family).replace('width="1920" height="1080"', `width="${Math.round((lease.resolution * 16) / 9)}" height="${lease.resolution}"`);
+					if (family === '0') body = body.replace('bandwidth="9000000"', 'bandwidth="10732000"').replaceAll(fakePssh, legacyPssh);
+					return { ok: true, res: new Response(body) };
+				}
+			};
+			const ok = await service.downloadEpisode(japanese, {
+				...mediaOptions,
+				vstream: 'firefox',
+				astream: 'android',
+				dubLang: ['jpn'],
+				qall: false,
+				offlineLic,
+				dryRun,
+				keepAllVideos,
+				discoveryTimmer: 0,
+				skipsubs: false,
+				nosubs: false,
+				dlsubs: ['all'],
+				noASSConv: true
+			});
+			assert.deepEqual([...closed].sort(), [...leases.keys()].sort(), 'close only the sessions acquired in this run');
+			if (dryRun || failTransfer || failDecrypt) {
+				assert.equal(muxCalls.length + archiveWrites.length + subtitleFetches, 0);
+				if (dryRun) assert.equal(licenseRequests.length + licenseCalls.length + downloads.length + fileWrites.size + decrypterCalls.length, 0);
+				assert.equal(ok, dryRun);
+			} else {
+				assert.equal(ok, true, mediaLogs.map(([line]) => String(line)).join('\n'));
+				const last = [...leases.keys()].slice(-2);
+				assert.deepEqual(
+					licenseCalls.map(({ pssh, headers }) => [pssh, headers['x-cr-content-id'], headers['x-cr-video-token'], headers.Authorization]),
+					[
+						[missingLegacy ? fakePssh : legacyPssh, 'JA', last[0], `Bearer ${(offlineLic ? phone : firefox).access_token}`],
+						[fakePssh, 'JA', last[1], `Bearer ${phone.access_token}`]
+					]
+				);
+				assert.match(downloads[0].m3u8json.segments[0].uri, missingLegacy ? /\/JA\/current\// : /\/JA\/0\//);
+				assert.match(downloads[1].m3u8json.segments[0].uri, /\/JA\/current\//);
+				assert.deepEqual(licenseRequests, [
+					{ token: last[0], pssh: missingLegacy ? fakePssh : legacyPssh },
+					{ token: last[1], pssh: fakePssh }
+				]);
+				assert.match(decrypterCalls[0].command, new RegExp(missingLegacy ? currentKey : legacyKey));
+				assert.match(decrypterCalls[1].command, new RegExp(currentKey));
+				for (const { binary, executable, command, role } of decrypterCalls) {
+					assert.equal(binary, 'shaka-packager');
+					assert.equal(executable, '"/fixture/shaka-packager"');
+					assert.match(command, new RegExp(`^input=".*\\.${role}\\.enc\\.m4s",stream=${role},output=".*\\.${role}\\.m4s" --enable_raw_key_decryption --keys`));
+				}
+				assert.equal(pipelineEvents.length, 6);
+				assert.deepEqual(
+					pipelineEvents.slice(-2).map(({ kind }) => kind),
+					['mux', 'archive']
+				);
+				for (const role of ['video', 'audio']) {
+					const transfer = pipelineEvents.findIndex((event) => event.kind === 'transfer' && event.output.includes(`.${role}.`));
+					const decrypt = pipelineEvents.findIndex((event) => event.kind === 'decrypt' && event.role === role);
+					assert(transfer >= 0 && transfer < decrypt && decrypt < pipelineEvents.length - 2);
+				}
+				assert.equal(subtitleFetches, 1);
+				assert.deepEqual(
+					Array.from(muxCalls[0].data, (item) => item.type),
+					['Video', 'Audio', 'Subtitle']
+				);
+				if (!missingLegacy && !keepAllVideos) {
+					const legacyLeases = requested.filter(({ family }) => family === '0').map(({ token }) => token);
+					assert(legacyLeases.length > 1 && new Set(legacyLeases).size === legacyLeases.length);
+					assert.equal(legacyLeases.at(-1), last[0], 'download uses the fresh video lease to replay Legacy');
+				}
+			}
+			return selectedVideoRows();
+		};
+		for (const options of [{}, { offlineLic: true }, { keepAllVideos: true }]) {
+			const preview = await run({ ...options, dryRun: true });
+			assert(preview.some((row) => /10732 kb\/s.*\[Legacy M\]/.test(row)));
+			assert.deepEqual(await run(options), preview);
+		}
+		assert((await run({ missingLegacy: true })).some((row) => row.includes('[Current M]')));
+		await run({ failTransfer: true });
+		assert.equal(decrypterCalls.length, 0);
+		failDecrypt = true;
+		await run({ offlineLic: true });
+		assert.equal(decrypterCalls.length, 1);
+	} finally {
+		endpoints.domain = original.domain;
+		loader.loadCRSessions = original.load;
+		keys.getKeysWVD = original.play;
+		keys.getOfflineKeysWVD = original.offline;
+		executable.exec = original.exec;
+		service.cfg.bin = original.bin;
+		service.token = original.token;
+		service.req = original.req;
+	}
+}
 output.log('Crunchy global two-pass consumer contract passed');
