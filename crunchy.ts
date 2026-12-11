@@ -55,6 +55,7 @@ import {
 	FairPlayError,
 	hasFairPlay,
 	dashAudioDebugTrace,
+	dashAudioLanguageGuard,
 	dashAudioQualities,
 	formatDashAudioQualities,
 	formatHlsAudio,
@@ -5321,10 +5322,14 @@ export default class Crunchy implements ServiceClass {
 					}
 					const hlsAudioPreview = options.dryRun && !options.noaudio && audioFormat === 'HLS';
 					const protectionSystem = routing.offline ? 'widevine' : cdm;
-					const requestedDashAudio = !globalPass && !options.noaudio && audioFormat === 'DASH' && versionLanguage?.code !== 'und' ? versionLanguage : undefined;
-					const audioTrace = audioFormat === 'DASH' && !options.noaudio && globalPass?.kind !== 'video' && (this.debug || this.req.argv?.debug)
+					const needsDashAudio = !options.noaudio && audioFormat === 'DASH' && globalPass?.kind !== 'video';
+					const dashAudioLanguage = needsDashAudio && versionLanguage?.code !== 'und' ? versionLanguage : undefined;
+					const requestedDashAudio = globalPass ? undefined : dashAudioLanguage;
+					const audioGuard = dashAudioLanguage && dashAudioLanguageGuard(dashAudioLanguage, langsData.languages, this.debug || !!this.req.argv?.debug);
+					const audioTrace = needsDashAudio && (this.debug || this.req.argv?.debug)
 						? dashAudioDebugTrace(routing.offline ? 'offline' : 'Play', versionLanguage?.code ?? acurStream.audio_lang)
 						: undefined;
+					const dashAudioParseOptions = { observeAudioCandidate: audioTrace?.manifest, requestedAudio: requestedDashAudio, acceptAudioUrl: audioGuard?.accepts };
 					const readHlsPlaylist = async (track: HlsTransferTrack, selectionShown: boolean) => {
 						if (!/^https?:$/.test(new URL(track.url).protocol)) { console.error('HLS playlist URL is not HTTP(S).'); return; }
 						if (!(await verifyOwner(track.owner, track.kind === 'video' ? 'Video' : 'Audio'))) return;
@@ -5494,13 +5499,14 @@ export default class Crunchy implements ServiceClass {
 						const parseLanguage = langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || '');
 						const vstreamPlaylists = globalPass?.kind === 'audio' ? {} : fresh
 							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, preserveTrackProtection: true, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: !sharedManifest || options.noaudio, preserveTrackProtection: true, observeAudioCandidate: sharedManifest ? audioTrace?.manifest : undefined, requestedAudio: sharedManifest ? requestedDashAudio : undefined });
+							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: !sharedManifest || options.noaudio, preserveTrackProtection: true, ...(sharedManifest && dashAudioParseOptions) });
 						const astreamPlaylists = globalPass?.kind === 'video' || hlsAudioPreview ? {} : globalPass?.kind === 'audio'
-							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, preserveTrackProtection: true, observeAudioCandidate: audioTrace?.manifest, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true, preserveTrackProtection: true, observeAudioCandidate: audioTrace?.manifest, requestedAudio: requestedDashAudio }) : vstreamPlaylists;
+							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, preserveTrackProtection: true, ...dashAudioParseOptions, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
+							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true, preserveTrackProtection: true, ...dashAudioParseOptions }) : vstreamPlaylists;
 						const dashAudio = dashAudioQualities(astreamPlaylists, options.x, globalPass ? 0 : options.q);
 						audioTrace?.selection(dashAudio);
 						const { audios, selected: chosenAudioQuality } = dashAudio;
+						if (!audios.length && audioGuard?.reportConflict()) return undefined;
 						if (requestedDashAudio && !audios.length) {
 							console.error(`The selected DASH manifest has no ${requestedDashAudio.name} audio rendition.`);
 							return undefined;
@@ -5950,9 +5956,10 @@ export default class Crunchy implements ServiceClass {
 									else addHlsAudioPreview();
 								} else if (audioFormat === 'DASH') {
 									const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
-									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent, preserveTrackProtection: true, observeAudioCandidate: audioTrace?.manifest, requestedAudio: requestedDashAudio });
+									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent, preserveTrackProtection: true, ...dashAudioParseOptions });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
 									audioTrace?.selection(audio);
+									if (!audio.audios.length && audioGuard?.reportConflict()) return undefined;
 									if (requestedDashAudio && !audio.audios.length) {
 										console.error(`The selected DASH manifest has no ${requestedDashAudio.name} audio rendition.`);
 										return undefined;

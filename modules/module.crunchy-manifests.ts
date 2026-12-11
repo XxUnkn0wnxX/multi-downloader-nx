@@ -38,13 +38,47 @@ function traceLanguage(language?: string | null) {
 	return /^[a-z0-9][a-z0-9_-]{0,34}$/i.test(language) ? language : 'unrecognized';
 }
 
+const audioLocalePath = String.raw`/audio/main/([a-z]{4}|[a-z]{2}(?:-[a-z]{2}|-?\d{3}))(?=/|$)`;
+const audioPathLocale = new RegExp(audioLocalePath, 'i');
+const dashAudioPathLocale = new RegExp('/dash' + audioLocalePath, 'i');
+
+export function dashAudioLanguageGuard(requested: LanguageItem, languages: readonly LanguageItem[], debug: boolean) {
+	const normalize = (locale: string) => locale.replace(/-/g, '').toLowerCase();
+	const recognized = new Map<string, LanguageItem>();
+	for (const language of languages) {
+		if (language.cr_locale && language.code !== 'und') recognized.set(normalize(language.cr_locale), language);
+	}
+	const conflicts = new Set<string>();
+	return {
+		accepts(address: string) {
+			const url = URL.parse(address);
+			if (!url || !['http:', 'https:'].includes(url.protocol)) return true;
+			const locale = dashAudioPathLocale.exec(url.pathname)?.[1]?.toLowerCase();
+			if (!locale) return true;
+			const observed = recognized.get(normalize(locale));
+			// The registry has two Crunchyroll tags for the same Latin American Spanish dub.
+			if (!observed || observed.code === requested.code || (observed.locale === 'es-419' && requested.locale === 'es-419')) return true;
+			if (debug) console.debug(`[DEBUG] DASH audio requested=${requested.code} excluded-url-language locale=${locale} (${observed.code}) URL=${traceAudioUrl(address).text}`);
+			conflicts.add(locale);
+			return false;
+		},
+		reportConflict() {
+			if (!conflicts.size) return false;
+			console.error(
+				`DASH audio language mismatch for ${requested.name} (${requested.code}). Rejected CDN audio locales ${[...conflicts].join(', ')}. No usable rendition matches --dubLang.`
+			);
+			return true;
+		}
+	};
+}
+
 function traceAudioUrl(address?: string, groupByDirectory = false) {
 	const url = address && URL.parse(address);
 	if (!url || !['http:', 'https:'].includes(url.protocol)) return { text: 'unavailable', location: '' };
 	url.username = '';
 	url.password = '';
 	const { pathname } = url;
-	const locale = /\/audio\/main\/([a-z]{4}|[a-z]{2}(?:-[a-z]{2}|-?\d{3}))(?=\/|$)/i.exec(pathname)?.[1]?.toLowerCase();
+	const locale = audioPathLocale.exec(pathname)?.[1]?.toLowerCase();
 	const path = groupByDirectory ? pathname.slice(0, pathname.lastIndexOf('/') + 1) : pathname;
 	return { text: `${url.href} (locale=${locale ?? 'unknown'})`, location: `${url.origin}${path}${url.search}` };
 }

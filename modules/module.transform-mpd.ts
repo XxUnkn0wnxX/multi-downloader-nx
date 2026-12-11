@@ -1,4 +1,4 @@
-import { parse as mpdParse } from 'mpd-parser';
+import { parse as mpdParse, type Playlist } from 'mpd-parser';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { LanguageItem, findLang, languages } from './module.langsData';
 import { console } from './log';
@@ -173,7 +173,7 @@ type TrackSelection =
 	| { kind: 'video'; period: number; adaptation: number; representation: number; baseUrlOrdinals?: [number, number, number, number]; manifestUrl?: string }
 	| { kind: 'audio'; language?: string; manifestUrl?: string; serverOrdinal?: number };
 
-function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCandidate?: ObserveAudioCandidate): string {
+function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio: ReadonlySet<number>, observeAudioCandidate?: ObserveAudioCandidate) {
 	const fail = (message: string) => {
 		throw new Error(message);
 	};
@@ -210,6 +210,7 @@ function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCa
 	let audioChoice:
 		| { representation: Element; bandwidth: number; specific: boolean; nodes: Element[]; ordinals: number[]; server: string; language: string | null; baseUrl?: string }
 		| undefined;
+	let audioChoiceIndex: number | undefined;
 	if (selection.kind === 'audio') {
 		type Base = { url: URL; server: string; ordinals: number[] };
 		const expand = (parents: Base[], node: Element): Base[] => {
@@ -264,7 +265,10 @@ function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCa
 				}
 		const servers = [...new Set(candidates.map((candidate) => candidate.server))];
 		const requestedServer = servers[(selection.serverOrdinal || 1) - 1] || servers[0];
-		for (const candidate of candidates.filter((item) => item.server === requestedServer)) {
+		const remaining = candidates.filter((_, index) => !rejectedAudio.has(index));
+		const selectedServer = remaining.some((candidate) => candidate.server === requestedServer) ? requestedServer : remaining[0]?.server;
+		for (const candidate of remaining) {
+			if (candidate.server !== selectedServer) continue;
 			if (!audioChoice || (candidate.specific && !audioChoice.specific) || (candidate.specific === audioChoice.specific && candidate.bandwidth > audioChoice.bandwidth))
 				audioChoice = candidate;
 		}
@@ -274,9 +278,11 @@ function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCa
 					language: candidate.language,
 					bandwidth: candidate.bandwidth,
 					baseUrl: candidate.baseUrl,
-					decision: candidate === audioChoice ? 'selected' : candidate.server === requestedServer ? 'ranked-out' : 'excluded-server'
+					decision: candidate === audioChoice ? 'selected' : candidate.server === selectedServer ? 'ranked-out' : 'excluded-server'
 				});
+		if (!audioChoice && rejectedAudio.size) return;
 		if (!audioChoice) throw new Error('No usable current audio representation');
+		audioChoiceIndex = candidates.indexOf(audioChoice);
 		for (const [index, node] of audioChoice.nodes.entries())
 			for (const [choice, base] of children(node, 'BaseURL').entries()) {
 				if (choice + 1 !== audioChoice.ordinals[index]) node.removeChild(base);
@@ -298,7 +304,20 @@ function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCa
 			if (!children(adaptation, 'Representation').length) period.removeChild(adaptation);
 		}
 	if (!found) throw new Error('Selected representation vanished');
-	return new XMLSerializer().serializeToString(doc);
+	return { xml: new XMLSerializer().serializeToString(doc), audioChoiceIndex };
+}
+
+function audioUrlsMatch(playlist: Playlist, accepts: (uri: string) => boolean) {
+	// SegmentBase uses the resolved file for both initialization and media.
+	if (playlist.sidx && !playlist.segments.length) return accepts(playlist.resolvedUri) && accepts(playlist.sidx.uri);
+	const checked = new Set<string>();
+	for (const segment of playlist.segments)
+		for (const address of [segment.map?.resolvedUri, segment.resolvedUri]) {
+			if (!address || checked.has(address)) continue;
+			if (!accepts(address)) return false;
+			checked.add(address);
+		}
+	return true;
 }
 
 export async function parse(
@@ -312,6 +331,7 @@ export async function parse(
 		noNetwork?: boolean;
 		preserveTrackProtection?: boolean;
 		observeAudioCandidate?: ObserveAudioCandidate;
+		acceptAudioUrl?: (uri: string) => boolean;
 		requestedAudio?: LanguageItem;
 		onSkipped?: (reason: string) => void;
 		selection?: TrackSelection;
@@ -319,16 +339,30 @@ export async function parse(
 		signal?: AbortSignal;
 		request?: reqModule.Req;
 	} = {}
-) {
-	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection, parseOptions.observeAudioCandidate);
-	if (parseOptions.requestedAudio) manifest = scopeRequestedAudio(manifest, parseOptions.requestedAudio, language, parseOptions.observeAudioCandidate);
-	if (!manifest.includes('BaseURL') && url) {
-		manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
+): Promise<MPDParsed> {
+	const { selection, acceptAudioUrl, observeAudioCandidate, requestedAudio } = parseOptions;
+	const source = manifest;
+	const rejectedAudio = new Set<number>();
+	const manifestUrl = selection?.manifestUrl ?? parseOptions.manifestUrl;
+	let parsed: ReturnType<typeof mpdParse>;
+	for (;;) {
+		const pruned = selection && pruneTracks(source, selection, rejectedAudio, rejectedAudio.size ? undefined : observeAudioCandidate);
+		if (selection && !pruned) return {};
+		manifest = pruned ? pruned.xml : source;
+		if (requestedAudio) manifest = scopeRequestedAudio(manifest, requestedAudio, language, observeAudioCandidate);
+		if (!manifest.includes('BaseURL') && url) manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
+		parsed = manifestUrl
+			? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
+			: mpdParse(manifest);
+		if (
+			pruned?.audioChoiceIndex === undefined ||
+			!acceptAudioUrl ||
+			!Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {}).some((item) => item.playlists.some((playlist) => !audioUrlsMatch(playlist, acceptAudioUrl)))
+		)
+			break;
+		// Retry only URL conflicts within the same acquired manifest, before any SIDX request.
+		rejectedAudio.add(pruned.audioChoiceIndex);
 	}
-	const manifestUrl = parseOptions.selection?.manifestUrl ?? parseOptions.manifestUrl;
-	const parsed = manifestUrl
-		? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
-		: mpdParse(manifest);
 	const ret: MPDParsed = {};
 	const trackProtection = parseOptions.preserveTrackProtection || parseOptions.requestedAudio ? representationDetails(manifest, parseOptions) : undefined;
 
@@ -337,6 +371,7 @@ export async function parse(
 		for (const playlist of item.playlists) {
 			const host = new URL(playlist.resolvedUri).hostname;
 			if (!Object.prototype.hasOwnProperty.call(ret, host)) ret[host] = { audio: [], video: [] };
+			if (!selection && acceptAudioUrl && !audioUrlsMatch(playlist, acceptAudioUrl)) continue;
 
 			if (playlist.sidx && playlist.segments.length == 0) {
 				const options: FetchParams = {

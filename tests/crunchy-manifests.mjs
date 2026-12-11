@@ -220,6 +220,60 @@ assert.deepEqual(heads[0].slice(0, 2), ['https://second.example.test/a/high.mp4?
 assert.deepEqual({ ...heads[0][2] }, { 'User-Agent': suppliedHeadUserAgent });
 assert.equal(audioSelected['second.example.test'].audio[0].bandwidth, 192000);
 heads.length = 0;
+const audioRegistry = compile('modules/module.langsData.ts', {});
+const audioGuard = (locale) => helper.dashAudioLanguageGuard(audioRegistry.findLang(locale), audioRegistry.languages, false).accepts;
+const audioUrl = (locale, filename) => `https://cdn.example.test/static/majin/item/clean/cenc/dash/audio/main/${locale}/${filename}`;
+const isJapaneseAudio = audioGuard('ja-JP');
+assert(isJapaneseAudio(audioUrl('JA-JP', 'init.mp4')));
+assert(!isJapaneseAudio(audioUrl('frfr', 'audio.mp4')));
+assert(isJapaneseAudio(audioUrl('xyzq', 'audio.mp4')), 'an unrecognized path locale supplies no conflicting evidence');
+assert(isJapaneseAudio('https://cdn.example.test/other/audio.mp4?path=/dash/audio/main/frfr/'));
+assert(!isJapaneseAudio('https://cdn.example.test/audio/main/jajp/dash/audio/main/frfr/audio.mp4'));
+assert(audioGuard('es-LA')(audioUrl('es419', 'audio.mp4')));
+assert(audioGuard('en-IN')(audioUrl('enus', 'audio.mp4')), 'both English locales use the same dub code');
+assert(!audioGuard('ar-SA')(audioUrl('arme', 'audio.mp4')), 'different dub codes can share a generic subtitle locale');
+
+const audioSelection = { kind: 'audio', language: 'en-US', serverOrdinal: 2, manifestUrl: 'https://example.test/audio.mpd' };
+const twoLocaleBases = audioBase.replaceAll('/a/', '/dash/audio/main/');
+const guardedAudioBase = twoLocaleBases.replace('>low.mp4<', '>enus/low.mp4<').replace('>high.mp4?', '>frfr/high.mp4?');
+const alternateAudioServer = twoLocaleBases
+	.replace('first.example.test/dash/audio/main/', 'first.example.test/dash/audio/main/enus/')
+	.replace('second.example.test/dash/audio/main/', 'second.example.test/dash/audio/main/frfr/');
+for (const [xml, server, bitrate, file] of [
+	[guardedAudioBase, 'second.example.test', 128000, 'low.mp4'],
+	[alternateAudioServer, 'first.example.test', 192000, 'high.mp4?sig=audio']
+]) {
+	const selected = await mpdWithHeads.parse(xml, undefined, undefined, { selection: audioSelection, acceptAudioUrl: audioGuard('en-US') });
+	assert.equal(selected[server].audio[0].bandwidth, bitrate);
+	assert.deepEqual(
+		heads.map(([url, method]) => [url, method]),
+		[[`https://${server}/dash/audio/main/enus/${file}`, 'head']]
+	);
+	heads.length = 0;
+}
+const noMatchingAudio = await mpdWithHeads.parse(guardedAudioBase.replace('>enus/', '>frfr/'), undefined, undefined, {
+	selection: audioSelection,
+	acceptAudioUrl: audioGuard('en-US')
+});
+assert.deepEqual(Object.keys(noMatchingAudio), []);
+assert.equal(heads.length, 0, 'rejected audio files are not probed');
+
+const audioList = (name, bandwidth, init, last) =>
+	`<Representation id="${name}" bandwidth="${bandwidth}"><SegmentList duration="2"><Initialization sourceURL="${audioUrl(init, 'init.mp4')}"/><SegmentURL media="${audioUrl('jajp', 'first.m4s')}"/><SegmentURL media="${audioUrl(last, 'last.m4s')}"/></SegmentList></Representation>`;
+const listWithOverrides = `<MPD type="static" mediaPresentationDuration="PT4S"><BaseURL>${audioUrl('frfr', '')}</BaseURL><Period><AdaptationSet mimeType="audio/mp4" lang="ja-JP">${audioList('valid', 128000, 'jajp', 'jajp')}${audioList('wrong-init', 192000, 'frfr', 'jajp')}${audioList('wrong-tail', 256000, 'jajp', 'frfr')}</AdaptationSet></Period></MPD>`;
+for (const options of [{ requestedAudio: audioRegistry.findLang('ja-JP') }, { selection: { ...audioSelection, language: 'ja-JP' } }]) {
+	const { audio: tracks } = (await mpdWithHeads.parse(listWithOverrides, undefined, undefined, { ...options, acceptAudioUrl: isJapaneseAudio }))['cdn.example.test'];
+	assert.deepEqual(
+		Array.from(tracks, ({ bandwidth }) => bandwidth),
+		[128000]
+	);
+	assert.deepEqual(
+		Array.from(tracks[0].segments, ({ uri }) => uri),
+		[audioUrl('jajp', 'first.m4s'), audioUrl('jajp', 'last.m4s')]
+	);
+}
+assert.equal(heads.length, 0);
+
 for (const [ok, length] of [
 	[false, '150'],
 	[true, '0'],
