@@ -23,6 +23,14 @@ export type M3U8Json = {
 	mediaSequence?: number;
 };
 
+export type MediaRequestObservation = {
+	part: 'initialization' | 'media';
+	backend: 'native' | 'aria2c';
+	url: string;
+	range?: string;
+	response?: Pick<Response, 'status' | 'url' | 'redirected'>;
+};
+
 type Segment = {
 	uri: string;
 	key?: Key;
@@ -56,6 +64,7 @@ export type HLSOptions = {
 	userAgent?: string;
 	signal?: AbortSignal;
 	request?: reqModule.Req;
+	observeMediaRequest?: (event: MediaRequestObservation) => void;
 };
 
 type Data = {
@@ -94,12 +103,14 @@ class hlsDownload {
 	private data: Data;
 	private readonly playlistIdentity: string;
 	private readonly request?: reqModule.Req;
+	private readonly mediaObserver?: HLSOptions['observeMediaRequest'];
 	constructor(options: HLSOptions) {
 		// check playlist
 		if (!options || !options.m3u8json || !options.m3u8json.segments || options.m3u8json.segments.length === 0) {
 			throw new Error('Playlist is empty!');
 		}
 		this.request = options.request;
+		this.mediaObserver = options.observeMediaRequest;
 		const threads = options.threads || 5;
 		if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('The media segment batch size must be a positive integer.');
 		// init options
@@ -270,10 +281,10 @@ class hlsDownload {
 			console.info('Downloading track initialization data (codec & container metadata)...');
 			try {
 				if (aria2) {
-					const parts = await downloadAria2Parts([extFn.getURI(initSeg.uri, this.data.baseurl)], aria2);
+					const parts = await downloadAria2Parts([extFn.getURI(initSeg.uri, this.data.baseurl)], this.aria2Trace(aria2, 'initialization'));
 					committedBytes = await this.commitParts(parts, 0, committedBytes);
 				} else {
-					const initDl = await this.downloadPart(segments[0].key ? { ...initSeg, key: segments[0].key } : initSeg, 0, 0);
+					const initDl = await this.downloadPart(segments[0].key ? { ...initSeg, key: segments[0].key } : initSeg, 0, 0, 'initialization');
 					committedBytes = await this.commitParts([initDl.dec], 0, committedBytes);
 				}
 				console.info('Track initialization data saved.');
@@ -301,7 +312,7 @@ class hlsDownload {
 				let parts: Buffer[] | undefined;
 				if (aria2) {
 					const urls = segments.slice(offset, end).map((segment) => extFn.getURI(segment.uri, this.data.baseurl));
-					parts = await downloadAria2Parts(urls, aria2);
+					parts = await downloadAria2Parts(urls, this.aria2Trace(aria2, 'media'));
 				} else {
 					parts = await this.downloadNativeBatch(segments, offset, end);
 				}
@@ -351,6 +362,25 @@ class hlsDownload {
 		}
 		return { ok: true, parts: this.data.parts };
 	}
+	private notifyMediaObserver(event: MediaRequestObservation) {
+		try {
+			this.mediaObserver?.(event);
+		} catch {
+			/* A diagnostic failure cannot interrupt a media request. */
+		}
+	}
+
+	private aria2Trace(options: Parameters<typeof downloadAria2Parts>[1], part: MediaRequestObservation['part']) {
+		if (!this.mediaObserver) return options;
+		return {
+			...options,
+			trace: (url: string) => {
+				this.notifyMediaObserver({ part, backend: 'aria2c', url });
+				return () => {};
+			}
+		};
+	}
+
 	private async aria2Options(segments: Segment[], init?: Segment) {
 		const { aria2c, aria2Threads, threads, baseurl, retries, timeout } = this.data;
 		if (!aria2c || !Number.isSafeInteger(threads) || threads < 1 || !Number.isInteger(aria2Threads) || aria2Threads < 1 || aria2Threads > 16) return;
@@ -484,8 +514,9 @@ class hlsDownload {
 		}
 	}
 
-	async downloadPart(seg: Segment, segIndex: number, segOffset: number) {
+	async downloadPart(seg: Segment, segIndex: number, segOffset: number, partKind: MediaRequestObservation['part'] = 'media') {
 		const sURI = extFn.getURI(seg.uri, this.data.baseurl);
+		const range = seg.byterange ? `bytes=${seg.byterange.offset}-${seg.byterange.offset + seg.byterange.length - 1}` : undefined;
 		let decipher, part, dec;
 		const p = segIndex;
 		try {
@@ -497,17 +528,14 @@ class hlsDownload {
 				sURI,
 				{
 					...(this.data.userAgent ? { 'User-Agent': this.data.userAgent } : {}),
-					...(seg.byterange
-						? {
-								Range: `bytes=${seg.byterange.offset}-${seg.byterange.offset + seg.byterange.length - 1}`
-							}
-						: {})
+					...(range ? { Range: range } : {})
 				},
 				segOffset,
 				false,
 				this.data.mediaHttp1,
 				this.data.signal,
-				this.request
+				this.request,
+				this.mediaObserver ? (response) => this.notifyMediaObserver({ part: partKind, backend: 'native', url: sURI, range, response }) : undefined
 			);
 			if (!part) throw Error();
 			// if (this.data.checkPartLength) {
@@ -594,7 +622,8 @@ const extFn = {
 		isKey: boolean,
 		mediaHttp1 = false,
 		signal?: AbortSignal,
-		request?: reqModule.Req
+		request?: reqModule.Req,
+		observeResponse?: (response?: Response) => void
 	) => {
 		// get file if uri is local
 		if (uri.startsWith('file://')) {
@@ -609,6 +638,7 @@ const extFn = {
 			headers: headers,
 			traceHttp: isKey ? undefined : false
 		});
+		observeResponse?.(partReq.res ?? partReq.error?.res);
 
 		if (!partReq.res || !partReq.ok) {
 			const partType = isKey ? 'Key' : 'Part';

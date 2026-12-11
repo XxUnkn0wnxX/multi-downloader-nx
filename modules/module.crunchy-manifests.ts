@@ -3,7 +3,8 @@ import { Parser, type Manifest } from 'm3u8-parser';
 import { console } from './log';
 import { FetchParams, Req } from './module.fetch';
 import { LanguageItem } from './module.langsData';
-import { MPDParsed, parse } from './module.transform-mpd';
+import { MPDParsed, parse, type DashAudioManifestCandidate } from './module.transform-mpd';
+import type { MediaRequestObservation } from './hls-download';
 import { VIDEO_SELECTION_DEFAULTS } from './module.crunchy-video-catalog';
 
 type Family = 'Current' | 'Legacy 0' | 'Legacy 1';
@@ -30,6 +31,56 @@ export function formatDashAudioQualities({ server, audios, selected }: ReturnTyp
 		return `    [${index + 1}] ${audio.resolutionText} [A:${code}]${marker}`;
 	});
 	return `Available Audio Qualities:\n${lines.join('\n')}`;
+}
+
+function traceLanguage(language?: string | null) {
+	if (!language) return 'unspecified';
+	return /^[a-z0-9][a-z0-9_-]{0,34}$/i.test(language) ? language : 'unrecognized';
+}
+
+function traceAudioUrl(address?: string, groupByDirectory = false) {
+	const url = address && URL.parse(address);
+	if (!url || !['http:', 'https:'].includes(url.protocol)) return { text: 'unavailable', location: '' };
+	url.username = '';
+	url.password = '';
+	const { pathname } = url;
+	const locale = /\/audio\/main\/([a-z]{4}|[a-z]{2}(?:-[a-z]{2}|-?\d{3}))(?=\/|$)/i.exec(pathname)?.[1]?.toLowerCase();
+	const path = groupByDirectory ? pathname.slice(0, pathname.lastIndexOf('/') + 1) : pathname;
+	return { text: `${url.href} (locale=${locale ?? 'unknown'})`, location: `${url.origin}${path}${url.search}` };
+}
+
+export function dashAudioDebugTrace(route: 'Play' | 'offline', requested?: string) {
+	const prefix = `[DEBUG] DASH audio ${route} requested=${traceLanguage(requested)}`;
+	const lastLocation = new Map<MediaRequestObservation['part'], string>();
+	return {
+		manifest({ language, bandwidth, decision, baseUrl }: DashAudioManifestCandidate) {
+			const rate = Number.isFinite(bandwidth) && bandwidth > 0 ? String(bandwidth) : 'unknown';
+			console.debug(`${prefix} manifest MPD=${traceLanguage(language)} bandwidth=${rate} ${decision}${baseUrl ? ' base=' + traceAudioUrl(baseUrl).text : ''}`);
+		},
+		selection({ audios, selected }: ReturnType<typeof dashAudioQualities>) {
+			console.debug(`${prefix} ranked=${audios.length} selected=${selected >= 0 ? selected + 1 : 'none'}`);
+			for (const [index, audio] of audios.entries()) {
+				const segment = audio.segments[0];
+				console.debug(
+					`${prefix} candidate=${index + 1}${index === selected ? ' selected' : ''} MPD=${traceLanguage(audio.manifestLanguage)} label=${traceLanguage(audio.language?.code)} bandwidth=${audio.bandwidth} init=${traceAudioUrl(segment?.map?.uri).text} media=${traceAudioUrl(segment?.uri).text}`
+				);
+			}
+		},
+		transfer({ part, backend, url, range, response }: MediaRequestObservation) {
+			const groupByDirectory = part === 'media' && !range && !response?.redirected;
+			const source = traceAudioUrl(url, groupByDirectory);
+			const destination = traceAudioUrl(response?.url, groupByDirectory);
+			const location = JSON.stringify([backend, source.location, destination.location, response?.status, response?.redirected]);
+			if (location === lastLocation.get(part)) return;
+			lastLocation.set(part, location);
+			const request = `${prefix} ${part} ${backend} ${backend === 'native' ? 'GET' : 'submitted'} ${source.text}${range ? ' range=' + range : ''}`;
+			if (backend === 'aria2c') {
+				console.debug(`${request} response URL unavailable`);
+				return;
+			}
+			console.debug(`${request} -> ${response ? 'HTTP ' + response.status : 'no response'}${response?.redirected ? ' redirected' : ''} ${destination.text}`);
+		}
+	};
 }
 
 export function selectHlsAudio(manifest: Manifest, variant: NonNullable<Manifest['playlists']>[number] | undefined, requested?: LanguageItem) {

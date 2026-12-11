@@ -38,6 +38,7 @@ export type PlaylistItem = {
 type AudioPlayList = {
 	language: LanguageItem;
 	default: boolean;
+	manifestLanguage?: string;
 } & PlaylistItem;
 
 type VideoPlayList = {
@@ -80,6 +81,16 @@ function extractPSSH(manifest: string, schemeIdUri: string, psshTagNames: string
 }
 
 type TrackProtection = Pick<PlaylistItem, 'pssh_wvd' | 'pssh_prd' | 'protected'>;
+type RepresentationDetails = TrackProtection & Pick<AudioPlayList, 'manifestLanguage'>;
+
+export type DashAudioManifestCandidate = {
+	language?: string | null;
+	bandwidth: number;
+	decision: 'retained' | 'excluded-language' | 'excluded-server' | 'ranked-out' | 'selected';
+	baseUrl?: string;
+};
+
+type ObserveAudioCandidate = (candidate: DashAudioManifestCandidate) => void;
 
 function representationAttribute(representation: Element, adaptation: Element, name: string) {
 	if (representation.hasAttribute(name)) return representation.getAttribute(name);
@@ -94,38 +105,47 @@ function representationKind(representation: Element, adaptation: Element) {
 	if (contentType === 'video' || mimeType === 'video/mp4' || mimeType === 'video/webm') return 'video';
 }
 
-function scopeRequestedAudio(manifest: string, requested: LanguageItem, playbackLanguage?: LanguageItem): string {
+function scopeRequestedAudio(manifest: string, requested: LanguageItem, playbackLanguage?: LanguageItem, observeAudioCandidate?: ObserveAudioCandidate): string {
 	// Scope the XML before the playlist parser can merge languages under a shared label.
 	const doc = new DOMParser().parseFromString(manifest, 'application/xml');
 	const tags = [requested.cr_locale, requested.locale, requested.code].map((tag) => tag?.toLowerCase());
 	const audio = Array.from(doc.getElementsByTagNameNS('*', 'Representation')).flatMap((representation) => {
 		const adaptation = representation.parentNode as Element;
 		if (adaptation.localName !== 'AdaptationSet' || representationKind(representation, adaptation) !== 'audio') return [];
-		const lang = (representationAttribute(representation, adaptation, 'lang') ?? '').trim().toLowerCase();
-		return [{ representation, adaptation, lang }];
+		const language = (representationAttribute(representation, adaptation, 'lang') ?? '').trim();
+		return [{ representation, adaptation, language, lang: language.toLowerCase() }];
 	});
 	// Keep genuinely unlabelled audio only when playback identifies this version's language.
 	const allowUnlabelled = !!requested.cr_locale && playbackLanguage?.cr_locale === requested.cr_locale && audio.every(({ lang }) => !lang);
-	for (const { representation, adaptation, lang } of audio) {
-		if (allowUnlabelled || (lang && tags.includes(lang))) continue;
+	for (const { representation, adaptation, language, lang } of audio) {
+		const retained = allowUnlabelled || (lang && tags.includes(lang));
+		observeAudioCandidate?.({
+			language,
+			bandwidth: Number(representationAttribute(representation, adaptation, 'bandwidth')),
+			decision: retained ? 'retained' : 'excluded-language'
+		});
+		if (retained) continue;
 		adaptation.removeChild(representation);
 		if (!adaptation.getElementsByTagNameNS('*', 'Representation').length) adaptation.parentNode?.removeChild(adaptation);
 	}
 	return new XMLSerializer().serializeToString(doc);
 }
 
-function representationProtection(manifest: string, { audioOnly, videoOnly }: { audioOnly?: boolean; videoOnly?: boolean }) {
+function representationDetails(
+	manifest: string,
+	{ audioOnly, videoOnly, observeAudioCandidate }: { audioOnly?: boolean; videoOnly?: boolean; observeAudioCandidate?: ObserveAudioCandidate }
+) {
 	const children = (node: Element, name: string) =>
 		Array.from(node.childNodes).filter((child): child is Element => child.nodeType === 1 && (child as Element).localName === name);
 	const doc = new DOMParser().parseFromString(manifest, 'application/xml');
-	const protection = { audio: new Map<string, TrackProtection>(), video: new Map<string, TrackProtection>() };
+	const protection = { audio: new Map<string, RepresentationDetails>(), video: new Map<string, RepresentationDetails>() };
 	for (const adaptation of Array.from(doc.getElementsByTagNameNS('*', 'AdaptationSet'))) {
 		for (const representation of children(adaptation, 'Representation')) {
 			const kind = representationKind(representation, adaptation);
 			if (kind !== 'audio' && kind !== 'video') continue;
 			if ((audioOnly && kind === 'video') || (videoOnly && kind === 'audio')) continue;
 			const systems = [...children(adaptation, 'ContentProtection'), ...children(representation, 'ContentProtection')];
-			const entry: TrackProtection = {};
+			const entry: RepresentationDetails = {};
 			for (const system of systems) {
 				entry.protected = true;
 				const scheme = system.getAttribute('schemeIdUri')?.toLowerCase();
@@ -139,6 +159,10 @@ function representationProtection(manifest: string, { audioOnly, videoOnly }: { 
 			if (prior && (prior.protected !== entry.protected || prior.pssh_wvd !== entry.pssh_wvd || prior.pssh_prd !== entry.pssh_prd)) {
 				throw new Error('Conflicting protection for a DASH representation');
 			}
+			if (kind === 'audio' && observeAudioCandidate) {
+				const language = representationAttribute(representation, adaptation, 'lang')?.trim() || undefined;
+				entry.manifestLanguage = prior && prior.manifestLanguage !== language ? 'ambiguous' : language;
+			}
 			protection[kind].set(id, entry);
 		}
 	}
@@ -149,7 +173,7 @@ type TrackSelection =
 	| { kind: 'video'; period: number; adaptation: number; representation: number; baseUrlOrdinals?: [number, number, number, number]; manifestUrl?: string }
 	| { kind: 'audio'; language?: string; manifestUrl?: string; serverOrdinal?: number };
 
-function pruneTracks(manifest: string, selection: TrackSelection): string {
+function pruneTracks(manifest: string, selection: TrackSelection, observeAudioCandidate?: ObserveAudioCandidate): string {
 	const fail = (message: string) => {
 		throw new Error(message);
 	};
@@ -183,7 +207,9 @@ function pruneTracks(manifest: string, selection: TrackSelection): string {
 			}
 	}
 
-	let audioChoice: { representation: Element; bandwidth: number; specific: boolean; nodes: Element[]; ordinals: number[]; server: string } | undefined;
+	let audioChoice:
+		| { representation: Element; bandwidth: number; specific: boolean; nodes: Element[]; ordinals: number[]; server: string; language: string | null; baseUrl?: string }
+		| undefined;
 	if (selection.kind === 'audio') {
 		type Base = { url: URL; server: string; ordinals: number[] };
 		const expand = (parents: Base[], node: Element): Base[] => {
@@ -216,13 +242,25 @@ function pruneTracks(manifest: string, selection: TrackSelection): string {
 						'';
 					const bandwidth = Number(representation.getAttribute('bandwidth') || adaptation.getAttribute('bandwidth'));
 					const lang = representation.getAttribute('lang') || adaptation.getAttribute('lang');
-					if (selection.language && lang && lang.toLowerCase() !== selection.language.toLowerCase()) continue;
 					if (!(kind === 'audio' || kind.startsWith('audio/')) || !Number.isFinite(bandwidth) || bandwidth <= 0) continue;
+					if (selection.language && lang && lang.toLowerCase() !== selection.language.toLowerCase()) {
+						observeAudioCandidate?.({ language: lang, bandwidth, decision: 'excluded-language' });
+						continue;
+					}
 					const nodes = [doc.documentElement, period, adaptation, representation];
 					let bases = mpdBases;
 					for (const node of nodes.slice(1)) bases = expand(bases, node);
 					for (const base of bases)
-						candidates.push({ representation, bandwidth, specific: !!selection.language && !!lang, nodes, ordinals: base.ordinals, server: base.server });
+						candidates.push({
+							representation,
+							bandwidth,
+							specific: !!selection.language && !!lang,
+							nodes,
+							ordinals: base.ordinals,
+							server: base.server,
+							language: lang,
+							baseUrl: observeAudioCandidate ? base.url.href : undefined
+						});
 				}
 		const servers = [...new Set(candidates.map((candidate) => candidate.server))];
 		const requestedServer = servers[(selection.serverOrdinal || 1) - 1] || servers[0];
@@ -230,6 +268,14 @@ function pruneTracks(manifest: string, selection: TrackSelection): string {
 			if (!audioChoice || (candidate.specific && !audioChoice.specific) || (candidate.specific === audioChoice.specific && candidate.bandwidth > audioChoice.bandwidth))
 				audioChoice = candidate;
 		}
+		if (observeAudioCandidate)
+			for (const candidate of candidates)
+				observeAudioCandidate({
+					language: candidate.language,
+					bandwidth: candidate.bandwidth,
+					baseUrl: candidate.baseUrl,
+					decision: candidate === audioChoice ? 'selected' : candidate.server === requestedServer ? 'ranked-out' : 'excluded-server'
+				});
 		if (!audioChoice) throw new Error('No usable current audio representation');
 		for (const [index, node] of audioChoice.nodes.entries())
 			for (const [choice, base] of children(node, 'BaseURL').entries()) {
@@ -265,6 +311,7 @@ export async function parse(
 		manifestUrl?: string;
 		noNetwork?: boolean;
 		preserveTrackProtection?: boolean;
+		observeAudioCandidate?: ObserveAudioCandidate;
 		requestedAudio?: LanguageItem;
 		onSkipped?: (reason: string) => void;
 		selection?: TrackSelection;
@@ -273,8 +320,8 @@ export async function parse(
 		request?: reqModule.Req;
 	} = {}
 ) {
-	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection);
-	if (parseOptions.requestedAudio) manifest = scopeRequestedAudio(manifest, parseOptions.requestedAudio, language);
+	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection, parseOptions.observeAudioCandidate);
+	if (parseOptions.requestedAudio) manifest = scopeRequestedAudio(manifest, parseOptions.requestedAudio, language, parseOptions.observeAudioCandidate);
 	if (!manifest.includes('BaseURL') && url) {
 		manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
 	}
@@ -283,7 +330,7 @@ export async function parse(
 		? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
 		: mpdParse(manifest);
 	const ret: MPDParsed = {};
-	const trackProtection = parseOptions.preserveTrackProtection || parseOptions.requestedAudio ? representationProtection(manifest, parseOptions) : undefined;
+	const trackProtection = parseOptions.preserveTrackProtection || parseOptions.requestedAudio ? representationDetails(manifest, parseOptions) : undefined;
 
 	// Audio Loop
 	for (const item of parseOptions.videoOnly || parseOptions.selection?.kind === 'video' ? [] : Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {})) {

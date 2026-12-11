@@ -242,11 +242,23 @@ try {
 		assert.equal(aria2.isAria2Url(invalid), false);
 	}
 	const scopedRequests = [];
+	const observedMedia = [];
+	const redirectedMedia = 'https://redirect.example.invalid/audio/main/frfr/0?fixture=destination';
+	const observeMediaRequest = (event) => {
+		observedMedia.push(event);
+		if (event.part === 'initialization') throw new Error('a diagnostic callback must not interrupt a transfer');
+	};
 	const proxied = {
 		argv: { proxyAll: true },
 		async getData(target, options) {
 			scopedRequests.push({ target, headers: options.headers });
-			return { ok: true, res: new Response(body(target)) };
+			const redirect = target === uri(0);
+			const res = new Response(body(target), { status: 206 });
+			Object.defineProperties(res, {
+				url: { value: redirect ? redirectedMedia : target },
+				redirected: { value: redirect }
+			});
+			return { ok: true, res };
 		}
 	};
 	const direct = {
@@ -259,8 +271,8 @@ try {
 	const nativeCount = nativeRequests.length;
 	const logCount = logs.length;
 	const [proxiedResult, directResult] = await Promise.all([
-		download(path.join(work, 'provider-proxy.m4s'), { request: proxied, userAgent: 'proxy-fixture' }),
-		download(path.join(work, 'provider-direct.m4s'), { request: direct, userAgent: 'direct-fixture' })
+		download(path.join(work, 'provider-proxy.m4s'), { request: proxied, userAgent: 'proxy-fixture', observeMediaRequest }),
+		download(path.join(work, 'provider-direct.m4s'), { request: direct, userAgent: 'direct-fixture', observeMediaRequest })
 	]);
 	assert.equal(proxiedResult.ok, true);
 	assert.equal(directResult.ok, true);
@@ -271,6 +283,25 @@ try {
 	assert.equal(scopedRequests.length, 6, 'proxied provider sends initialization and media through its own request');
 	assert(scopedRequests.every(({ headers }) => headers['User-Agent'] === 'proxy-fixture'));
 	assert.equal(nativeRequests.length, nativeCount, 'the shared request client is not used');
+	for (const backend of ['native', 'aria2c']) {
+		const events = observedMedia.filter((event) => event.backend === backend);
+		assert.equal(events.length, 6);
+		assert.equal(events[0].part, 'initialization');
+		assert.equal(events[0].url, uri('init'));
+		assert(events.slice(1).every((event) => event.part === 'media'));
+		assert.deepEqual(
+			events
+				.slice(1)
+				.map((event) => event.url)
+				.sort(),
+			playlist.segments.map((segment) => segment.uri).sort()
+		);
+	}
+	const observedRedirect = observedMedia.find((event) => event.backend === 'native' && event.url === uri(0));
+	assert.equal(observedRedirect.response.url, redirectedMedia);
+	assert.equal(observedRedirect.response.status, 206);
+	assert.equal(observedRedirect.response.redirected, true);
+	assert(observedMedia.filter((event) => event.backend === 'aria2c').every((event) => event.response === undefined));
 	assert(
 		jobs.slice(jobCount).every(({ args }) => args.includes('--user-agent=direct-fixture')),
 		'only the direct provider may use aria2'

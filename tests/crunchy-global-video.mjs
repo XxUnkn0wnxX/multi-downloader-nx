@@ -1122,6 +1122,7 @@ const mediaLogs = [],
 	muxCalls = [];
 const fakePssh = Buffer.from('synthetic-pssh').toString('base64');
 const japaneseAudioPssh = Buffer.from('synthetic-japanese-audio').toString('base64');
+const audioDebugAuth = 'synthetic-audio-debug-user-auth';
 const frenchAudioPssh = Buffer.from('synthetic-french-audio').toString('base64');
 const japaneseAudioKey = '0123456789abcdef0123456789abcdef';
 const control = {
@@ -1217,7 +1218,13 @@ const mediaMpd = (source, family) => {
 	const audio = `<AdaptationSet mimeType="audio/mp4" lang="${locale}">${audioProtection}<Representation id="low" bandwidth="128000"><SegmentTemplate timescale="1" duration="2" initialization="low-init.mp4" media="low-$Number$.m4s"/></Representation><Representation id="high" bandwidth="192000"><SegmentTemplate timescale="1" duration="2" initialization="high-init.mp4" media="high-$Number$.m4s"/></Representation></AdaptationSet>`;
 	const alternate = `<AdaptationSet mimeType="audio/mp4" lang="fr-FR">${audioProtection.replace(fakePssh, frenchAudioPssh)}<Representation id="french" bandwidth="192000"><SegmentTemplate timescale="1" duration="2" initialization="french-init.mp4" media="french-$Number$.m4s"/></Representation></AdaptationSet>`;
 	const mixed = source === 'JA' && family === 'current' && control.japaneseAudio;
-	const japaneseAudio = mixed === 'missing-protection' ? audio.replace(/<cenc:pssh>.*?<\/cenc:pssh>/, '') : audio.replace(fakePssh, japaneseAudioPssh);
+	let japaneseAudio = mixed === 'missing-protection' ? audio.replace(/<cenc:pssh>.*?<\/cenc:pssh>/, '') : audio.replace(fakePssh, japaneseAudioPssh);
+	if (mixed === 'trace-conflict' || mixed === 'trace-redirect') {
+		japaneseAudio = japaneseAudio.replace(/(initialization|media)="([^"]+)"/g, (_, field, filename) => {
+			const pathLocale = mixed === 'trace-conflict' && filename.startsWith('high-') ? 'frfr' : 'jajp';
+			return `${field}="audio/main/${pathLocale}/${filename}?t=synthetic-cdn-signature&amp;access_token=${audioDebugAuth}"`;
+		});
+	}
 	const tracks = mixed === 'french-only' ? alternate : mixed ? japaneseAudio + alternate : audio;
 	const audioTracks = mixed === 'grouped' ? tracks.replaceAll(/(<AdaptationSet[^>]*>)/g, '$1<Label>Main</Label>') : tracks;
 	const result = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static" mediaPresentationDuration="${duration}">${bases}<Period><AdaptationSet mimeType="video/mp4"${fps}>${videoProtection}${other}<Representation id="${id}" bandwidth="${bandwidth}" width="1920" height="1080">${videoAddress}</Representation></AdaptationSet>${audioTracks}</Period></MPD>`;
@@ -1240,6 +1247,27 @@ const mediaLogger = {
 	debug: (...a) => mediaLogs.push(a)
 };
 const selectedHeads = [];
+const dashAudioTraceLines = () => mediaLogs.map(([line]) => String(line)).filter((line) => line.startsWith('[DEBUG] DASH audio '));
+const audioTraceLogMask = compile('modules/module.log-mask.ts');
+audioTraceLogMask.registerLogCredentials('trace-fixture', { access_token: audioDebugAuth }, ['access_token']);
+function traceFixtureAudioRequest({ observeMediaRequest, m3u8json }, redirect = false) {
+	if (!observeMediaRequest) return;
+	const segment = m3u8json.segments[0];
+	const init = segment.map.uri;
+	const url = segment.uri;
+	observeMediaRequest({ part: 'initialization', backend: 'native', url: init, range: 'bytes=0-1679', response: { status: 206, url: init } });
+	const media = { part: 'media', backend: 'native', url, range: 'bytes=1680-501679', response: { status: 206, url } };
+	observeMediaRequest(media);
+	observeMediaRequest({ ...media, range: 'bytes=501680-1001679' });
+	if (redirect) {
+		const final = url.replace('/audio/main/jajp/', '/audio/main/frfr/').replace('cdn.example.test', 'redirect.example.test');
+		observeMediaRequest({
+			...media,
+			range: 'bytes=1001680-1501679',
+			response: { status: 206, redirected: true, url: final }
+		});
+	}
+}
 let selectedReqInstances = 0;
 const realTransform = compile('modules/module.transform-mpd.ts', {
 	'./module.langsData': langData,
@@ -2467,6 +2495,42 @@ try {
 	assert(mediaLogs.some((entry) => String(entry[0]).includes('Selected video:') && String(entry[0]).includes('[V:jpn]')));
 } finally {
 	langData.findLang = originalFindLang;
+}
+
+{
+	const savedDebug = service.debug;
+	const debugOptions = { ...mediaOptions, dubLang: ['jpn'], qall: false, novids: true };
+	try {
+		for (const { debug, dryRun, redirect } of [
+			{ debug: true, dryRun: true, redirect: false },
+			{ debug: true, dryRun: false, redirect: false },
+			{ debug: true, dryRun: false, redirect: true },
+			{ debug: false, dryRun: false, redirect: false }
+		]) {
+			service.debug = debug;
+			resetGlobal({ japaneseAudio: redirect ? 'trace-redirect' : 'trace-conflict' });
+			control.onMediaDownload = (options) => traceFixtureAudioRequest(options, redirect);
+			assert.equal(await service.downloadEpisode(japaneseMediaData, { ...debugOptions, dryRun }), true, 'debugging leaves the selected track eligible');
+			assert.equal(downloads.length, dryRun ? 0 : 1);
+			assert.equal(licenseCalls.length, dryRun ? 0 : 1);
+			const lines = dashAudioTraceLines().map(audioTraceLogMask.maskLogCredentials);
+			if (!debug) {
+				assert.deepEqual(lines, []);
+				continue;
+			}
+			assert(lines.some((line) => line.includes('Play requested=jpn manifest MPD=fr-FR') && line.endsWith('excluded-language')));
+			assert(lines.some((line) => line.includes('ranked=2 selected=2')));
+			const selected = lines.find((line) => line.includes('candidate=2 selected MPD=ja-JP label=jpn'));
+			assert(selected?.includes(`/audio/main/${redirect ? 'jajp' : 'frfr'}/high-init.mp4?t=synthetic-cdn-signature&access_token=****auth`));
+			assert(lines.every((line) => !line.includes(audioDebugAuth)));
+			const transfers = lines.filter((line) => line.includes('native GET'));
+			assert.equal(transfers.length, dryRun ? 0 : redirect ? 3 : 2);
+			if (redirect) assert(transfers[2].includes('range=bytes=1001680-1501679 -> HTTP 206 redirected https://redirect.example.test/JA/current/audio/main/frfr/'));
+		}
+	} finally {
+		service.debug = savedDebug;
+		delete control.onMediaDownload;
+	}
 }
 
 resetGlobal({ reorder: true });
@@ -5917,8 +5981,23 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						for (const dryRun of [true, false]) {
 							resetGlobal({ videoClear: true, audioClear: true });
 							offlineEvents.length = 0;
-							control.onMediaDownload = () => offlineEvents.push({ kind: 'media' });
-							assert.equal(await service.downloadEpisode(data, { ...offlineOutputOptions, dubLang: [audio], qallLanguages: extra, dryRun }), true);
+							const previousDebug = service.debug;
+							control.onMediaDownload = (options) => {
+								offlineEvents.push({ kind: 'media' });
+								traceFixtureAudioRequest(options);
+							};
+							try {
+								if (audio === 'jpn') service.debug = true;
+								assert.equal(await service.downloadEpisode(data, { ...offlineOutputOptions, dubLang: [audio], qallLanguages: extra, dryRun }), true);
+							} finally {
+								service.debug = previousDebug;
+							}
+							if (audio === 'jpn') {
+								const trace = dashAudioTraceLines();
+								assert(trace.some((line) => line.includes('offline requested=jpn manifest MPD=ja-JP') && line.includes(' selected base=')));
+								assert(trace.some((line) => line.includes('offline requested=jpn candidate=1 selected MPD=ja-JP label=jpn')));
+								assert.equal(trace.filter((line) => line.includes('native GET')).length, dryRun ? 0 : 2);
+							}
 							assert.equal(offlineUnavailable, undefined, 'filtered scope fits the offline discovery budget');
 							assert.deepEqual([...new Set(offlineEvents.filter(({ kind }) => kind === 'acquire').map(({ guid }) => guid))], scope);
 							assert.equal(offlineEvents.filter(({ kind }) => kind === 'acquire').length, scope.length * 4 + 2);
