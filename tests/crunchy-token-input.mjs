@@ -758,10 +758,7 @@ try {
 				assert.equal(routing.video.session, phone);
 				assert.equal(routing.audio, routing.video);
 			}
-			assert.equal(
-				logs.filter(([, message]) => message.includes('Both tracks use the saved Android phone login. --vstream, --astream and --cstream are overridden.')).length,
-				1
-			);
+			assert.equal(logs.filter(([, message]) => message === 'Offline route pipeline enabled (--offline-lic). Both tracks use the saved Android phone login.').length, 1);
 			logs.length = 0;
 			cfg.loadCRSessions = () => ({ sessions: {} });
 			const { service, calls } = makeService({});

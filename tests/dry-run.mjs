@@ -1000,7 +1000,7 @@ try {
 				'missing dubs': ['episode policy']
 			};
 			assert.deepEqual(events, expected[scenario]);
-			assert.equal(logs.filter(([, line]) => line.includes('Both tracks use the saved Android phone login. --vstream and --astream are overridden.')).length, 1);
+			assert.equal(logs.filter(([, line]) => line === 'Offline route pipeline enabled (--offline-lic). Both tracks use the saved Android phone login.').length, 1);
 			if (scenario === 'incompatible dubs') assert(logs.some(([, line]) => line.includes('shared offline video for fra, deu')));
 			if (scenario === 'missing dubs') assert(logs.some(([, line]) => line.includes('Selected audio languages were not found: Polish, jpn')));
 		}

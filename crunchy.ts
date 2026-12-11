@@ -1744,7 +1744,7 @@ export default class Crunchy implements ServiceClass {
 
 	private async resolvePlaybackRouting(options: PlaybackSelection, verifyLegacyAccount = !options.novids && options.hslang === 'none'): Promise<PlaybackRouting | undefined> {
 		if (options.offlineLic && !(this.commandRecovery?.experimentalNoticeShown || this.experimentalNoticeShown)) {
-			console.info('Experimental Crunchyroll pipeline enabled. Both tracks use the saved Android phone login. --vstream, --astream and --cstream are overridden.');
+			console.info('Offline route pipeline enabled (--offline-lic). Both tracks use the saved Android phone login.');
 			this.experimentalNoticeShown = true;
 			if (this.commandRecovery) this.commandRecovery.experimentalNoticeShown = true;
 		}
