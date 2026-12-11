@@ -58,6 +58,7 @@ function compile(file, deps = {}, overrides = {}) {
 
 // Use the production registry here, not the minimal language fixture below.
 const sharedLanguages = compile('modules/module.langsData.ts');
+assert.equal(sharedLanguages.compactLanguageTags(['zz-ZZ', 'ja-JP', 'es-419', 'en-US', 'es-LA', 'aa-AA']), 'en, es-419, ja, aa-AA, zz-ZZ');
 // Retire the unmapped Funimation-era Mandarin tag without losing mapped Chinese locales.
 assert(!sharedLanguages.languages.some(({ code }) => code === 'cmn'));
 assert(!sharedLanguages.dubLanguageCodes.includes('cmn'));
@@ -285,6 +286,79 @@ function throwsCliError(action, pattern) {
 		process.stderr.write = originalStderrWrite;
 	}
 }
+
+const episodeSelector = compile('modules/module.parseSelect.ts', { './log': { console: output } }).default;
+for (const service of ['crunchy', 'hidive']) {
+	for (const [flags, wanted] of [
+		[
+			['-e', '1-4'],
+			['1', '2', '3', '4']
+		],
+		[
+			['-e', '1', '-', '4'],
+			['1', '2', '3', '4']
+		],
+		[
+			['-e', '1,', '4,', '6-8'],
+			['1', '4', '6', '7', '8']
+		],
+		[
+			['-e', '1,3,5-7'],
+			['1', '3', '5', '6', '7']
+		],
+		[
+			['--episode', '1', ',', '4', '-', '6'],
+			['1', '4', '5', '6']
+		],
+		[
+			['--episode=1,', '3', '-', '4'],
+			['1', '3', '4']
+		],
+		[
+			['-e1,', '3', '-', '4'],
+			['1', '3', '4']
+		],
+		[
+			['-e', '1, 3 - 4'],
+			['1', '3', '4']
+		],
+		[
+			['-e', '1 S2 - 4'],
+			['1', 'S2', 'S3', 'S4']
+		]
+	]) {
+		const parsed = parse([...flags, '-s', '123456789'], {}, undefined, false, false, service);
+		assert.equal(parsed.s, '123456789');
+		assert.deepEqual(Array.from(episodeSelector(parsed.e).values), wanted, service + ' ' + flags.join(' '));
+	}
+	assert.equal(parse(['-e', '1,', '3', '-q2', '-s', '123456789'], {}, undefined, false, false, service).q, 2);
+	assert.equal(parse(['-e', '1', '--', '3'], {}, undefined, false, false, service).e, '1');
+	assert.equal(parse(['-e', '1', '-', '4'], {}, { e: '2 , 4 - 5' }, true, false, service).e, '2,4-5');
+	for (const flags of [
+		['-e'],
+		['-e', '--dry-run'],
+		['--episode='],
+		['-e', '1,', '--', '3'],
+		['-e', '1,,3'],
+		['-e', '1,', 'word'],
+		['-e', '1', '-', 'word'],
+		['-e', '1', '-'],
+		['-e', '1 2,3'],
+		['-e', '1', '3'],
+		['-e', '3-1,5'],
+		['-e', '1-', '-e', '3']
+	]) {
+		const diagnostic = throwsCliError(() => parse(['-s', '123456789', ...flags], {}, undefined, false, false, service), /exit 1/);
+		assert.match(diagnostic, /Invalid episode selection for -e.*-e 1, 4, 6-10/);
+	}
+}
+assert.equal(parse(['-e', '1,', '2'], {}, undefined, false, false, 'adn').e, '1,');
+assert.equal(parse(['--checklangs', '-e', 'EPISODE01,', 'EPISODE02']).e, 'EPISODE01,EPISODE02');
+assert.equal(parse(['--checklangs', '-e', '1001,', '1002'], {}, undefined, false, false, 'hidive').e, '1001,1002');
+assert.match(
+	throwsCliError(() => parse(['-e', '1001,1002'], {}, undefined, false, false, 'hidive'), /exit 1/),
+	/one numeric HIDIVE content ID.*-e 1, 4, 6-10/
+);
 
 const archivedSeason = { but: true, all: false, service: 'hidive', e: '4', s: '120' };
 assert.equal(parse([], {}).q, 0);
@@ -850,7 +924,7 @@ assert.equal(parse(['--nosess', '--token', 'fixture-cookie', '-e', 'FIXTURE01'],
 assert.throws(() => parse(['--downloadArchive'], { crunchyroll: { qall: ['fixture-invalid'] } }), /Invalid language tags for --qall/);
 for (const value of [true, 'deu', ['deu']]) {
 	const wrongGroup = { hidive: { qall: value }, adn: { qall: value } };
-	for (const service of ['crunchy', 'hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], wrongGroup, undefined, false, false, service).qall, false);
+	for (const service of ['crunchy', 'hidive', 'adn']) assert.equal(parse(['-e', '123456789'], wrongGroup, undefined, false, false, service).qall, false);
 	assert.deepEqual(Array.from(groupedDefaultConflicts({ ...wrongGroup, crunchyroll: { qall: true } })), []);
 }
 for (const [value, enabled, tags] of [
@@ -863,7 +937,7 @@ for (const [value, enabled, tags] of [
 	const crunchy = parse(['-e', 'FIXTURE01'], cfg);
 	assert.equal(crunchy.qall, enabled);
 	assert.deepEqual(crunchy.qallLanguages && Array.from(crunchy.qallLanguages), tags);
-	for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], cfg, undefined, false, false, service).qall, false);
+	for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', '123456789'], cfg, undefined, false, false, service).qall, false);
 	assert.equal(parse(['--search', 'fixture'], cfg).qall, false);
 }
 const overriddenGlobalQall = { global: { qall: ['deu'] }, crunchyroll: { qall: ['jpn'] } };
@@ -881,7 +955,7 @@ assert.equal(parse(['--search', 'fixture'], invalidGlobalQall).qall, false);
 assert.equal(parse(['--check-status'], invalidGlobalQall).qall, false);
 assert.throws(() => parse(['-e', 'FIXTURE01', '--', '--help'], invalidGlobalQall), /Invalid language tags for --qall/);
 assert.throws(() => parse(['-e', 'FIXTURE01', '--', '--help'], { global: { threads: 20 } }), /--threads requires an integer from 1 to 16/);
-for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', 'FIXTURE01'], invalidGlobalQall, undefined, false, false, service).qall, false);
+for (const service of ['hidive', 'adn']) assert.equal(parse(['-e', '123456789'], invalidGlobalQall, undefined, false, false, service).qall, false);
 for (const service of ['hidive', 'adn']) {
 	assert.throws(() => parse(['--qall', 'deu'], {}, undefined, false, false, service), /--qall is unavailable/);
 }

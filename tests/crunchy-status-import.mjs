@@ -20,11 +20,25 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
 async function run(
 	args,
-	{ exitCode = 1, page, exactMessage, defaults = '', archiveData, allowArchiveReader = false, authReport = false, statusReport, homeOverride = false, instanceBusy = false } = {}
+	{
+		exitCode = 1,
+		page,
+		exactMessage,
+		defaults = '',
+		archiveData,
+		allowArchiveReader = false,
+		authReport = false,
+		statusReport,
+		homeOverride = false,
+		instanceBusy = false,
+		commanderError = false
+	} = {}
 ) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-status-import-'));
 	const originalExitCode = process.exitCode;
+	const originalExit = process.exit;
 	const originalStdoutWrite = process.stdout.write;
+	const originalStderrWrite = process.stderr.write;
 	let exitFailure;
 	const exitTrap = (error) => {
 		exitFailure = error;
@@ -55,6 +69,10 @@ async function run(
 		const messages = [];
 		const capture = (message) => messages.push(String(message));
 		process.stdout.write = (message) => (capture(message), true);
+		if (commanderError) {
+			process.exit = fakeProcess.exit;
+			process.stderr.write = (message) => (capture(message), true);
+		}
 		const logger = { ...quiet, info: capture, error: capture, log: capture };
 		process.on('unhandledRejection', exitTrap);
 		let requests = 0;
@@ -166,7 +184,9 @@ async function run(
 		}
 	} finally {
 		process.off('unhandledRejection', exitTrap);
+		process.exit = originalExit;
 		process.stdout.write = originalStdoutWrite;
+		process.stderr.write = originalStderrWrite;
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
 }
@@ -179,6 +199,14 @@ await run(['--service', 'crunchy', '--check-status'], {
 	homeOverride: true
 });
 await run(['--service', 'hidive', '--check-status'], { defaults: 'dubLang: [fixture-invalid]\nupdate: true\n' });
+for (const service of ['crunchy', 'hidive']) {
+	for (const mode of [['--dry-run'], ['--checklangs', '--offline-lic']]) {
+		await run(['--service', service, '-s', '123456789', '-e', '1,', '4-', ...mode], {
+			page: /Invalid episode selection for -e.*-e 1, 4, 6-10/,
+			commanderError: true
+		});
+	}
+}
 // No arguments and a help flag alone always show general help, regardless of saved defaults.
 await run([], { exitCode: 0, page: /Usage:/ });
 await run([], { exitCode: 0, page: /Usage:/, defaults: 'service: crunchy\n' });

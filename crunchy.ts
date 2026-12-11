@@ -6539,7 +6539,13 @@ export default class Crunchy implements ServiceClass {
 		let shown = 0;
 		let complete = true;
 		const print = (heading: string, items: CrunchyLanguageMetadata[]) => {
-			const dubs = [...new Set(items.flatMap((item) => [item.audio_locale, ...(item.versions ?? []).map((version) => version.audio_locale)]).filter(Boolean))];
+			const dubs = [
+				...new Set(
+					items
+						.flatMap((item) => [item.audio_locale, ...(item.versions ?? []).map((version) => version.audio_locale)])
+						.filter((locale): locale is string => Boolean(locale))
+				)
+			];
 			const subs = [...new Set(items.flatMap((item) => item.subtitle_locales ?? []).filter(Boolean))];
 			console.info(heading);
 			if (offlineLic) {
@@ -6547,13 +6553,10 @@ export default class Crunchy implements ServiceClass {
 				const availability = count > 0 ? 'Advertised' : items.every((item) => item.available_offline === false) ? 'Unavailable' : 'Unreported';
 				console.info(`  Offline availability: ${availability}`);
 			}
-			const audio = dubs.map((locale) => {
-				const lang = langsData.languages.find((item) => item.cr_locale === locale);
-				return lang ? `${lang.name} (${lang.code}, ${locale})` : locale;
-			});
 			const qualifier = offlineLic ? ' (catalogue)' : '';
-			console.info(`  Audio${qualifier}: ${audio.join(', ') || 'Unreported'}`);
-			console.info(`  Subtitles${qualifier}: ${subs.join(', ') || (items.every((item) => Array.isArray(item.subtitle_locales)) ? 'None advertised' : 'Unreported')}`);
+			const subtitleStatus = items.every((item) => Array.isArray(item.subtitle_locales)) ? 'None advertised' : 'Unreported';
+			console.info(`    - Versions${qualifier}: ${langsData.compactLanguageTags(dubs) || 'Unreported'}`);
+			console.info(`    - Subtitles${qualifier}: ${langsData.compactLanguageTags(subs) || subtitleStatus}`);
 			shown++;
 		};
 		if (series) {

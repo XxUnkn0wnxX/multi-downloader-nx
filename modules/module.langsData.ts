@@ -181,6 +181,14 @@ const sortTags = (data: string[]) => {
 	return sort.map((e) => e.locale as string);
 };
 
+const compactLanguageTags = (tags: readonly string[], find: (tag: string) => LanguageItem | undefined = fixAndFindCrLC) => {
+	const short = tags.map((tag) => {
+		const language = find(tag);
+		return language && language.code !== 'und' ? language.locale : tag;
+	});
+	return sortTags([...new Set(short)].sort()).join(', ');
+};
+
 const subsFile = (fnOutput: string, subsIndex: string, langItem: LanguageItem, isCC: boolean, ccTag: string, isSigns?: boolean, format?: string) => {
 	subsIndex = (parseInt(subsIndex) + 1).toString().padStart(2, '0');
 	return `${fnOutput}.${subsIndex}.${langItem.code}.${langItem.language}${isCC ? `.${ccTag}` : ''}${isSigns ? '.signs' : ''}.${format ? format : 'ass'}`;
@@ -232,5 +240,6 @@ export {
 	parseSubtitlesArray,
 	sortSubtitles,
 	sortTags,
+	compactLanguageTags,
 	subsFile
 };

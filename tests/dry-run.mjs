@@ -91,6 +91,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'./modules/module.langsData': {
 			languages,
 			dubLanguageCodes: ['fra', 'deu', 'pol'],
+			compactLanguageTags: requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url).compactLanguageTags,
 			fixAndFindCrLC: (a) => a,
 			fixLanguageTag: (a) => a,
 			findLang: () => ({ code: 'und', name: 'Undetermined' })
@@ -453,8 +454,8 @@ try {
 		};
 		assert.equal(await service.cli(), true);
 		assert.deepEqual(calls, [...Object.keys(rows), playback.dash[0].url]);
-		assert(logs.some(([, value]) => value === '  Audio: French (fra)'));
-		assert(logs.some(([, value]) => value === '  Subtitles: fr-FR, de-DE'));
+		assert(logs.some(([, value]) => value === '    - Versions: fr'));
+		assert(logs.some(([, value]) => value === '    - Subtitles: fr, de'));
 		assert(logs.every(([, value]) => !/Quality|Playlist URL/.test(value)));
 		assert(Object.values(effects).every((count) => count === 0));
 
@@ -486,10 +487,10 @@ try {
 		};
 		assert.equal(await service.cli(), true);
 		assert.deepEqual(calls, ['/v4/vod/55', '/v4/vod/540']);
-		assert(logs.some(([, value]) => value === '  Offline audio: French (fra)'));
+		assert(logs.some(([, value]) => value === '    - Versions (catalogue): fr'));
 		assert(logs.some(([, value]) => value === '[E.540] Fixture movie'));
 		assert(logs.some(([, value]) => value === '  Offline availability: DENIED'));
-		assert(logs.some(([, value]) => value === '  Offline subtitles: Unreported by the catalogue'));
+		assert(logs.some(([, value]) => value === '    - Subtitles (catalogue): Unreported'));
 		assert(Object.values(effects).every((count) => count === 0));
 	});
 	hd.apiReq = async (endpoint) => (endpoint.startsWith('/v5/') ? v5Unavailable() : jsonResponse(episodeData));

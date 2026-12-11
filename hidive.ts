@@ -1486,12 +1486,12 @@ export default class Hidive implements ServiceClass {
 			console.error('No HIDIVE episodes matched the selection.');
 			return false;
 		}
-		const describe = (raw: string) => {
-			const lang = langsData.languages.find(({ code, cr_locale, new_hd_locale }) =>
-				[code, cr_locale, new_hd_locale].some((value) => value?.toLowerCase() === raw.toLowerCase())
+		const compactTags = (tags: string[]) =>
+			langsData.compactLanguageTags(tags, (raw) =>
+				langsData.languages.find(({ code, locale, cr_locale, new_hd_locale }) =>
+					[code, locale, cr_locale, new_hd_locale].some((value) => value?.toLowerCase() === raw.toLowerCase())
+				)
 			);
-			return lang ? `${lang.name} (${lang.code})` : raw;
-		};
 		for (const row of episodes) {
 			if (options.offlineLic) {
 				const episode = row.contentDownload?.permission && Array.isArray(row.offlinePlaybackLanguages) ? row : await service.getEpisodeData(row.id, owner, false);
@@ -1501,9 +1501,9 @@ export default class Hidive implements ServiceClass {
 				}
 				console.info(`[E.${episode.id}] ${episode.title}`);
 				console.info(`  Offline availability: ${episode.contentDownload?.permission === 'ALLOWED' ? 'Allowed' : (episode.contentDownload?.permission ?? 'Unreported')}`);
-				const audio = Array.isArray(episode.offlinePlaybackLanguages) ? [...new Set(episode.offlinePlaybackLanguages)].map(describe) : [];
-				console.info(`  Offline audio: ${audio.join(', ') || 'Unreported'}`);
-				console.info('  Offline subtitles: Unreported by the catalogue');
+				const audio = Array.isArray(episode.offlinePlaybackLanguages) ? compactTags(episode.offlinePlaybackLanguages) : '';
+				console.info(`    - Versions (catalogue): ${audio || 'Unreported'}`);
+				console.info('    - Subtitles (catalogue): Unreported');
 				continue;
 			}
 			const lookup = await service.getPlaybackEpisode(row.id, owner);
@@ -1531,14 +1531,14 @@ export default class Hidive implements ServiceClass {
 			try {
 				const read = inspectDash as unknown as (xml: string, opts: { manifestUri: string }) => ReturnType<typeof inspectDash>;
 				const audio = Object.values(read(body, { manifestUri: dash.url }).mediaGroups?.AUDIO?.audio ?? {}).flatMap((track) =>
-					typeof track.language === 'string' && track.language ? [describe(track.language)] : []
+					typeof track.language === 'string' && track.language ? [track.language] : []
 				);
 				const subs = Array.isArray(dash.subtitles)
 					? dash.subtitles.flatMap((sub) => (sub?.format === 'vtt' && sub.language && httpsMediaUrl(sub.url) ? [sub.language] : []))
 					: [];
 				console.info(`[E.${lookup.episode.id}] ${lookup.episode.title}`);
-				console.info(`  Audio: ${[...new Set(audio)].join(', ') || 'Unreported'}`);
-				console.info(`  Subtitles: ${[...new Set(subs)].join(', ') || (Array.isArray(dash.subtitles) ? 'None advertised' : 'Unreported')}`);
+				console.info(`    - Versions: ${compactTags(audio) || 'Unreported'}`);
+				console.info(`    - Subtitles: ${compactTags(subs) || (Array.isArray(dash.subtitles) ? 'None advertised' : 'Unreported')}`);
 			} catch {
 				console.error(`HIDIVE episode ${row.id} language tracks could not be read.`);
 				return false;

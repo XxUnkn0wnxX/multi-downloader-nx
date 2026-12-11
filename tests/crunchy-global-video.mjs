@@ -1094,6 +1094,7 @@ const languageItems = [
 ];
 const langData = {
 	languages: languageItems,
+	compactLanguageTags: compile('modules/module.langsData.ts').compactLanguageTags,
 	findLang: (locale) => languageItems.find((language) => language.cr_locale === locale) ?? languageItems[0],
 	fixLanguageTag: (locale) => locale,
 	fixAndFindCrLC: (locale) => languageItems.find((language) => language.cr_locale === locale) ?? languageItems[0],
@@ -3403,7 +3404,8 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 	const originalLoad = loader.loadCRSessions;
 	const phone = { auth_type: 'android', account_id: 'fixture-account', device_id: 'fixture-phone', device_user_agent: 'fixture-phone-ua', access_token: 'fixture-phone-token' };
 	const web = { auth_type: 'web', account_id: 'fixture-account', device_id: 'fixture-web', access_token: 'fixture-web-token' };
-	const first = { ...episode('EPISODE01', 1), title: 'Episode one', subtitle_locales: ['en-US', 'de-DE'], available_offline: true };
+	const first = { ...episode('EPISODE01', 56), title: 'Episode one', subtitle_locales: ['de-DE', 'en-US', 'en-US'], available_offline: true };
+	const second = { ...episode('EPISODE02', 57), title: 'Episode two', subtitle_locales: [] };
 	const special = { ...episode('SPECIAL01', 2, null), episode: 'special', title: 'Bonus episode', audio_locale: 'ja-JP', subtitle_locales: ['fr-FR'] };
 	const movie = { id: 'MOVIE0001', type: 'movie', title: 'Fixture movie', movie_metadata: { audio_locale: 'fr-FR', subtitle_locales: ['en-US'], available_offline: false } };
 	const calls = [];
@@ -3424,19 +3426,22 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 				if (cliArgs.offlineLic) assert.equal(opts.headers['User-Agent'], 'fixture-phone-ua');
 				calls.push(url.pathname);
 				if (url.pathname.endsWith('/series/SERIES001/seasons')) return { ok: true, res: Response.json({ total: 1, data: [{ id: 'SEASON001', identifier: 'show|S1' }] }) };
-				if (url.pathname.endsWith('/seasons/SEASON001/episodes')) return { ok: true, res: Response.json({ total: 2, data: [first, special] }) };
+				if (url.pathname.endsWith('/seasons/SEASON001/episodes')) return { ok: true, res: Response.json({ total: 3, data: [first, second, special] }) };
 				assert(url.pathname.endsWith('/objects/EPISODE01,MOVIE0001'));
 				return { ok: true, res: Response.json({ total: 2, data: [movie, { id: first.id, title: first.title, episode_metadata: first }] }) };
 			}
 		};
 		const options = { checklangs: true, locale: 'en-US', numbers: 1, dubLang: ['hin'], tsd: true };
 		resetGlobal();
-		cliArgs = { ...options, s: 'SEASON001' };
+		cliArgs = { ...options, s: 'SEASON001', e: '56-57' };
 		assert.equal(await service.cli(), true);
 		assert.deepEqual(calls.splice(0), ['/content/v2/cms/seasons/SEASON001/episodes']);
 		assert(mediaLogs.some(([line]) => String(line).includes('[E:EPISODE01]')));
-		assert(mediaLogs.some(([line]) => String(line).includes('[E:SPECIAL01]')));
-		assert(mediaLogs.some(([line]) => line === '  Subtitles: en-US, de-DE'));
+		assert(mediaLogs.some(([line]) => String(line).includes('[E:EPISODE02]')));
+		assert(mediaLogs.every(([line]) => !String(line).includes('[E:SPECIAL01]')));
+		assert(mediaLogs.some(([line]) => line === '    - Versions: en, ja'));
+		assert(mediaLogs.some(([line]) => line === '    - Subtitles: en, de'));
+		assert(mediaLogs.some(([line]) => line === '    - Subtitles: None advertised'));
 		resetGlobal();
 		cliArgs = { ...options, series: 'SERIES001', s: 'SEASON001', e: 'S1' };
 		assert.equal(await service.cli(), true);
@@ -3452,7 +3457,8 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 			mediaLogs.map(([line]) => String(line)).filter((line) => /^\[[EM]:/.test(line)),
 			['[E:EPISODE01] Episode one', '[M:MOVIE0001] Fixture movie']
 		);
-		assert(mediaLogs.some(([line]) => line === '  Subtitles (catalogue): en-US'));
+		assert(mediaLogs.some(([line]) => line === '    - Subtitles (catalogue): en'));
+		assert(mediaLogs.some(([line]) => line === '  Offline availability: Unavailable'));
 		assert.equal(downloads.length + licenseCalls.length + muxCalls.length + archiveWrites.length + mediaRequests.length, 0);
 	} finally {
 		service.req = originalReq;

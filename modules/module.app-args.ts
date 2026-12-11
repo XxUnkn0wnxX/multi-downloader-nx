@@ -126,8 +126,42 @@ export type ArgvType = typeof argvC;
 
 const singleServiceError = 'Choose one service per command. Put --service and its name first.';
 
+const supportsSpacedEpisodeSelectors = (service?: string) => service === 'crunchy' || service === 'hidive';
+const compactEpisodeSelector = (value: string) =>
+	value
+		.trim()
+		.replace(/\s*([,-])\s*/g, '$1')
+		.replace(/\s+/g, ' ');
+const episodeSelectorUsage = 'Invalid episode selection for -e. For a season or series, use a list, a range, or both, for example -e 1, 4, 6-10.';
+const episodeSelectorTerm = /^(?:[A-Za-z]*(?:\d+(?:\.\d+)?|\.\d+)|[A-Z0-9]{9,})$/;
+
+function validEpisodeSelector(value: string): boolean {
+	return value.split(value.includes(',') ? ',' : ' ').every((part) => {
+		if (episodeSelectorTerm.test(part)) return true;
+		const range = /^[A-Za-z]*(\d+(?:\.\d+)?|\.\d+)-(\d+(?:\.\d+)?|\.\d+)$/.exec(part);
+		if (!range) return false;
+		const end = Number(range[2]);
+		return Number.isSafeInteger(Math.trunc(end)) && Number(range[1]) <= end;
+	});
+}
+
+function readEpisodeSelector(program: Command, operands: readonly string[], first: string, start: number) {
+	let value = compactEpisodeSelector(first);
+	let end = start;
+	for (let index = start + 1; index < operands.length; index++) {
+		const part = compactEpisodeSelector(operands[index]);
+		// A following flag ends the operand. Remaining fragments must join with a separator.
+		if (/^-\D/.test(part)) break;
+		if (!part || (!/[,-]$/.test(value) && !/^[,-]/.test(part))) program.error(episodeSelectorUsage);
+		value += part;
+		end = index;
+	}
+	if (!validEpisodeSelector(value)) program.error(episodeSelectorUsage);
+	return { value, end };
+}
+
 // Normalize legacy CLI spellings while preserving positional arguments after the delimiter.
-const processArgv = (program: Command, requireSingleService = false) => {
+const processArgv = (program: Command, requireSingleService = false, service?: string) => {
 	const argv = process.argv.slice(0, 2);
 	let requiredOperand = false;
 	let sawService = false;
@@ -166,6 +200,16 @@ const processArgv = (program: Command, requireSingleService = false) => {
 		}
 
 		const next = process.argv[i + 1];
+		if (!requiredOperand && supportsSpacedEpisodeSelectors(service)) {
+			const attached = /^(?:--episode=|-e(?=[A-Z\d]))(.*)$/.exec(arg)?.[1];
+			if (attached !== undefined || arg === '-e' || arg === '--episode') {
+				if (attached === undefined && (next === undefined || /^-\D/.test(next))) program.error(episodeSelectorUsage);
+				const selection = readEpisodeSelector(program, process.argv, attached ?? next, attached === undefined ? i + 1 : i);
+				push(`--episode=${selection.value}`);
+				i = selection.end;
+				continue;
+			}
+		}
 		const isDeviceOption = arg === '--device' || arg === '-device' || arg.startsWith('--device=');
 		if (isDeviceOption) {
 			if (sawDevice) program.error('Use --device only once per command.');
@@ -516,7 +560,7 @@ const appArgv = (
 		: cfg;
 	const defaultErrors: unknown[] = [];
 	const argv = getCommander(defaults, isGUI, !isGUI, provider, isGUI ? undefined : defaultErrors);
-	const processed = processArgv(argv, !isGUI);
+	const processed = processArgv(argv, !isGUI, isGUI ? undefined : provider);
 	argv.parse(processed.argv);
 	const parsed = argv.opts() as ArgvType;
 	validateWebProfile(parsed, processed.webProfile);
@@ -532,6 +576,15 @@ const appArgv = (
 		process.exit(0);
 	}
 	if (defaultErrors.length) throw defaultErrors[0];
+	if (!isGUI && supportsSpacedEpisodeSelectors(provider) && typeof parsed.episode === 'string') {
+		if (!validEpisodeSelector(parsed.episode)) argv.error(episodeSelectorUsage);
+		if (provider === 'hidive' && !parsed.s && !parsed.series && !parsed.checklangs) {
+			const id = Number(parsed.episode);
+			if (!/^\d+$/.test(parsed.episode) || !Number.isSafeInteger(id) || id <= 0) {
+				argv.error('Use one numeric HIDIVE content ID for a direct download. With -s or --srz, use a list or range such as -e 1, 4, 6-10.');
+			}
+		}
+	}
 
 	if (!diagnostic) {
 		normalizeDubLang(parsed, !isGUI && !(parsed.downloadArchive && argv.getOptionValueSource('dubLang') !== 'cli'));
@@ -549,8 +602,9 @@ const appArgv = (
 
 const overrideArguments = (cfg: { [key: string]: unknown }, override: Partial<typeof argvC>, isGUI = false) => {
 	const defaultErrors: unknown[] = [];
-	const argv = getCommander(cfg, isGUI, false, currentCliService(isGUI), isGUI ? undefined : defaultErrors);
-	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile, qallLanguages: cliQallLanguages } = processArgv(argv);
+	const service = currentCliService(isGUI);
+	const argv = getCommander(cfg, isGUI, false, service, isGUI ? undefined : defaultErrors);
+	const { argv: baseArgv, delimiterIndex, webProfile: cliWebProfile, qallLanguages: cliQallLanguages } = processArgv(argv, false, service);
 	const overrides: string[] = [];
 	let overrideWebProfile: string | undefined;
 
@@ -658,6 +712,8 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 				const hint = service !== 'hidive' && ['chrome', 'firefox'].includes(value) ? ' Use web and choose the browser at sign-in with --device web <browser>.' : '';
 				program.error(`Invalid value '${value}' for --${item.name}. Allowed: ${item.choices.join(', ')}.${hint}`);
 			}
+
+			if (item.name === 'e' && !isGUI && supportsSpacedEpisodeSelectors(service)) return compactEpisodeSelector(value);
 
 			// Prevent from passing other options als value for option
 			if (value && typeof value === 'string' && value.startsWith('-') && optionNames.includes(value)) return undefined;
