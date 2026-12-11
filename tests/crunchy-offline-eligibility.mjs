@@ -171,7 +171,7 @@ const tvAuth = { ...phoneAuth, endpoint: 'androidtv', slot: 'androidtv' };
 		assert.equal(shared.audio, shared.video);
 	}
 	assert.equal((await service.resolveDownloadRouting(options)).offline.kind, 'offline');
-	assert.equal(messages.filter((line) => line === 'Offline route pipeline enabled (--offline-lic). Both tracks use the saved Android phone login.').length, 1);
+	assert.equal(messages.filter((line) => line === 'Offline route pipeline enabled (--offline-lic). Both vstream & astream tracks use the saved Android phone login.').length, 1);
 
 	benefits = { items: [] };
 	assert.equal(await service.resolveDownloadRouting(options), undefined, 'missing entitlement stops the opted-in request');

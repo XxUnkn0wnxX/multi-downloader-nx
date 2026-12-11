@@ -1769,7 +1769,7 @@ export default class Hidive implements ServiceClass {
 
 	public mediaSessions(options: Record<string, any>): MediaSessions | undefined {
 		if (options.offlineLic && !offlineNoticeShown) {
-			console.info('Offline route pipeline enabled (--offline-lic). Both tracks use the saved Android phone login.');
+			console.info('Offline route pipeline enabled (--offline-lic). Both vstream & astream tracks use the saved Android phone login.');
 			offlineNoticeShown = true;
 		}
 		const active = this.token.auth_type ?? 'api';
