@@ -81,13 +81,49 @@ function extractPSSH(manifest: string, schemeIdUri: string, psshTagNames: string
 
 type TrackProtection = Pick<PlaylistItem, 'pssh_wvd' | 'pssh_prd' | 'protected'>;
 
-function representationProtection(manifest: string) {
+function representationAttribute(representation: Element, adaptation: Element, name: string) {
+	if (representation.hasAttribute(name)) return representation.getAttribute(name);
+	if (adaptation.hasAttribute(name)) return adaptation.getAttribute(name);
+	return representation.ownerDocument?.documentElement?.getAttribute(name);
+}
+
+function representationKind(representation: Element, adaptation: Element) {
+	const contentType = representationAttribute(representation, adaptation, 'contentType');
+	const mimeType = representationAttribute(representation, adaptation, 'mimeType');
+	if (contentType === 'audio' || mimeType === 'audio/mp4' || mimeType === 'audio/webm') return 'audio';
+	if (contentType === 'video' || mimeType === 'video/mp4' || mimeType === 'video/webm') return 'video';
+}
+
+function scopeRequestedAudio(manifest: string, requested: LanguageItem, playbackLanguage?: LanguageItem): string {
+	// Scope the XML before the playlist parser can merge languages under a shared label.
+	const doc = new DOMParser().parseFromString(manifest, 'application/xml');
+	const tags = [requested.cr_locale, requested.locale, requested.code].map((tag) => tag?.toLowerCase());
+	const audio = Array.from(doc.getElementsByTagNameNS('*', 'Representation')).flatMap((representation) => {
+		const adaptation = representation.parentNode as Element;
+		if (adaptation.localName !== 'AdaptationSet' || representationKind(representation, adaptation) !== 'audio') return [];
+		const lang = (representationAttribute(representation, adaptation, 'lang') ?? '').trim().toLowerCase();
+		return [{ representation, adaptation, lang }];
+	});
+	// Keep genuinely unlabelled audio only when playback identifies this version's language.
+	const allowUnlabelled = !!requested.cr_locale && playbackLanguage?.cr_locale === requested.cr_locale && audio.every(({ lang }) => !lang);
+	for (const { representation, adaptation, lang } of audio) {
+		if (allowUnlabelled || (lang && tags.includes(lang))) continue;
+		adaptation.removeChild(representation);
+		if (!adaptation.getElementsByTagNameNS('*', 'Representation').length) adaptation.parentNode?.removeChild(adaptation);
+	}
+	return new XMLSerializer().serializeToString(doc);
+}
+
+function representationProtection(manifest: string, { audioOnly, videoOnly }: { audioOnly?: boolean; videoOnly?: boolean }) {
 	const children = (node: Element, name: string) =>
 		Array.from(node.childNodes).filter((child): child is Element => child.nodeType === 1 && (child as Element).localName === name);
 	const doc = new DOMParser().parseFromString(manifest, 'application/xml');
-	const protection = new Map<string, TrackProtection>();
+	const protection = { audio: new Map<string, TrackProtection>(), video: new Map<string, TrackProtection>() };
 	for (const adaptation of Array.from(doc.getElementsByTagNameNS('*', 'AdaptationSet'))) {
 		for (const representation of children(adaptation, 'Representation')) {
+			const kind = representationKind(representation, adaptation);
+			if (kind !== 'audio' && kind !== 'video') continue;
+			if ((audioOnly && kind === 'video') || (videoOnly && kind === 'audio')) continue;
 			const systems = [...children(adaptation, 'ContentProtection'), ...children(representation, 'ContentProtection')];
 			const entry: TrackProtection = {};
 			for (const system of systems) {
@@ -98,12 +134,12 @@ function representationProtection(manifest: string) {
 				if (scheme === 'urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95') entry.pssh_prd = pssh || children(system, 'pro')[0]?.textContent?.trim();
 			}
 			const id = representation.getAttribute('id') ?? adaptation.getAttribute('id') ?? '';
-			const prior = protection.get(id);
+			const prior = protection[kind].get(id);
 			// The playlist parser identifies representations by ID. Refuse ambiguous protection on reused IDs.
 			if (prior && (prior.protected !== entry.protected || prior.pssh_wvd !== entry.pssh_wvd || prior.pssh_prd !== entry.pssh_prd)) {
 				throw new Error('Conflicting protection for a DASH representation');
 			}
-			protection.set(id, entry);
+			protection[kind].set(id, entry);
 		}
 	}
 	return protection;
@@ -229,6 +265,7 @@ export async function parse(
 		manifestUrl?: string;
 		noNetwork?: boolean;
 		preserveTrackProtection?: boolean;
+		requestedAudio?: LanguageItem;
 		onSkipped?: (reason: string) => void;
 		selection?: TrackSelection;
 		userAgent?: string;
@@ -237,6 +274,7 @@ export async function parse(
 	} = {}
 ) {
 	if (parseOptions.selection) manifest = pruneTracks(manifest, parseOptions.selection);
+	if (parseOptions.requestedAudio) manifest = scopeRequestedAudio(manifest, parseOptions.requestedAudio, language);
 	if (!manifest.includes('BaseURL') && url) {
 		manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
 	}
@@ -245,7 +283,7 @@ export async function parse(
 		? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
 		: mpdParse(manifest);
 	const ret: MPDParsed = {};
-	const trackProtection = parseOptions.preserveTrackProtection ? representationProtection(manifest) : undefined;
+	const trackProtection = parseOptions.preserveTrackProtection || parseOptions.requestedAudio ? representationProtection(manifest, parseOptions) : undefined;
 
 	// Audio Loop
 	for (const item of parseOptions.videoOnly || parseOptions.selection?.kind === 'video' ? [] : Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {})) {
@@ -301,7 +339,7 @@ export async function parse(
 			}
 			const pItem: AudioPlayList = {
 				bandwidth: playlist.attributes.BANDWIDTH,
-				language: audiolang,
+				language: parseOptions.requestedAudio ?? audiolang,
 				default: item.default,
 				segments: playlist.segments.map((segment): Segment => {
 					const uri = segment.resolvedUri;
@@ -318,7 +356,7 @@ export async function parse(
 				})
 			};
 			if (trackProtection) {
-				Object.assign(pItem, trackProtection.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
+				Object.assign(pItem, trackProtection.audio.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
 				ret[host].audio.push(pItem);
 				continue;
 			}
@@ -402,7 +440,7 @@ export async function parse(
 			})
 		};
 		if (trackProtection) {
-			Object.assign(pItem, trackProtection.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
+			Object.assign(pItem, trackProtection.video.get(playlist.attributes.NAME ?? '') ?? { protected: !!playlist.contentProtection });
 			ret[host].video.push(pItem);
 			continue;
 		}

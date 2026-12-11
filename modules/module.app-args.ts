@@ -39,6 +39,7 @@ export let argvC: {
 	crunchyAuthExplicit?: boolean;
 	tsdExplicit?: boolean;
 	dlsubsExplicit?: boolean;
+	dubLangExplicit?: boolean;
 	configuredSkipOptions?: string[];
 	skipSubMux: boolean;
 	downloadArchive: boolean;
@@ -305,6 +306,7 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 	if (parsed.service === 'crunchy') {
 		const skipOptions = ['novids', 'noaudio', 'nosubs', 'dlsubs', 'hslang', 'dlVideoOnce', 'skipmux', 'skipSubMux', 'skipMuxOnSubFail'];
 		parsed.configuredSkipOptions = skipOptions.filter((name) => !explicit(name) && configuredForCrunchy(name));
+		parsed.dubLangExplicit = !isGUI && (explicit('dubLang') || configuredForCrunchy('dubLang'));
 	}
 	parsed.tsdExplicit = program.getOptionValueSource('tsd') === 'cli' && parsed.tsd === true;
 	parsed.checklangs = !isGUI && explicit('checklangs') && parsed.checklangs === true;

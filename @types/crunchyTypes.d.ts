@@ -59,6 +59,7 @@ export type CrunchyDownloadOptions = {
 	fontSize: number;
 	dubLang: string[];
 	requestedDubLang?: string[];
+	dubLangExplicit?: boolean;
 	muxAudioLanguages?: LanguageItem[];
 	allDubs?: boolean;
 	// Subtitle Fix Options

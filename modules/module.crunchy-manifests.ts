@@ -218,12 +218,16 @@ export async function optionalManifests(
 				const playlists = await parse(body, language, url.match(/.*\.urlset\//)?.[0], {
 					manifestUrl: url,
 					videoOnly: true,
+					preserveTrackProtection: true,
 					noNetwork: true,
 					onSkipped: (reason) => {
 						if (debug) console.debug(`[DEBUG] ${family} track excluded: ${reason}`);
 					}
 				});
 				if (controller.signal.aborted) return;
+				for (const server of Object.values(playlists)) {
+					server.video = server.video.filter((track) => !track.protected || !!track.pssh_wvd || !!track.pssh_prd);
+				}
 				if (!Object.values(playlists).some((server) => server.video.length)) throw new Error('no usable video tracks (including unresolved SIDX)');
 				results[index] = { family, playlists };
 				if (debug) console.debug(`[DEBUG] ${family} manifest parsed successfully`);

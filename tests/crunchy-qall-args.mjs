@@ -519,6 +519,9 @@ assert.equal(parse(['--device', 'web'], { crunchyroll: { token: 'configured-cook
 assert.equal(parse(['--device=web'], { crunchyroll: { token: 'configured-cookie' } }).token, undefined);
 assert.equal(parse(['--device=--token']).device, '--token');
 assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['eng,jpn', 'hin'] } }).dubLang), ['eng', 'jpn', 'hin']);
+assert.equal(parse([]).dubLangExplicit, false);
+assert.equal(parse(['--dubLang', 'jpn']).dubLangExplicit, true);
+assert.equal(parse([], { crunchyroll: { dubLang: ['jpn'] } }).dubLangExplicit, true);
 assert.deepEqual(Array.from(parse(['--dubLang', 'zho,chi'], { crunchyroll: { dubLang: ['hindi'] } }).dubLang), ['zho', 'chi']);
 assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, { dubLang: ['eng', 'jpn'] }, true).dubLang), ['eng', 'jpn']);
 assert.throws(() => parse(['--dubLang', 'eng,hindi', 'jpn,chin', 'hindi']), /exit 1: Invalid language tags for --dubLang: hindi, chin/);
