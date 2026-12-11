@@ -6044,7 +6044,11 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 							}
 							if (audio === 'jpn') {
 								const trace = dashAudioTraceLines();
-								assert(trace.some((line) => line.includes('offline requested=jpn manifest MPD=ja-JP') && line.includes(' selected base=')));
+								const manifestChoices = trace.filter((line) => line.includes('offline requested=jpn manifest MPD=ja-JP'));
+								const selected = manifestChoices.filter((line) => line.includes(' selected base='));
+								assert.equal(selected.length, 1);
+								assert.match(selected[0], /bandwidth=128000 selected base=/);
+								assert(manifestChoices.some((line) => line.includes('bandwidth=192000 excluded-url-language base=')));
 								assert(trace.some((line) => line.includes('offline requested=jpn candidate=1 selected MPD=ja-JP label=jpn') && line.includes('/jajp/low-')));
 								assert.equal(trace.filter((line) => line.includes('native GET')).length, dryRun ? 0 : 2);
 							}

@@ -86,7 +86,7 @@ type RepresentationDetails = TrackProtection & Pick<AudioPlayList, 'manifestLang
 export type DashAudioManifestCandidate = {
 	language?: string | null;
 	bandwidth: number;
-	decision: 'retained' | 'excluded-language' | 'excluded-server' | 'ranked-out' | 'selected';
+	decision: 'retained' | 'excluded-language' | 'excluded-url-language' | 'excluded-server' | 'ranked-out' | 'selected';
 	baseUrl?: string;
 };
 
@@ -173,7 +173,12 @@ type TrackSelection =
 	| { kind: 'video'; period: number; adaptation: number; representation: number; baseUrlOrdinals?: [number, number, number, number]; manifestUrl?: string }
 	| { kind: 'audio'; language?: string; manifestUrl?: string; serverOrdinal?: number };
 
-function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio: ReadonlySet<number>, observeAudioCandidate?: ObserveAudioCandidate) {
+function pruneTracks(
+	manifest: string,
+	selection: TrackSelection,
+	rejectedAudio: ReadonlySet<number>,
+	observeAudioCandidate?: ObserveAudioCandidate
+): { xml?: string; audioChoiceIndex?: number; reportAudioCandidates?: () => void } {
 	const fail = (message: string) => {
 		throw new Error(message);
 	};
@@ -211,6 +216,7 @@ function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio:
 		| { representation: Element; bandwidth: number; specific: boolean; nodes: Element[]; ordinals: number[]; server: string; language: string | null; baseUrl?: string }
 		| undefined;
 	let audioChoiceIndex: number | undefined;
+	let reportAudioCandidates: (() => void) | undefined;
 	if (selection.kind === 'audio') {
 		type Base = { url: URL; server: string; ordinals: number[] };
 		const expand = (parents: Base[], node: Element): Base[] => {
@@ -245,7 +251,7 @@ function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio:
 					const lang = representation.getAttribute('lang') || adaptation.getAttribute('lang');
 					if (!(kind === 'audio' || kind.startsWith('audio/')) || !Number.isFinite(bandwidth) || bandwidth <= 0) continue;
 					if (selection.language && lang && lang.toLowerCase() !== selection.language.toLowerCase()) {
-						observeAudioCandidate?.({ language: lang, bandwidth, decision: 'excluded-language' });
+						if (!rejectedAudio.size) observeAudioCandidate?.({ language: lang, bandwidth, decision: 'excluded-language' });
 						continue;
 					}
 					const nodes = [doc.documentElement, period, adaptation, representation];
@@ -272,15 +278,21 @@ function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio:
 			if (!audioChoice || (candidate.specific && !audioChoice.specific) || (candidate.specific === audioChoice.specific && candidate.bandwidth > audioChoice.bandwidth))
 				audioChoice = candidate;
 		}
-		if (observeAudioCandidate)
-			for (const candidate of candidates)
-				observeAudioCandidate({
-					language: candidate.language,
-					bandwidth: candidate.bandwidth,
-					baseUrl: candidate.baseUrl,
-					decision: candidate === audioChoice ? 'selected' : candidate.server === selectedServer ? 'ranked-out' : 'excluded-server'
-				});
-		if (!audioChoice && rejectedAudio.size) return;
+		if (observeAudioCandidate) {
+			reportAudioCandidates = () => {
+				for (const [index, candidate] of candidates.entries()) {
+					const decision = rejectedAudio.has(index)
+						? 'excluded-url-language'
+						: candidate === audioChoice
+							? 'selected'
+							: candidate.server === selectedServer
+								? 'ranked-out'
+								: 'excluded-server';
+					observeAudioCandidate({ language: candidate.language, bandwidth: candidate.bandwidth, baseUrl: candidate.baseUrl, decision });
+				}
+			};
+		}
+		if (!audioChoice && rejectedAudio.size) return { reportAudioCandidates };
 		if (!audioChoice) throw new Error('No usable current audio representation');
 		audioChoiceIndex = candidates.indexOf(audioChoice);
 		for (const [index, node] of audioChoice.nodes.entries())
@@ -304,7 +316,7 @@ function pruneTracks(manifest: string, selection: TrackSelection, rejectedAudio:
 			if (!children(adaptation, 'Representation').length) period.removeChild(adaptation);
 		}
 	if (!found) throw new Error('Selected representation vanished');
-	return { xml: new XMLSerializer().serializeToString(doc), audioChoiceIndex };
+	return { xml: new XMLSerializer().serializeToString(doc), audioChoiceIndex, reportAudioCandidates };
 }
 
 function audioUrlsMatch(playlist: Playlist, accepts: (uri: string) => boolean) {
@@ -346,22 +358,28 @@ export async function parse(
 	const manifestUrl = selection?.manifestUrl ?? parseOptions.manifestUrl;
 	let parsed: ReturnType<typeof mpdParse>;
 	for (;;) {
-		const pruned = selection && pruneTracks(source, selection, rejectedAudio, rejectedAudio.size ? undefined : observeAudioCandidate);
-		if (selection && !pruned) return {};
-		manifest = pruned ? pruned.xml : source;
+		const pruned = selection && pruneTracks(source, selection, rejectedAudio, observeAudioCandidate);
+		if (pruned && !pruned.xml) {
+			pruned.reportAudioCandidates?.();
+			return {};
+		}
+		manifest = pruned?.xml ?? source;
 		if (requestedAudio) manifest = scopeRequestedAudio(manifest, requestedAudio, language, observeAudioCandidate);
 		if (!manifest.includes('BaseURL') && url) manifest = manifest.replace(/(<MPD*\b[^>]*>)/gm, `$1<BaseURL>${url}</BaseURL>`);
 		parsed = manifestUrl
 			? (mpdParse as unknown as (xml: string, options: { manifestUri: string }) => ReturnType<typeof mpdParse>)(manifest, { manifestUri: manifestUrl })
 			: mpdParse(manifest);
 		if (
-			pruned?.audioChoiceIndex === undefined ||
-			!acceptAudioUrl ||
-			!Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {}).some((item) => item.playlists.some((playlist) => !audioUrlsMatch(playlist, acceptAudioUrl)))
-		)
-			break;
-		// Retry only URL conflicts within the same acquired manifest, before any SIDX request.
-		rejectedAudio.add(pruned.audioChoiceIndex);
+			pruned?.audioChoiceIndex !== undefined &&
+			acceptAudioUrl &&
+			Object.values(parsed.mediaGroups?.AUDIO?.audio ?? {}).some((item) => item.playlists.some((playlist) => !audioUrlsMatch(playlist, acceptAudioUrl)))
+		) {
+			// Retry only URL conflicts within the same acquired manifest, before any SIDX request.
+			rejectedAudio.add(pruned.audioChoiceIndex);
+			continue;
+		}
+		pruned?.reportAudioCandidates?.();
+		break;
 	}
 	const ret: MPDParsed = {};
 	const trackProtection = parseOptions.preserveTrackProtection || parseOptions.requestedAudio ? representationDetails(manifest, parseOptions) : undefined;

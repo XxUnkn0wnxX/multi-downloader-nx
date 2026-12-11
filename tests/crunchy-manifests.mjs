@@ -251,12 +251,15 @@ for (const [xml, server, bitrate, file] of [
 	);
 	heads.length = 0;
 }
+const rejectedAudioDecisions = [];
 const noMatchingAudio = await mpdWithHeads.parse(guardedAudioBase.replace('>enus/', '>frfr/'), undefined, undefined, {
 	selection: audioSelection,
-	acceptAudioUrl: audioGuard('en-US')
+	acceptAudioUrl: audioGuard('en-US'),
+	observeAudioCandidate: ({ decision }) => rejectedAudioDecisions.push(decision)
 });
 assert.deepEqual(Object.keys(noMatchingAudio), []);
 assert.equal(heads.length, 0, 'rejected audio files are not probed');
+assert.deepEqual(rejectedAudioDecisions, Array(4).fill('excluded-url-language'), 'every server alternative is reported once and none is selected');
 
 const audioList = (name, bandwidth, init, last) =>
 	`<Representation id="${name}" bandwidth="${bandwidth}"><SegmentList duration="2"><Initialization sourceURL="${audioUrl(init, 'init.mp4')}"/><SegmentURL media="${audioUrl('jajp', 'first.m4s')}"/><SegmentURL media="${audioUrl(last, 'last.m4s')}"/></SegmentList></Representation>`;
