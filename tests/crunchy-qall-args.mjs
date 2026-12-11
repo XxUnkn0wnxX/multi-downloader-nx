@@ -59,6 +59,7 @@ function compile(file, deps = {}, overrides = {}) {
 // Use the production registry here, not the minimal language fixture below.
 const sharedLanguages = compile('modules/module.langsData.ts');
 assert.equal(sharedLanguages.compactLanguageTags(['zz-ZZ', 'ja-JP', 'es-419', 'en-US', 'es-LA', 'aa-AA']), 'en, es-419, ja, aa-AA, zz-ZZ');
+assert.equal(sharedLanguages.compactCrunchyDubTags(['ja-JP', 'es-LA', 'ar-ME', 'es-419', 'en-US', 'ar-ME']), 'en, es-419, es-LA, ar-ME, ja');
 // Retire the unmapped Funimation-era Mandarin tag without losing mapped Chinese locales.
 assert(!sharedLanguages.languages.some(({ code }) => code === 'cmn'));
 assert(!sharedLanguages.dubLanguageCodes.includes('cmn'));

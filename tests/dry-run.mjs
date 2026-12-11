@@ -92,6 +92,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 			languages,
 			dubLanguageCodes: ['fra', 'deu', 'pol'],
 			compactLanguageTags: requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url).compactLanguageTags,
+			hidiveDubDisplayTag: requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url).hidiveDubDisplayTag,
 			fixAndFindCrLC: (a) => a,
 			fixLanguageTag: (a) => a,
 			findLang: () => ({ code: 'und', name: 'Undetermined' })
@@ -471,7 +472,9 @@ try {
 	});
 	await test('HIDIVE offline --checklangs batches a movie and episode using the phone catalogue', async () => {
 		const calls = [];
-		const service = loadHidive(undefined, false, { checklangs: true, offlineLic: true, e: '55,540,55', astream: 'web', vstream: 'web' });
+		const registry = requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url);
+		const selection = { checklangs: true, offlineLic: true, e: '55,540,55', astream: 'web', vstream: 'web' };
+		const service = loadHidive(undefined, false, selection, undefined, { './modules/module.langsData': registry });
 		service.token = {
 			auth_type: 'android',
 			authorisationToken: 'synthetic-phone-access',
@@ -483,11 +486,12 @@ try {
 			calls.push(endpoint);
 			if (endpoint === '/v4/vod/55') return jsonResponse({ ...episodeData, contentDownload: { permission: 'ALLOWED' }, offlinePlaybackLanguages: ['fra'] });
 			assert.equal(endpoint, '/v4/vod/540');
-			return jsonResponse({ id: 540, title: 'Fixture movie', contentDownload: { permission: 'DENIED' }, offlinePlaybackLanguages: ['deu'] });
+			return jsonResponse({ id: 540, title: 'Fixture movie', contentDownload: { permission: 'DENIED' }, offlinePlaybackLanguages: ['spa', 'spa-419'] });
 		};
 		assert.equal(await service.cli(), true);
 		assert.deepEqual(calls, ['/v4/vod/55', '/v4/vod/540']);
 		assert(logs.some(([, value]) => value === '    - Versions (catalogue): fr'));
+		assert(logs.some(([, value]) => value === '    - Versions (catalogue): es-MX, spa-419'));
 		assert(logs.some(([, value]) => value === '[E.540] Fixture movie'));
 		assert(logs.some(([, value]) => value === '  Offline availability: DENIED'));
 		assert(logs.some(([, value]) => value === '    - Subtitles (catalogue): Unreported'));
@@ -1774,10 +1778,11 @@ try {
 	});
 
 	await test('HIDIVE season and series listings sample subtitles with the selected audio session', async () => {
-		const primary = loadHidive();
+		const registry = requireTs(path.join(root, 'modules/module.langsData.ts'), import.meta.url);
+		const primary = loadHidive(undefined, false, {}, undefined, { './modules/module.langsData': registry });
 		const audio = loadHidive();
 		const sessions = { primary, primaryOwner: primary.accountClient, audio, audioOwner: audio.accountClient };
-		const selected = selectedHidiveEpisode();
+		const selected = { ...selectedHidiveEpisode(), offlinePlaybackLanguages: ['deu', 'fra', 'fr-FR', 'es-MX', 'es-419'] };
 		const series = { id: 1, title: 'Series', seasons: [{ id: 2 }] };
 		const season = { id: 2, title: 'Season', series, paging: {}, episodes: [selected] };
 		const calls = [];
@@ -1803,7 +1808,10 @@ try {
 			return playback;
 		};
 		assert((await primary.listSeason(season.id, sessions)).isOk);
+		assert(logs.some(([, line]) => line === '      - Versions: es-419, es-MX, fr, de'));
+		selected.offlinePlaybackLanguages = ['deu', 'fra', 'es-MX'];
 		assert((await primary.listSeries(series.id, sessions)).isOk);
+		assert(logs.some(([, line]) => line === '      - Versions: es-419, fr, de'));
 		assert.deepEqual(calls, ['metadata', 'playback', 'metadata', 'playback']);
 	});
 

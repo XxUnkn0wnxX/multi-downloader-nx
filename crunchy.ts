@@ -3024,7 +3024,7 @@ export default class Crunchy implements ServiceClass {
 			iMetadata.subtitle_locales = item.subtitle_locales;
 		}
 		if (item.versions && audio_languages.length > 0) {
-			console.info('%s- Versions: %s', ''.padStart(pad + 2, ' '), langsData.parseSubtitlesArray(audio_languages));
+			console.info('%s- Versions: %s', ''.padStart(pad + 2, ' '), langsData.compactCrunchyDubTags(audio_languages));
 		}
 		if (iMetadata.subtitle_locales && iMetadata.subtitle_locales.length > 0) {
 			console.info('%s- Subtitles: %s', ''.padStart(pad + 2, ' '), langsData.parseSubtitlesArray(iMetadata.subtitle_locales));
@@ -6555,7 +6555,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			const qualifier = offlineLic ? ' (catalogue)' : '';
 			const subtitleStatus = items.every((item) => Array.isArray(item.subtitle_locales)) ? 'None advertised' : 'Unreported';
-			console.info(`    - Versions${qualifier}: ${langsData.compactLanguageTags(dubs) || 'Unreported'}`);
+			console.info(`    - Versions${qualifier}: ${langsData.compactCrunchyDubTags(dubs) || 'Unreported'}`);
 			console.info(`    - Subtitles${qualifier}: ${langsData.compactLanguageTags(subs) || subtitleStatus}`);
 			shown++;
 		};
@@ -6713,7 +6713,8 @@ export default class Crunchy implements ServiceClass {
 			} - Season ${item.items[0].season_number} - ${item.items[0].title}
             \r\t- Versions: ${item.items
 				.map((a, index) => {
-					return `${a.is_premium_only ? '☆ ' : ''}${item.langs?.[index]?.name ?? 'Unknown'}`;
+					const language = item.langs[index];
+					return `${a.is_premium_only ? '☆ ' : ''}${language ? langsData.crunchyDubDisplayTag(language) : 'Unknown'}`;
 				})
 				.join(', ')}
             \r\t- Subtitles: ${[...new Set(item.items.flatMap((a) => a.subtitle_locales ?? 'None'))].join(', ')}`);

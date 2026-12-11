@@ -181,13 +181,36 @@ const sortTags = (data: string[]) => {
 	return sort.map((e) => e.locale as string);
 };
 
-const compactLanguageTags = (tags: readonly string[], find: (tag: string) => LanguageItem | undefined = fixAndFindCrLC) => {
-	const short = tags.map((tag) => {
+const compactLanguageTags = (
+	tags: readonly string[],
+	find: (tag: string) => LanguageItem | undefined = fixAndFindCrLC,
+	display: (language: LanguageItem, available: readonly LanguageItem[], rawTag: string) => string = (language) => language.locale
+) => {
+	const resolved = tags.map((tag) => {
 		const language = find(tag);
-		return language && language.code !== 'und' ? language.locale : tag;
+		return { tag, language: language?.code === 'und' ? undefined : language };
 	});
-	return sortTags([...new Set(short)].sort()).join(', ');
+	const available = resolved.flatMap(({ language }) => (language ? [language] : []));
+	const sortLocales = new Map<string, string>();
+	for (const { tag, language } of resolved) {
+		if (language) sortLocales.set(display(language, available, tag), language.locale);
+		else if (!sortLocales.has(tag)) sortLocales.set(tag, tag);
+	}
+	const labels = [...sortLocales.keys()].sort().map((label) => ({ label, locale: sortLocales.get(label) }));
+	return sortSubtitles(labels)
+		.map(({ label }) => label)
+		.join(', ');
 };
+
+const dubDisplayTag = (language: LanguageItem, candidates: readonly LanguageItem[], fullTag: string) =>
+	candidates.some((candidate) => candidate.locale === language.locale && candidate.code !== language.code) ? fullTag : language.locale;
+
+const crunchyDubLanguages = languages.filter((language) => language.cr_locale);
+const crunchyDubDisplayTag = (language: LanguageItem) => dubDisplayTag(language, crunchyDubLanguages, language.cr_locale ?? language.locale);
+
+const hidiveDubDisplayTag = (language: LanguageItem, available: readonly LanguageItem[], rawTag: string) => dubDisplayTag(language, available, language.new_hd_locale ?? rawTag);
+
+const compactCrunchyDubTags = (tags: readonly string[]) => compactLanguageTags(tags, fixAndFindCrLC, crunchyDubDisplayTag);
 
 const subsFile = (fnOutput: string, subsIndex: string, langItem: LanguageItem, isCC: boolean, ccTag: string, isSigns?: boolean, format?: string) => {
 	subsIndex = (parseInt(subsIndex) + 1).toString().padStart(2, '0');
@@ -241,5 +264,8 @@ export {
 	sortSubtitles,
 	sortTags,
 	compactLanguageTags,
+	compactCrunchyDubTags,
+	crunchyDubDisplayTag,
+	hidiveDubDisplayTag,
 	subsFile
 };

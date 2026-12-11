@@ -1092,9 +1092,12 @@ const languageItems = [
 	{ code: 'eng', cr_locale: 'en-US', locale: 'en', name: 'English', language: 'English' },
 	{ code: 'jpn', cr_locale: 'ja-JP', locale: 'ja', name: 'Japanese', language: 'Japanese' }
 ];
+const reportLangData = compile('modules/module.langsData.ts');
 const langData = {
 	languages: languageItems,
-	compactLanguageTags: compile('modules/module.langsData.ts').compactLanguageTags,
+	compactLanguageTags: reportLangData.compactLanguageTags,
+	compactCrunchyDubTags: reportLangData.compactCrunchyDubTags,
+	crunchyDubDisplayTag: reportLangData.crunchyDubDisplayTag,
 	findLang: (locale) => languageItems.find((language) => language.cr_locale === locale) ?? languageItems[0],
 	fixLanguageTag: (locale) => locale,
 	fixAndFindCrLC: (locale) => languageItems.find((language) => language.cr_locale === locale) ?? languageItems[0],
@@ -3404,8 +3407,14 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 	const originalLoad = loader.loadCRSessions;
 	const phone = { auth_type: 'android', account_id: 'fixture-account', device_id: 'fixture-phone', device_user_agent: 'fixture-phone-ua', access_token: 'fixture-phone-token' };
 	const web = { auth_type: 'web', account_id: 'fixture-account', device_id: 'fixture-web', access_token: 'fixture-web-token' };
-	const first = { ...episode('EPISODE01', 56), title: 'Episode one', subtitle_locales: ['de-DE', 'en-US', 'en-US'], available_offline: true };
-	const second = { ...episode('EPISODE02', 57), title: 'Episode two', subtitle_locales: [] };
+	const first = {
+		...episode('EPISODE01', 56),
+		title: 'Episode one',
+		versions: [...versions, { guid: 'DUB000001', audio_locale: 'ar-ME' }, { guid: 'DUB000002', audio_locale: 'ar-SA' }],
+		subtitle_locales: ['ar-SA', 'de-DE', 'en-US', 'en-US'],
+		available_offline: true
+	};
+	const second = { ...episode('EPISODE02', 57), title: 'Episode two', audio_locale: 'ar-SA', versions: [], subtitle_locales: [] };
 	const special = { ...episode('SPECIAL01', 2, null), episode: 'special', title: 'Bonus episode', audio_locale: 'ja-JP', subtitle_locales: ['fr-FR'] };
 	const movie = { id: 'MOVIE0001', type: 'movie', title: 'Fixture movie', movie_metadata: { audio_locale: 'fr-FR', subtitle_locales: ['en-US'], available_offline: false } };
 	const calls = [];
@@ -3439,8 +3448,9 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 		assert(mediaLogs.some(([line]) => String(line).includes('[E:EPISODE01]')));
 		assert(mediaLogs.some(([line]) => String(line).includes('[E:EPISODE02]')));
 		assert(mediaLogs.every(([line]) => !String(line).includes('[E:SPECIAL01]')));
-		assert(mediaLogs.some(([line]) => line === '    - Versions: en, ja'));
-		assert(mediaLogs.some(([line]) => line === '    - Subtitles: en, de'));
+		assert(mediaLogs.some(([line]) => line === '    - Versions: en, ar-ME, ar-SA, ja'));
+		assert(mediaLogs.some(([line]) => line === '    - Versions: ar-SA'));
+		assert(mediaLogs.some(([line]) => line === '    - Subtitles: en, de, ar'));
 		assert(mediaLogs.some(([line]) => line === '    - Subtitles: None advertised'));
 		resetGlobal();
 		cliArgs = { ...options, series: 'SERIES001', s: 'SEASON001', e: 'S1' };
@@ -3457,9 +3467,13 @@ const episode = (id, episodeNumber, episodeVersions = versions) => ({
 			mediaLogs.map(([line]) => String(line)).filter((line) => /^\[[EM]:/.test(line)),
 			['[E:EPISODE01] Episode one', '[M:MOVIE0001] Fixture movie']
 		);
+		assert(mediaLogs.some(([line]) => line === '    - Versions (catalogue): en, ar-ME, ar-SA, ja'));
 		assert(mediaLogs.some(([line]) => line === '    - Subtitles (catalogue): en'));
 		assert(mediaLogs.some(([line]) => line === '  Offline availability: Unavailable'));
 		assert.equal(downloads.length + licenseCalls.length + muxCalls.length + archiveWrites.length + mediaRequests.length, 0);
+		resetGlobal();
+		await service.logObject({ ...first, type: 'episode', duration_ms: undefined, subtitle_locales: [] });
+		assert(mediaLogs.some(([format, , tags]) => format === '%s- Versions: %s' && tags === 'en, ar-ME, ar-SA, ja'));
 	} finally {
 		service.req = originalReq;
 		service.token = originalToken;
@@ -3664,6 +3678,7 @@ try {
 			service.getSeasonDataById = async () => ({ data: [episode('EN', 1)] });
 			const guiSeries = await Crunchy.prototype.listSeriesID.call(service, 'series');
 			assert.equal(guiSeries.list.length, 1, 'GUI series listing uses scoped defaults');
+			assert(mediaLogs.some(([line]) => String(line).includes('- Versions: en, ja')));
 		} finally {
 			expectGuiArguments = false;
 			if (priorGui === undefined) delete process.env.isGUI;

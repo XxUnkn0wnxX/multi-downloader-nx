@@ -54,6 +54,18 @@ import { canDecrypt, getKeysWVD, cdm, getKeysPRD, getOfflineKeysWVD } from './mo
 import { FetchParams } from './modules/module.fetch';
 import { KeyContainer } from 'widevine';
 
+function compactHidiveLanguageTags(tags: readonly string[], displayDub = true): string {
+	const find = (tag: string) => {
+		const raw = tag.toLowerCase();
+		return (
+			langsData.languages.find(({ code, new_hd_locale }) => code.toLowerCase() === raw || new_hd_locale?.toLowerCase() === raw) ??
+			langsData.languages.find(({ cr_locale }) => cr_locale?.toLowerCase() === raw) ??
+			langsData.languages.find(({ locale }) => locale?.toLowerCase() === raw)
+		);
+	};
+	return langsData.compactLanguageTags(tags, find, displayDub ? langsData.hidiveDubDisplayTag : undefined);
+}
+
 async function recordArchivedEpisode(episode: NewHidiveEpisodeExtra) {
 	const seasonId = episode.episodeInformation?.season;
 	if (Number.isSafeInteger(seasonId) && seasonId > 0) {
@@ -1486,12 +1498,6 @@ export default class Hidive implements ServiceClass {
 			console.error('No HIDIVE episodes matched the selection.');
 			return false;
 		}
-		const compactTags = (tags: string[]) =>
-			langsData.compactLanguageTags(tags, (raw) =>
-				langsData.languages.find(({ code, locale, cr_locale, new_hd_locale }) =>
-					[code, locale, cr_locale, new_hd_locale].some((value) => value?.toLowerCase() === raw.toLowerCase())
-				)
-			);
 		for (const row of episodes) {
 			if (options.offlineLic) {
 				const episode = row.contentDownload?.permission && Array.isArray(row.offlinePlaybackLanguages) ? row : await service.getEpisodeData(row.id, owner, false);
@@ -1501,7 +1507,7 @@ export default class Hidive implements ServiceClass {
 				}
 				console.info(`[E.${episode.id}] ${episode.title}`);
 				console.info(`  Offline availability: ${episode.contentDownload?.permission === 'ALLOWED' ? 'Allowed' : (episode.contentDownload?.permission ?? 'Unreported')}`);
-				const audio = Array.isArray(episode.offlinePlaybackLanguages) ? compactTags(episode.offlinePlaybackLanguages) : '';
+				const audio = Array.isArray(episode.offlinePlaybackLanguages) ? compactHidiveLanguageTags(episode.offlinePlaybackLanguages) : '';
 				console.info(`    - Versions (catalogue): ${audio || 'Unreported'}`);
 				console.info('    - Subtitles (catalogue): Unreported');
 				continue;
@@ -1537,8 +1543,8 @@ export default class Hidive implements ServiceClass {
 					? dash.subtitles.flatMap((sub) => (sub?.format === 'vtt' && sub.language && httpsMediaUrl(sub.url) ? [sub.language] : []))
 					: [];
 				console.info(`[E.${lookup.episode.id}] ${lookup.episode.title}`);
-				console.info(`    - Versions: ${compactTags(audio) || 'Unreported'}`);
-				console.info(`    - Subtitles: ${compactTags(subs) || (Array.isArray(dash.subtitles) ? 'None advertised' : 'Unreported')}`);
+				console.info(`    - Versions: ${compactHidiveLanguageTags(audio) || 'Unreported'}`);
+				console.info(`    - Subtitles: ${compactHidiveLanguageTags(subs, false) || (Array.isArray(dash.subtitles) ? 'None advertised' : 'Unreported')}`);
 			} catch {
 				console.error(`HIDIVE episode ${row.id} language tracks could not be read.`);
 				return false;
@@ -1605,11 +1611,9 @@ export default class Hidive implements ServiceClass {
 					episodes.push(episode);
 				}
 				console.info(`    [E.${episode.id}] ${episode.title}`);
-				const audioLocales = (episode.offlinePlaybackLanguages ?? [])
-					.map((c) => langsData.languages.find((l) => l.code == c)?.hd_locale)
-					.filter((l): l is string => typeof l === 'string');
-				if (audioLocales.length > 0) {
-					console.info(`      - Versions: ${audioLocales.join(', ')}`);
+				const audioLocales = compactHidiveLanguageTags(episode.offlinePlaybackLanguages ?? []);
+				if (audioLocales) {
+					console.info(`      - Versions: ${audioLocales}`);
 				}
 				if (subLocales.length > 0) {
 					console.info(`      - Subtitles: ${subLocales.join(', ')}`);
@@ -1650,11 +1654,9 @@ export default class Hidive implements ServiceClass {
 				episodes.push(episode);
 			}
 			console.info(`    [E.${episode.id}] ${episode.title}`);
-			const audioLocales = (episode.offlinePlaybackLanguages ?? [])
-				.map((c) => langsData.languages.find((l) => l.code == c)?.hd_locale)
-				.filter((l): l is string => typeof l === 'string');
-			if (audioLocales.length > 0) {
-				console.info(`      - Versions: ${audioLocales.join(', ')}`);
+			const audioLocales = compactHidiveLanguageTags(episode.offlinePlaybackLanguages ?? []);
+			if (audioLocales) {
+				console.info(`      - Versions: ${audioLocales}`);
 			}
 			if (subLocales.length > 0) {
 				console.info(`      - Subtitles: ${subLocales.join(', ')}`);
