@@ -11,7 +11,7 @@ export type VideoAddressing = 'SegmentBase' | 'SegmentList' | 'SegmentTemplate' 
 
 /**
  * Maintainer defaults for bounded future discovery and declared video timing.
- * Timeout values are milliseconds; maxManifestBytes is bytes; all tolerances are frames (about 41.7 ms at 23.976 fps).
+ * Timeout values are milliseconds; maxManifestBytes is bytes; 1.4 frames is about 58.4 ms at 23.976 fps.
  * Looser tolerances only widen metadata eligibility: they do not retime streams or prove edit identity.
  * Subtitle cue times are intentionally not used as video timing evidence.
  */
@@ -33,10 +33,10 @@ export const VIDEO_SELECTION_DEFAULTS = {
 	discoveryRateWaitBudgetMs: 45000,
 	maxVersions: 32,
 	maxManifestBytes: 2 * 1024 * 1024,
-	startToleranceFrames: 1,
-	endToleranceFrames: 1,
-	durationToleranceFrames: 1,
-	maxFrameRateDriftFrames: 1
+	startToleranceFrames: 1.4,
+	endToleranceFrames: 1.4,
+	durationToleranceFrames: 1.4,
+	maxFrameRateDriftFrames: 1.4
 } as const;
 
 export type VideoTiming = {
@@ -471,6 +471,12 @@ export function timingCompatible(candidate: CatalogVideo, references: CatalogVid
 			};
 	}
 	return { compatible: true };
+}
+
+export function describeTimingMismatch(timing: TimingCompatibility): string {
+	if (timing.reason?.endsWith('frame rate differs')) return 'frame rate differs';
+	if (timing.driftSeconds === undefined || !Number.isFinite(timing.driftSeconds)) return 'timing unknown';
+	return `timing drift ${timing.driftSeconds.toFixed(2)}s`;
 }
 
 /** Return ascending resolution/bandwidth order; q=0 consumers select the final entry. */

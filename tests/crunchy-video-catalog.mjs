@@ -35,10 +35,10 @@ assert.deepEqual(JSON.parse(JSON.stringify(catalog.VIDEO_SELECTION_DEFAULTS)), {
 	discoveryRateWaitBudgetMs: 45000,
 	maxVersions: 32,
 	maxManifestBytes: 2 * 1024 * 1024,
-	startToleranceFrames: 1,
-	endToleranceFrames: 1,
-	durationToleranceFrames: 1,
-	maxFrameRateDriftFrames: 1
+	startToleranceFrames: 1.4,
+	endToleranceFrames: 1.4,
+	durationToleranceFrames: 1.4,
+	maxFrameRateDriftFrames: 1.4
 });
 
 function videoManifest({
@@ -226,6 +226,23 @@ assert.equal(
 	false,
 	'pairwise timelines 1.8 frames apart must fail even when each is individually near the Period boundary'
 );
+assert.equal(catalog.timingCompatible(shiftedBoundary(58), [validTimeline]).compatible, true, '58 ms fits the 1.4-frame allowance at 24 fps');
+assert.equal(shiftedBoundary(59).timing, undefined, '59 ms exceeds the declared Period boundary allowance');
+const timingReference = { ...validTimeline, timing: { ...validTimeline.timing, fps: 24 } };
+for (const [description, offsetTiming] of [
+	['start', (frames) => ({ timelineStart: frames / 24 })],
+	['end', (frames) => ({ timelineEnd: 4 + frames / 24 })],
+	['span', (frames) => ({ timelineStart: -frames / 48, timelineEnd: 4 + frames / 48 })],
+	['cumulative frame-rate drift', (frames) => ({ fps: 24 + frames / 4 })]
+]) {
+	for (const [frames, expected] of [
+		[1.39, true],
+		[1.41, false]
+	]) {
+		const candidate = { ...timingReference, timing: { ...timingReference.timing, ...offsetTiming(frames) } };
+		assert.equal(catalog.timingCompatible(candidate, [timingReference]).compatible, expected, description + ' at ' + frames + ' frames');
+	}
+}
 const gappedTimeline = catalog.inspectVideoManifest(timeline('<S t="0" d="1" r="1"/><S t="3" d="1"/>'), source(), 'Legacy 0', manifestUrl)[0];
 assert.equal(gappedTimeline.timing, undefined);
 assert.match(gappedTimeline.timingIssue, /gap/);
@@ -266,7 +283,7 @@ for (const entry of invalidTimelineAttributes) {
 
 const compatibleFps = catalog.inspectVideoManifest(videoManifest({ duration: 'PT1000S', fps: '2997/125' }), source('legacy'), 'Legacy 0', manifestUrl)[0];
 const longReference = catalog.inspectVideoManifest(videoManifest({ duration: 'PT1000S' }), source('ref'), 'Current', manifestUrl)[0];
-check(catalog.timingCompatible(compatibleFps, [longReference]), 'rounding-level frame-rate delta should fit within one frame');
+check(catalog.timingCompatible(compatibleFps, [longReference]), 'rounding-level frame-rate delta should fit within the frame limit');
 assert.equal(
 	catalog.timingCompatible(compatibleFps, [longReference, catalog.inspectVideoManifest(videoManifest({ duration: 'PT999S' }), source('second-ref'), 'Current', manifestUrl)[0]])
 		.compatible,
@@ -274,7 +291,7 @@ assert.equal(
 	'candidate must match every requested reference'
 );
 const exact24 = catalog.inspectVideoManifest(videoManifest({ duration: 'PT1000S', fps: '24/1' }), source('exact24'), 'Legacy 1', manifestUrl)[0];
-assert.equal(catalog.timingCompatible(exact24, [longReference]).compatible, false, '24 fps and 23.976 fps diverge beyond one frame over a long episode');
+assert.equal(catalog.timingCompatible(exact24, [longReference]).compatible, false, '24 fps and 23.976 fps diverge beyond the frame limit over a long episode');
 const short = catalog.inspectVideoManifest(videoManifest({ duration: 'PT999S' }), source('short'), 'Legacy 0', manifestUrl)[0];
 assert.equal(catalog.timingCompatible(short, [longReference]).compatible, false);
 assert.equal(catalog.timingCompatible(short, [longReference]).driftSeconds, 1);

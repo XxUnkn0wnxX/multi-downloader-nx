@@ -3,7 +3,16 @@ import { DiscoveryClock, DiscoveryScheduler } from './module.crunchy-discovery-s
 import { PlaybackRecoveryBudget, PlaybackRefusal } from './module.crunchy-playback-recovery';
 import { FetchParams, Req } from './module.fetch';
 import { legacyManifestCandidates, type LegacyPlaybackManifest } from './module.crunchy-manifests';
-import { CatalogVideo, inspectVideoManifest, rankVideoCandidates, timingCompatible, VideoFamily, VideoSource, VIDEO_SELECTION_DEFAULTS } from './module.crunchy-video-catalog';
+import {
+	CatalogVideo,
+	describeTimingMismatch,
+	inspectVideoManifest,
+	rankVideoCandidates,
+	timingCompatible,
+	VideoFamily,
+	VideoSource,
+	VIDEO_SELECTION_DEFAULTS
+} from './module.crunchy-video-catalog';
 
 async function requestWithTimeout<T>(
 	operation: (signal: AbortSignal) => Promise<T>,
@@ -402,13 +411,6 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 			best.height > chosen.height ||
 			(best.height === chosen.height && (best.width > chosen.width || (best.width === chosen.width && best.bandwidth > chosen.bandwidth))));
 	const timing = best && !input.ignoreTiming && better ? timingCompatible(best, referenceTracks) : undefined;
-	const timingFallbackReason =
-		timing && !timing.compatible
-			? timing.reason?.endsWith('frame rate differs')
-				? 'frame rate differs'
-				: timing.driftSeconds === undefined || !Number.isFinite(timing.driftSeconds)
-					? 'timing unknown'
-					: `timing drift ${timing.driftSeconds.toFixed(2)}s`
-			: undefined;
+	const timingFallbackReason = timing && !timing.compatible ? describeTimingMismatch(timing) : undefined;
 	return { status: 'ok', entries: eligible, references: referenceTracks, timingFallbackReason };
 }

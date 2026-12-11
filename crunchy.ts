@@ -49,7 +49,7 @@ import { AvailableFilenameVars, getDefault } from './modules/module.args';
 import { AuthData, AuthResponse, Episode, ResponseBase, SearchData, SearchResponse, SearchResponseItem } from './@types/messageHandler';
 import { ServiceClass } from './@types/serviceClassInterface';
 import { CrunchyAndroidEpisodes } from './@types/crunchyAndroidEpisodes';
-import { parse } from './modules/module.transform-mpd';
+import { parse, type PlaylistItem } from './modules/module.transform-mpd';
 import {
 	assertSupportedHlsEncryption,
 	FairPlayError,
@@ -73,6 +73,7 @@ import {
 	inspectVideoManifest,
 	rankVideoCandidates,
 	timingCompatible,
+	describeTimingMismatch,
 	VideoSource,
 	VIDEO_SELECTION_DEFAULTS
 } from './modules/module.crunchy-video-catalog';
@@ -259,6 +260,13 @@ function hlsAudioLocation(master: ReturnType<typeof hlsQualities>, variant: Retu
 }
 
 type PreviewSegment = { uri: string; map?: { uri: string } };
+
+function hasUsableDashProtection(track: Pick<PlaylistItem, 'protected' | 'pssh_wvd' | 'pssh_prd'>, system?: typeof cdm) {
+	if (!track.protected && !track.pssh_wvd && !track.pssh_prd) return true;
+	if (system === 'widevine') return !!track.pssh_wvd;
+	if (system === 'playready') return !!track.pssh_prd;
+	return !!(track.pssh_wvd || track.pssh_prd);
+}
 
 function previewSegmentDownload(kind: 'video' | 'audio', segments: readonly PreviewSegment[], partSize: number, sharesTransfer = false) {
 	const first = segments[0];
@@ -3470,6 +3478,7 @@ export default class Crunchy implements ServiceClass {
 
 		const selectedLocales = new Set<string>(requested.filter((version): version is EpisodeVersion => !!version).map((version) => version.audio_locale));
 		const allDubs = data.allDubs ?? options.allDubs;
+		const requireSharedTiming = !allDubs && !options.noaudio && !options.bypasssync && selectedLocales.size > 1;
 		const extraLanguages = options.qall ? options.qallLanguages : undefined;
 		const extraLocales = extraLanguages?.length ? new Set(langsData.languages.filter((lang) => extraLanguages.includes(lang.code)).map((lang) => lang.cr_locale)) : undefined;
 		const activeVersions = options.qall
@@ -3932,6 +3941,23 @@ export default class Crunchy implements ServiceClass {
 							if (!res || res.error) return false;
 						} else offlineDashSelection = choice;
 					}
+					if (requireSharedTiming && discovery.status === 'ok' && !discovery.entries.length && discovery.timingFallbackReason) {
+						const orderedReferences = preferred.map((guid) => discovery.references.find((reference) => reference.source.guid === guid));
+						const primary = orderedReferences.find((reference) => reference?.timing);
+						const unmatched = new Map<string, string>();
+						for (const reference of orderedReferences) {
+							if (!primary || !reference || reference.source.languageCode === primary.source.languageCode) continue;
+							const timing = timingCompatible(primary, [reference]);
+							if (timing.compatible) continue;
+							const { languageCode, locale } = reference.source;
+							const name = langsData.languages.find((lang) => lang.cr_locale === locale)?.name ?? languageCode;
+							unmatched.set(languageCode, `${name} (${languageCode}, ${describeTimingMismatch(timing)})`);
+						}
+						const mismatch = unmatched.size ? `: ${[...unmatched.values()].join(', ')}` : ` (${discovery.timingFallbackReason})`;
+						const remedy = unmatched.size ? `Remove ${[...unmatched.keys()].join(', ')} from --dubLang` : 'Select a single dub with --dubLang';
+						console.error(`Selected audio languages could not be matched${mismatch}. ${remedy} or use --bypasssync to allow timing differences.`);
+						return false;
+					}
 					if (discovery.status === 'fallback' && !hlsPreview && !res) fallbackCause = discovery.reason;
 					if (discovery.status === 'ok' && !discovery.entries.length)
 						fallbackCause = discovery.timingFallbackReason ? (options.q === 0 ? discovery.timingFallbackReason : undefined) : 'metadata unavailable';
@@ -4016,6 +4042,11 @@ export default class Crunchy implements ServiceClass {
 							if (data.data.length === 1 && preferred.includes(preview.guid)) {
 								res = await this.downloadMediaList(data, options, undefined, undefined, routing, preview);
 								if (!res || res.error || (!options.dryRun && !res.data.some((item) => item.type === 'Video' && fs.existsSync(item.path)))) return false;
+							} else if (requireSharedTiming) {
+								console.error(
+									'HLS video timing cannot be verified against all selected audio languages. Select a single dub with --dubLang or use --bypasssync to allow timing differences.'
+								);
+								return false;
 							} else if (!options.noaudio && !options.bypasssync && options.q === 0) {
 								console.info(`[Notice: falling back to ${fallbackLanguage} video — HLS timing is unknown]`);
 								res = await this.downloadMediaList(data, options, undefined, undefined, routing);
@@ -5288,6 +5319,7 @@ export default class Crunchy implements ServiceClass {
 						}
 					}
 					const hlsAudioPreview = options.dryRun && !options.noaudio && audioFormat === 'HLS';
+					const protectionSystem = routing.offline ? 'widevine' : cdm;
 					const requestedDashAudio = !globalPass && !options.noaudio && audioFormat === 'DASH' && versionLanguage?.code !== 'und' ? versionLanguage : undefined;
 					const readHlsPlaylist = async (track: HlsTransferTrack, selectionShown: boolean) => {
 						if (!/^https?:$/.test(new URL(track.url).protocol)) { console.error('HLS playlist URL is not HTTP(S).'); return; }
@@ -5324,21 +5356,28 @@ export default class Crunchy implements ServiceClass {
 						if (dashAudio) previewSegmentDownload('audio', dashAudio, options.partsize);
 						return true;
 					};
+					const strictDubAudio = globalPass?.kind === 'audio' && globalPass.references.length > 1 && !(medias.allDubs ?? options.allDubs);
+					const timingRemedy = strictDubAudio && versionLanguage?.code
+						? ` Remove ${versionLanguage.code} from --dubLang or use --bypasssync to allow timing differences.`
+						: '';
+					const hlsTransfer = !options.dryRun && (videoFormat === 'HLS' || audioFormat === 'HLS');
+					if (globalPass?.kind === 'audio' && !globalPass.ignoreTiming && (hlsTransfer || (hlsAudioPreview && strictDubAudio))) {
+						const sameCurrentVideo = globalPass.selected.family === 'Current' && globalPass.selected.source.guid === (currentVersion?.guid ?? currentMediaId);
+						if (!sameCurrentVideo) {
+							console.error(`HLS audio timing cannot be verified against the selected DASH video.${timingRemedy}`);
+							return undefined;
+						}
+					}
 					if (hlsAudioPreview && globalPass?.kind === 'audio') {
 						addHlsAudioPreview();
 						if (!(await previewMediaSegments())) return undefined;
 						console.info('The HLS audio preview does not verify timing against the selected video.');
 						break mediaSelection;
 					}
-					if (!options.dryRun && (videoFormat === 'HLS' || audioFormat === 'HLS')) {
+					if (hlsTransfer) {
 						const needHlsVideo = !options.novids && !(dlVideoOnce && options.dlVideoOnce);
 						const needHlsAudio = !options.noaudio;
 						const language = mMeta.lang ?? langsData.languages.find((item) => item.code === acurStream.audio_lang);
-						const sameCurrentVideo = globalPass?.kind === 'audio' && globalPass.selected.family === 'Current' && globalPass.selected.source.guid === (currentVersion?.guid ?? currentMediaId);
-						if (globalPass?.kind === 'audio' && !globalPass.ignoreTiming && !sameCurrentVideo) {
-							console.error('HLS audio timing cannot be verified against the selected DASH video.');
-							return undefined;
-						}
 						if (globalPass?.kind === 'audio' && globalPass.bypassSync && !globalPass.forceWarning)
 							console.warn('HLS audio timing is unknown; audio and video may be out of sync.');
 						if (!language) { console.error('Unable to identify the selected HLS language.'); return undefined; }
@@ -5443,18 +5482,18 @@ export default class Crunchy implements ServiceClass {
 							const anchors = rankVideoCandidates(inspectVideoManifest(vstreamPlaylistBody || astreamPlaylistBody, source, 'Current', videoUrl, options.x), [source.guid]);
 							if (!anchors.length) { console.error('Requested current manifest has no usable video anchor'); return undefined; }
 							const compatible = timingCompatible(globalPass.selected, [anchors[anchors.length - 1]]).compatible;
-							if (!compatible && !globalPass.ignoreTiming) { console.error('Requested audio timing is no longer compatible with selected video'); return undefined; }
+							if (!compatible && !globalPass.ignoreTiming) { console.error(`Requested audio timing is no longer compatible with selected video.${timingRemedy}`); return undefined; }
 							if (!compatible && globalPass.bypassSync && !globalPass.forceWarning) { console.warn('Forced video timing differs or is unknown; audio and video may be out of sync.'); globalPass.forceWarning = true; }
 						}
 						const videoUserAgent = this.mediaUserAgent(videoAuth);
 						const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
 						const parseLanguage = langsData.findLang(langsData.fixLanguageTag(pbData.meta.audio_locale as string) || '');
 						const vstreamPlaylists = globalPass?.kind === 'audio' ? {} : fresh
-							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: !sharedManifest && (options.dryRun || !!requestedDashAudio), preserveTrackProtection: !sharedManifest && !!requestedDashAudio, requestedAudio: sharedManifest ? requestedDashAudio : undefined });
+							? await boundedRequest((signal) => parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, preserveTrackProtection: true, selection: { kind: 'video', period: fresh!.periodOrdinal, adaptation: fresh!.adaptationOrdinal, representation: fresh!.representationOrdinal, baseUrlOrdinals: fresh!.baseUrlOrdinals, manifestUrl: videoUrl }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
+							: await parse(vstreamPlaylistBody, parseLanguage, videoUrl.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: videoUserAgent, manifestUrl: videoUrl, videoOnly: !sharedManifest || options.noaudio, preserveTrackProtection: true, requestedAudio: sharedManifest ? requestedDashAudio : undefined });
 						const astreamPlaylists = globalPass?.kind === 'video' || hlsAudioPreview ? {} : globalPass?.kind === 'audio'
-							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
-							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true, requestedAudio: requestedDashAudio }) : vstreamPlaylists;
+							? await boundedRequest((signal) => parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, preserveTrackProtection: true, selection: { kind: 'audio', language: mMeta.lang?.cr_locale || (pbData.meta.audio_locale as string), manifestUrl: acurStream.url, serverOrdinal: options.x }, signal }), undefined, routing.offline ? acquisitionController.signal : undefined)
+							: astreamPlaylistsReq !== vstreamPlaylistsReq ? await parse(astreamPlaylistBody, parseLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, userAgent: audioUserAgent, manifestUrl: acurStream.url, audioOnly: true, preserveTrackProtection: true, requestedAudio: requestedDashAudio }) : vstreamPlaylists;
 						const dashAudio = dashAudioQualities(astreamPlaylists, options.x, globalPass ? 0 : options.q);
 						const { audios, selected: chosenAudioQuality } = dashAudio;
 						if (requestedDashAudio && !audios.length) {
@@ -5497,6 +5536,16 @@ export default class Crunchy implements ServiceClass {
 						const chosenVideoSegments = videos[chosenVideoQuality] || (globalPass?.kind === 'audio' || options.novids ? { quality: { width: globalPass?.selected.width ?? 0, height: globalPass?.selected.height ?? 0 }, bandwidth: 0, segments: [], pssh_wvd: undefined, pssh_prd: undefined, resolutionText: '', server: '' } : undefined);
 						const chosenAudioSegments = audios[chosenAudioQuality] || (globalPass?.kind === 'video' || hlsAudioPreview || options.noaudio ? { bandwidth: 0, segments: [], pssh_wvd: undefined, pssh_prd: undefined, resolutionText: '' } : undefined);
 						if (!chosenVideoSegments || !chosenAudioSegments) { if (globalPass?.kind === 'video') globalPass.selectionLost = true; console.error('No usable selected tracks'); return undefined; }
+						const needVideo = globalPass?.kind !== 'audio' && !options.novids && !(dlVideoOnce && options.dlVideoOnce);
+						const needAudio = globalPass?.kind !== 'video' && !options.noaudio && !hlsAudioPreview;
+						if (needVideo && !hasUsableDashProtection(chosenVideoSegments, protectionSystem)) {
+							console.error('No compatible PSSH for the selected video.');
+							return undefined;
+						}
+						if (needAudio && !hasUsableDashProtection(chosenAudioSegments, protectionSystem)) {
+							console.error('No compatible PSSH for the selected audio.');
+							return undefined;
+						}
 						if (globalPass?.kind === 'video') globalPass.onSelectionConfirmed?.(globalPass.selected);
 
 						if (!globalPass) {
@@ -5537,8 +5586,8 @@ export default class Crunchy implements ServiceClass {
 						if (globalPass?.kind === 'video') console.info(`Selected video: ${formatVideoCandidate(globalPass.selected)}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						else if (globalPass?.kind !== 'audio') console.info(`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						if (options.dryRun) {
-							const video = globalPass?.kind !== 'audio' && !options.novids && !(dlVideoOnce && options.dlVideoOnce) ? chosenVideoSegments.segments : undefined;
-							const audio = !hlsAudioPreview && globalPass?.kind !== 'video' && !options.noaudio ? chosenAudioSegments.segments : undefined;
+							const video = needVideo ? chosenVideoSegments.segments : undefined;
+							const audio = needAudio ? chosenAudioSegments.segments : undefined;
 							if (!(await previewMediaSegments(video, audio))) return undefined;
 							if (!options.novids) dlVideoOnce = true;
 							break mediaSelection;
@@ -5555,13 +5604,8 @@ export default class Crunchy implements ServiceClass {
 						let encryptionKeysVideo: Awaited<ReturnType<typeof getKeysWVD>> | undefined;
 						let encryptionKeysAudio: Awaited<ReturnType<typeof getKeysWVD>> | undefined;
 
-						const needVideo = !options.novids && !(dlVideoOnce && options.dlVideoOnce);
-						const needAudio = !options.noaudio;
 						const videoPssh = cdm === 'widevine' ? chosenVideoSegments.pssh_wvd : chosenVideoSegments.pssh_prd;
 						const audioPssh = cdm === 'widevine' ? chosenAudioSegments.pssh_wvd : chosenAudioSegments.pssh_prd;
-						const protectedVideo = ('protected' in chosenVideoSegments && chosenVideoSegments.protected) || chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd;
-						const protectedAudio = ('protected' in chosenAudioSegments && chosenAudioSegments.protected) || chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd;
-						if ((needVideo && protectedVideo && !videoPssh) || (needAudio && protectedAudio && !audioPssh)) { console.error('No compatible PSSH for the selected decryptor'); return undefined; }
 						if ((needVideo && videoPssh) || (needAudio && audioPssh)) {
 							const tokenForAudio = (audioStream ?? videoStream)!.token;
 							const ownerForAudio = audioStream && !isDLAudioBypass ? audioAuth : videoAuth;
@@ -5900,13 +5944,18 @@ export default class Crunchy implements ServiceClass {
 									else addHlsAudioPreview();
 								} else if (audioFormat === 'DASH') {
 									const audioUserAgent = this.mediaUserAgent(audioManifestOwner);
-									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent, requestedAudio: requestedDashAudio });
+									const playlists = await parse(astreamPlaylistBody, audioLanguage, acurStream.url.match(/.*\.urlset\//)?.[0], { request: this.req, audioOnly: true, manifestUrl: acurStream.url, userAgent: audioUserAgent, preserveTrackProtection: true, requestedAudio: requestedDashAudio });
 									const audio = dashAudioQualities(playlists, options.x, videoDashRoute || audioDashRoute ? 0 : options.q);
 									if (requestedDashAudio && !audio.audios.length) {
 										console.error(`The selected DASH manifest has no ${requestedDashAudio.name} audio rendition.`);
 										return undefined;
 									}
-									dashAudioSegments = audio.audios[audio.selected]?.segments;
+									const selectedAudio = audio.audios[audio.selected];
+									if (selectedAudio && !hasUsableDashProtection(selectedAudio, protectionSystem)) {
+										console.error('No compatible PSSH for the selected audio.');
+										return undefined;
+									}
+									dashAudioSegments = selectedAudio?.segments;
 									console.info(audio.audios.length ? formatDashAudioQualities(audio, acurStream.audio_lang, true) : 'Audio: the selected DASH manifest contains no usable audio renditions.');
 								} else {
 									console.warn('Audio: unsupported manifest format.');

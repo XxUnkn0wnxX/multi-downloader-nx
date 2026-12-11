@@ -1187,7 +1187,7 @@ const mediaMpd = (source, family) => {
 	const bandwidth =
 		source === 'FR' ? 15000000 : source === 'JA2' && family === '1' ? 14000000 : source === 'JA' && family === '1' ? 13000000 : source.startsWith('JA') ? 9000000 : 5000000;
 	const locale = mediaLocale(source);
-	const duration = control.durationDrift && source === 'JA' ? 'PT6S' : 'PT4S';
+	const duration = control.durationDrift && source === 'JA' && (control.durationDrift !== 'legacy' || family === '1') ? 'PT6S' : 'PT4S';
 	const fps =
 		control.allUnknown || (control.mismatch && source === 'JA') || (control.lateMismatch && source === 'EN' && tokenCounter >= 4)
 			? ''
@@ -1205,7 +1205,7 @@ const mediaMpd = (source, family) => {
 		(control.stallHead || control.badHead) && source === 'JA' && family === '1'
 			? '<BaseURL>selected.mp4?sig=head</BaseURL><SegmentBase indexRange="100-120"><Initialization range="0-99"/></SegmentBase>'
 			: '<SegmentTemplate timescale="1" duration="2" initialization="init.mp4" media="seg-$Number$.m4s"/>';
-	const videoProtection = control.videoClear ? '' : protection;
+	const videoProtection = control.videoClear ? '' : control.videoMissingInit ? protection.replace(/<cenc:pssh>.*?<\/cenc:pssh>/, '') : protection;
 	const audioProtection = control.audioClear ? '' : protection;
 	const alternatives = [`<BaseURL>https://cdn.example.test/${source}/${family}/branch-a/</BaseURL>`, `<BaseURL>https://cdn.example.test/${source}/${family}/branch-b/</BaseURL>`];
 	const bases =
@@ -1663,13 +1663,17 @@ service.req = {
 			if (control.playbackReject) return control.playbackReject === '429' ? { ok: false, res: new Response('', { status: 429 }) } : { ok: false };
 			if (control.videoReject && source === 'EN' && tokenCounter >= 3) return { ok: false };
 			const playbackToken = own(`token-${source}-${++tokenCounter}`);
+			const reacquiredHlsAudio = control.hlsAudioOnReacquire && source === 'EN' && tokenCounter >= 5;
 			if ((control.deferExecDownload || control.stallHead) && source === 'JA' && tokenCounter >= 3) fastTimers = true;
 			return {
 				ok: true,
 				res: new Response(
 					JSON.stringify({
 						token: playbackToken,
-						url: control.hls ? hlsUrl : `https://example.test/v2/manifest/${source}/static/majin/${source}/clean/cenc/dash/manifest.mpd?sig=opaque`,
+						url:
+							control.hls || reacquiredHlsAudio
+								? hlsUrl
+								: `https://example.test/v2/manifest/${source}/static/majin/${source}/clean/cenc/dash/manifest.mpd?sig=opaque`,
 						hardSubs: control.hard
 							? {
 									en: {
@@ -1901,6 +1905,7 @@ function resetGlobal(overrides = {}) {
 			strictLicense: false,
 			failLicenseFor: undefined,
 			hls: false,
+			hlsAudioOnReacquire: false,
 			hlsMany: false,
 			hlsEncryption: false,
 			hlsNoAudio: false,
@@ -1920,6 +1925,7 @@ function resetGlobal(overrides = {}) {
 			badHead: 0,
 			freshStructure: '',
 			durationDrift: false,
+			videoMissingInit: false,
 			legacyMissing: false,
 			allUnknown: false,
 			fpsMismatch: false,
@@ -2540,6 +2546,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 		});
 		const selectedAudio = () => mediaLogs.flatMap(([line]) => [...String(line).matchAll(/\[A:(\w+)\] <-- Selected/g)].map((match) => match[1]));
 		const dubs = ['jpn', 'eng'];
+		const withFrench = [...dubs, 'fra'];
 		const japaneseSubtitle = 'https://subtitle.example.test/japanese-source/en';
 		const englishSigns = 'https://subtitle.example.test/english-source/signs';
 		const englishCaptions = 'https://subtitle.example.test/english-source/cc';
@@ -2551,12 +2558,70 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 		const options = { ...mediaOptions, dubLang: dubs, qall: false, dlVideoOnce: false, skipsubs: false, nosubs: false, dlsubs: ['en'], noASSConv: true };
 		const fixture = { japaneseAudio: 'mixed', durationDrift: true, strictLicense: true, subtitleFixture: { byDub } };
 		const subtitleRequests = () => mediaRequests.filter(({ target }) => target.startsWith('https://subtitle.example.test/')).map(({ target }) => target);
+		for (const { dryRun, q } of [
+			{ dryRun: true, q: 0 },
+			{ dryRun: false, q: 0 },
+			{ dryRun: true, q: 1 }
+		]) {
+			resetGlobal(fixture);
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, q, dryRun }), false);
+			assert(mediaLogs.some(([line]) => /English \(eng, timing drift 2\.00s\).*Remove eng from --dubLang.*--bypasssync/.test(String(line))));
+			assert.equal(activeTokens.size, 0);
+			assert.deepEqual(selectedAudio(), []);
+			assert.equal(licenseCalls.length + downloads.length + decrypterCalls.length + subtitleRequests().length + muxCalls.length + archiveWrites.length, 0);
+			assert.equal(mediaRequests.filter(({ target }) => target.includes('/video/play?queue=0')).length, 2, 'stop after discovery and cleanup');
+		}
+		resetGlobal(fixture);
+		assert.equal(await service.downloadEpisode(selectedEpisode(withFrench), { ...options, dubLang: withFrench, dryRun: true }), false);
+		assert(mediaLogs.some(([line]) => /English \(eng, timing drift 2\.00s\), French \(fra, timing drift 2\.00s\).*Remove eng, fra from --dubLang/.test(String(line))));
+		assert.equal(activeTokens.size, 0);
+		assert.deepEqual(selectedAudio(), []);
 		for (const dryRun of [true, false]) {
 			resetGlobal(fixture);
-			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, dryRun }), true);
-			assert(mediaLogs.some(([line]) => String(line).includes('timing drift 2.00s')));
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, dryRun, bypasssync: true }), true);
 			assert.deepEqual(selectedAudio(), dubs);
-			assert(mediaLogs.some(([line]) => String(line).includes('[Legacy M] [V:jpn] <-- Re-selected')));
+			assert(mediaLogs.some(([line]) => String(line).includes('Forced video timing differs')));
+			assert.equal(activeTokens.size, 0);
+			if (dryRun) {
+				assert.equal(licenseCalls.length + downloads.length + subtitleRequests().length + muxCalls.length + archiveWrites.length, 0);
+			} else {
+				assert.equal(downloads.length, 3, 'the override uses one video and both requested dubs');
+				assert.match(downloads[0].m3u8json.segments[0].uri, /\/JA\/1\//);
+				assert.deepEqual(subtitleRequests(), [japaneseSubtitle, englishSigns, englishCaptions]);
+				assert.equal(muxCalls.length, 1);
+				const muxAudio = Array.from(muxCalls[0].data).filter((track) => track.type === 'Audio');
+				assert.deepEqual(
+					muxAudio.map((track) => track.muxLang.code),
+					dubs
+				);
+				assert.equal(new Set(muxAudio.map((track) => track.path)).size, dubs.length);
+				assert.equal(archiveWrites.length, 1);
+			}
+		}
+		for (const dryRun of [true, false]) {
+			resetGlobal({ ...fixture, durationDrift: 'legacy' });
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, dryRun }), true);
+			assert.deepEqual(selectedAudio(), dubs);
+			assert(mediaLogs.some(([line]) => String(line).includes('Selected video: 1920x1080 (9000 kb/s) [Current M] [V:jpn]')));
+			assert.equal(activeTokens.size, 0);
+			assert.equal(downloads.length, dryRun ? 0 : 3);
+			assert.equal(muxCalls.length, dryRun ? 0 : 1);
+			assert.equal(archiveWrites.length, dryRun ? 0 : 1);
+		}
+		for (const dryRun of [true, false]) {
+			resetGlobal({ ...fixture, durationDrift: false, hlsAudioOnReacquire: true });
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, dryRun }), false);
+			assert(mediaLogs.some(([line]) => /HLS audio timing cannot be verified.*Remove eng from --dubLang.*--bypasssync/.test(String(line))));
+			assert.equal(activeTokens.size, 0);
+			assert.equal(muxCalls.length + archiveWrites.length, 0);
+			assert(!mediaRequests.some(({ target }) => target.includes('chunk.m3u8')));
+		}
+		const perDubOptions = { ...options, keepAllVideos: true };
+		for (const dryRun of [true, false]) {
+			resetGlobal(fixture);
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...perDubOptions, dryRun }), true);
+			assert.deepEqual(selectedAudio(), dubs);
+			assert(mediaLogs.some(([line]) => String(line).includes('[Legacy M] [V:jpn] <-- Selected')));
 			assert.equal(activeTokens.size, 0);
 			if (dryRun) {
 				assert(mediaLogs.some(([line, url]) => line === 'Audio initialization URL:' && String(url).includes('/JA/current/high-init.mp4')));
@@ -2601,27 +2666,54 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			}
 		}
 		resetGlobal(fixture);
-		const withFrench = [...dubs, 'fra'];
-		assert.equal(await service.downloadEpisode(selectedEpisode(withFrench), { ...options, dubLang: withFrench, dryRun: true }), true);
+		assert.equal(await service.downloadEpisode(selectedEpisode(withFrench), { ...perDubOptions, dubLang: withFrench, dryRun: true }), true);
 		assert.deepEqual(selectedAudio(), withFrench);
 		resetGlobal(fixture);
 		const versionless = { ...mediaData, data: [{ ...mediaData.data[0], mediaId: 'JA', lang: undefined, versions: null }] };
 		assert.equal(await service.downloadEpisode(versionless, { ...options, dubLang: ['jpn'], dubLangExplicit: true, dryRun: true }), true);
 		assert.deepEqual(selectedAudio(), ['jpn']);
 		resetGlobal({ ...fixture, japaneseAudio: 'grouped' });
-		assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...options, dryRun: true }), true);
+		assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...perDubOptions, dryRun: true }), true);
 		assert.deepEqual(selectedAudio(), dubs);
 		assert(!mediaLogs.some(([, url]) => typeof url === 'string' && url.includes('/french-init.mp4')));
 		resetGlobal({ ...fixture, japaneseAudio: 'french-only' });
-		assert.equal(await service.downloadEpisode(selectedEpisode(dubs), options), false);
+		assert.equal(await service.downloadEpisode(selectedEpisode(dubs), perDubOptions), false);
 		assert(mediaLogs.some(([line]) => /no Japanese audio rendition/.test(String(line))));
 		assert.equal(activeTokens.size, 0);
 		assert.equal(licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
-		resetGlobal({ ...fixture, japaneseAudio: 'missing-protection' });
-		assert.equal(await service.downloadEpisode(selectedEpisode(dubs), options), false);
-		assert(mediaLogs.some(([line]) => /No compatible PSSH/.test(String(line))));
-		assert.equal(activeTokens.size, 0);
-		assert.equal(licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
+		for (const dryRun of [true, false]) {
+			resetGlobal({ ...fixture, japaneseAudio: 'missing-protection' });
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...perDubOptions, dryRun, bypasssync: true }), false);
+			assert(mediaLogs.some(([line]) => /No compatible PSSH.*audio/.test(String(line))));
+			assert.equal(activeTokens.size, 0);
+			assert.deepEqual(selectedAudio(), []);
+			assert.equal(licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
+		}
+		const cdmModule = mediaDeps['./modules/cdm'];
+		const previousCdm = { cdm: cdmModule.cdm, canDecrypt: cdmModule.canDecrypt };
+		try {
+			Object.assign(cdmModule, { cdm: undefined, canDecrypt: false });
+			resetGlobal(fixture);
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...perDubOptions, dryRun: true }), true, 'valid protection can be previewed without a local CDM');
+			resetGlobal(fixture);
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), perDubOptions), false, 'normal transfer requires a local CDM');
+			assert(mediaLogs.some(([line]) => /No valid Widevine or PlayReady CDM detected/.test(String(line))));
+			assert.equal(activeTokens.size, 0);
+			assert.equal(licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
+			resetGlobal({ ...fixture, japaneseAudio: 'missing-protection' });
+			assert.equal(await service.downloadEpisode(selectedEpisode(dubs), { ...perDubOptions, dryRun: true }), false);
+			assert(mediaLogs.some(([line]) => /No compatible PSSH.*audio/.test(String(line))));
+			assert.equal(licenseCalls.length + downloads.length, 0);
+		} finally {
+			Object.assign(cdmModule, previousCdm);
+		}
+		for (const dryRun of [true, false]) {
+			resetGlobal({ videoMissingInit: true, legacyMissing: true });
+			assert.equal(await service.downloadEpisode(selectedEpisode(['jpn']), { ...perDubOptions, dubLang: ['jpn'], noaudio: true, dryRun }), false);
+			assert(mediaLogs.some(([line]) => /No compatible PSSH.*video/.test(String(line))));
+			assert.equal(activeTokens.size, 0);
+			assert.equal(licenseCalls.length + downloads.length + archiveWrites.length, 0);
+		}
 
 		resetGlobal();
 		const unlabelledManifest = mediaMpd('JA', 'current').replace(' lang="ja-JP"', '');
@@ -5780,6 +5872,21 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				languageItems.push(registry.findLang('de-DE'), registry.findLang('en-IN'));
 				try {
 					offlineFiltered = true;
+					const mismatchedDubs = {
+						...mediaData,
+						data: [{ ...mediaData.data[0], mediaId: 'JA', lang: languageItems[1] }, mediaData.data[0]],
+						requiredDubLang: ['jpn', 'eng']
+					};
+					for (const dryRun of [true, false]) {
+						resetGlobal({ durationDrift: true, videoClear: true, audioClear: true });
+						offlineEvents.length = 0;
+						assert.equal(await service.downloadEpisode(mismatchedDubs, { ...offlineOptions, dubLang: ['jpn', 'eng'], dryRun }), false);
+						assert(mediaLogs.some(([line]) => /English \(eng, timing drift 2\.00s\).*Remove eng from --dubLang.*--bypasssync/.test(String(line))));
+						assert.equal(offlineUnavailable, undefined);
+						assert.equal(offlineEvents.filter(({ kind }) => kind === 'acquire').length, 8);
+						assert.equal(offlineEvents.filter(({ kind }) => kind === 'close').length, 8);
+						assert.equal(licenseCalls.length + downloads.length + muxCalls.length + archiveWrites.length, 0);
+					}
 					const filteredData = {
 						...mediaData,
 						data: [

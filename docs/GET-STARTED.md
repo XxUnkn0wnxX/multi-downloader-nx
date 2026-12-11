@@ -752,7 +752,7 @@ The automatic pause for one dub is 250–400 ms between batches, with response-t
 
 Use `--discovery-timmer` (also `--disctmr` or `-disctmr`) **(Crunchyroll only)** for a fixed pause in milliseconds. Its matching config keys are `discovery-timmer` and `disctmr`. Zero turns off the normal pause. Request deadlines and rate-limit waits still apply. The separate `partsize` setting controls media segment downloads. See [discovery pacing and recovery](fork-changes.md#discover-available-crunchyroll-legacy-qualities).
 
-AniDL checks declared video and audio timelines when selecting compatible streams. If a timeline cannot be matched, AniDL falls back to the requested version. Using `--bypasssync` **(Crunchyroll only)** or setting `bypasssync: true` skips that check and can leave audio out of sync. Set `bypasssync: false` to restore it. See [timing options](ARGUMENTS.md#--bypasssync) before using it.
+AniDL checks declared video and audio timelines when selecting compatible streams. If the shared video catalogue cannot match the timing of every dub selected with `--dubLang`, AniDL stops and identifies the timing mismatch. Remove the conflicting dub codes and retry. For a single selected dub, AniDL can fall back to the requested version. Using `--bypasssync` **(Crunchyroll only)** or setting `bypasssync: true` skips that check and can leave audio out of sync. Set `bypasssync: false` to restore it. See [timing options](ARGUMENTS.md#--bypasssync) before using it.
 
 </details>
 
