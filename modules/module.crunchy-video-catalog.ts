@@ -131,6 +131,12 @@ function parseDuration(raw: string | null): number | undefined {
 	return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
+function exceedsTimingLimit(left: number, right: number, limit: number, magnitude = Math.max(Math.abs(left), Math.abs(right))): boolean {
+	// Allow for rounding in the input values and their subtraction at an inclusive limit.
+	const roundoff = 2 * Number.EPSILON * Math.min(magnitude, Number.MAX_VALUE);
+	return Math.abs(left - right) > limit + roundoff;
+}
+
 function directBaseUrls(node: Element): Element[] {
 	return localChildren(node, 'BaseURL');
 }
@@ -244,8 +250,8 @@ function parseTimeline(timeline: Element, periodStart: number, periodDuration: n
 	const end = periodStart + (cursor - pto) / timescale;
 	const startTolerance = VIDEO_SELECTION_DEFAULTS.startToleranceFrames / fps;
 	const endTolerance = VIDEO_SELECTION_DEFAULTS.endToleranceFrames / fps;
-	if (Math.abs(start - periodStart) > startTolerance) throw new Error('SegmentTimeline start does not cover Period start');
-	if (Math.abs(end - (periodStart + periodDuration)) > endTolerance) throw new Error('SegmentTimeline end does not cover Period end');
+	if (exceedsTimingLimit(start, periodStart, startTolerance)) throw new Error('SegmentTimeline start does not cover Period start');
+	if (exceedsTimingLimit(end, periodStart + periodDuration, endTolerance)) throw new Error('SegmentTimeline end does not cover Period end');
 	return { start, end };
 }
 
@@ -263,7 +269,11 @@ function timingFor(mpd: Element, periods: Element[], period: Element, ancestors:
 		if (periodDuration === undefined || periodDuration <= 0) throw new Error('Period duration is unknown');
 		const fps = parseRational(inheritedAttribute(ancestors, 'frameRate'));
 		if (!fps) throw new Error('video frame rate is unknown');
-		if (ownDuration !== undefined && mpdDuration !== undefined && Math.abs(periodStart + ownDuration - mpdDuration) > VIDEO_SELECTION_DEFAULTS.durationToleranceFrames / fps)
+		if (
+			ownDuration !== undefined &&
+			mpdDuration !== undefined &&
+			exceedsTimingLimit(periodStart + ownDuration, mpdDuration, VIDEO_SELECTION_DEFAULTS.durationToleranceFrames / fps)
+		)
 			throw new Error('Period and MPD durations disagree');
 		const timescaleRaw = address.attributes.timescale;
 		const timescale = timescaleRaw === undefined ? 1 : safeInteger(timescaleRaw);
@@ -282,7 +292,8 @@ function timingFor(mpd: Element, periods: Element[], period: Element, ancestors:
 			if (pto !== 0) throw new Error('non-zero presentation time offset has no SegmentTimeline mapping');
 			const segmentDuration = templateDuration / timescale;
 			const lastSegmentEnd = Math.ceil(periodDuration / segmentDuration) * segmentDuration;
-			if (lastSegmentEnd - periodDuration > VIDEO_SELECTION_DEFAULTS.endToleranceFrames / fps) throw new Error('SegmentTemplate duration does not cover Period end');
+			if (exceedsTimingLimit(lastSegmentEnd, periodDuration, VIDEO_SELECTION_DEFAULTS.endToleranceFrames / fps))
+				throw new Error('SegmentTemplate duration does not cover Period end');
 			timelineStart = periodStart;
 			timelineEnd = periodStart + periodDuration;
 		} else {
@@ -457,17 +468,21 @@ export function timingCompatible(candidate: CatalogVideo, references: CatalogVid
 		const bStart = b.timelineStart ?? b.periodStart;
 		const aEnd = a.timelineEnd ?? a.periodStart + a.periodDuration;
 		const bEnd = b.timelineEnd ?? b.periodStart + b.periodDuration;
-		if (Math.abs(aStart - bStart) > VIDEO_SELECTION_DEFAULTS.startToleranceFrames * frameDuration)
+		if (exceedsTimingLimit(aStart, bStart, VIDEO_SELECTION_DEFAULTS.startToleranceFrames * frameDuration))
 			return { compatible: false, reason: `reference ${index + 1} normalized timeline start differs`, driftSeconds: Math.abs(aStart - bStart) };
-		if (Math.abs(aEnd - bEnd) > VIDEO_SELECTION_DEFAULTS.endToleranceFrames * frameDuration)
+		if (exceedsTimingLimit(aEnd, bEnd, VIDEO_SELECTION_DEFAULTS.endToleranceFrames * frameDuration))
 			return { compatible: false, reason: `reference ${index + 1} normalized timeline end differs`, driftSeconds: Math.abs(aEnd - bEnd) };
-		if (Math.abs(aEnd - aStart - (bEnd - bStart)) > VIDEO_SELECTION_DEFAULTS.durationToleranceFrames * frameDuration)
-			return { compatible: false, reason: `reference ${index + 1} normalized timeline span differs`, driftSeconds: Math.abs(aEnd - aStart - (bEnd - bStart)) };
-		if (Math.abs(a.fps - b.fps) * Math.max(a.periodDuration, b.periodDuration) > VIDEO_SELECTION_DEFAULTS.maxFrameRateDriftFrames)
+		const aSpan = aEnd - aStart;
+		const bSpan = bEnd - bStart;
+		const spanMagnitude = Math.max(Math.abs(aStart), Math.abs(bStart), Math.abs(aEnd), Math.abs(bEnd), Math.abs(aSpan), Math.abs(bSpan));
+		if (exceedsTimingLimit(aSpan, bSpan, VIDEO_SELECTION_DEFAULTS.durationToleranceFrames * frameDuration, spanMagnitude))
+			return { compatible: false, reason: `reference ${index + 1} normalized timeline span differs`, driftSeconds: Math.abs(aSpan - bSpan) };
+		const longestPeriod = Math.max(a.periodDuration, b.periodDuration);
+		if (exceedsTimingLimit(a.fps, b.fps, VIDEO_SELECTION_DEFAULTS.maxFrameRateDriftFrames / longestPeriod))
 			return {
 				compatible: false,
 				reason: `reference ${index + 1} frame rate differs`,
-				driftSeconds: Math.abs(a.fps - b.fps) * Math.max(a.periodDuration, b.periodDuration) * frameDuration
+				driftSeconds: Math.abs(a.fps - b.fps) * longestPeriod * frameDuration
 			};
 	}
 	return { compatible: true };

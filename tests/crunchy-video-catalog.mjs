@@ -207,12 +207,12 @@ const ptoTimeline = catalog.inspectVideoManifest(
 )[0];
 assert.equal(ptoTimeline.timing?.timelineStart, 0, 'timeline ticks normalize through PTO and timescale');
 assert.equal(catalog.timingCompatible(ptoTimeline, [validTimeline]).compatible, true, 'equivalent normalized timelines may use independent PTO counters');
-const shiftedBoundary = (tick) =>
+const shiftedBoundary = (tick, timescale = 1000) =>
 	catalog.inspectVideoManifest(
 		videoManifest({
 			duration: 'PT4S',
 			fps: '24/1',
-			addressing: `<SegmentTemplate timescale="1000" media="seg-$Number$.m4s"><SegmentTimeline><S t="${tick}" d="1000" r="3"/></SegmentTimeline></SegmentTemplate>`
+			addressing: `<SegmentTemplate timescale="${timescale}" media="seg-$Number$.m4s"><SegmentTimeline><S t="${tick}" d="${timescale}" r="3"/></SegmentTimeline></SegmentTemplate>`
 		}),
 		source(`shift-${tick}`),
 		'Legacy 0',
@@ -228,6 +228,12 @@ assert.equal(
 );
 assert.equal(catalog.timingCompatible(shiftedBoundary(58), [validTimeline]).compatible, true, '58 ms fits the 1.4-frame allowance at 24 fps');
 assert.equal(shiftedBoundary(59).timing, undefined, '59 ms exceeds the declared Period boundary allowance');
+for (const shift of [-700, 700]) {
+	const atLimit = shiftedBoundary(shift, 12000);
+	assert(atLimit.timing, '700 ticks at a timescale of 12000 are exactly 1.4 frames at 24 fps');
+	assert.equal(catalog.timingCompatible(atLimit, [validTimeline]).compatible, true);
+	assert.equal(shiftedBoundary(shift + Math.sign(shift), 12000).timing, undefined, 'one tick beyond 1.4 frames exceeds the Period boundary allowance');
+}
 const timingReference = { ...validTimeline, timing: { ...validTimeline.timing, fps: 24 } };
 for (const [description, offsetTiming] of [
 	['start', (frames) => ({ timelineStart: frames / 24 })],
@@ -237,6 +243,7 @@ for (const [description, offsetTiming] of [
 ]) {
 	for (const [frames, expected] of [
 		[1.39, true],
+		[1.4, true],
 		[1.41, false]
 	]) {
 		const candidate = { ...timingReference, timing: { ...timingReference.timing, ...offsetTiming(frames) } };
@@ -272,6 +279,29 @@ const fixedTemplateTiming = (duration) =>
 		manifestUrl
 	)[0];
 assert(fixedTemplateTiming('1').timing, 'positive integer SegmentTemplate duration ticks provide timing');
+for (const [overhangMs, expected] of [
+	[56, true],
+	[57, false]
+]) {
+	const boundary = { duration: 'PT4S', fps: '25/1' };
+	const fixed = catalog.inspectVideoManifest(
+		videoManifest({
+			...boundary,
+			addressing: `<SegmentTemplate timescale="1000" duration="${4000 + overhangMs}" media="seg-$Number$.m4s"/>`
+		}),
+		source('fixed-boundary'),
+		'Legacy 0',
+		manifestUrl
+	)[0];
+	assert.equal(!!fixed.timing, expected, `fixed template end at ${overhangMs} ms past the Period end`);
+	const declared = catalog.inspectVideoManifest(
+		videoManifest({ ...boundary, periodDuration: `PT4.${overhangMs.toString().padStart(3, '0')}S` }),
+		source('period-boundary'),
+		'Legacy 0',
+		manifestUrl
+	)[0];
+	assert.equal(!!declared.timing, expected, `Period and MPD duration difference of ${overhangMs} ms`);
+}
 for (const duration of ['1.5', '9007199254740992', '']) {
 	assert.equal(fixedTemplateTiming(duration).timing, undefined, `invalid fixed duration ticks are unknown: ${duration}`);
 }
