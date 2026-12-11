@@ -1,5 +1,9 @@
 # Anime Downloader NX by AniDL
 
+> [!IMPORTANT]
+> This project is looking for a new maintainer. If we dont find a good candidate by January 12, 2027 the project will be archived for good.  
+> Requirements and how to apply are in [this discussion](https://github.com/anidl/multi-downloader-nx/discussions/1329).
+
 [![Discord Shield](https://discord.com/api/guilds/884479461997805568/widget.png?style=banner2)](https://discord.gg/qEpbWen5vq)
 
 This downloader can download anime from different sites. Currently supported are *Crunchyroll*, *Hidive* and *AnimationDigitalNetwork*.
