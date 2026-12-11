@@ -24,7 +24,7 @@ Start with **Getting Started** to open a terminal, sign in and download a Crunch
 
 ### Crunchyroll
 
-Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser streams. In Rev10, `--device web` defaults to Firefox. Use `--device web chrome` to choose Chrome. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll)
+Use `--service crunchy --device {type}` to sign in to Crunchyroll. Replace `{type}` with `androidtv` for Android TV, `android` for a phone or tablet, or `web` for browser sign-in. In Rev10, `--device web` and `--device web firefox` sign in with Firefox. Use `--device web chrome` to sign in with Chrome. For browser playback, use `--vstream web --astream web` with either saved profile. The phone and web sign-in windows are available from Rev9 and require a supported desktop session. Search for a show and choose episodes from a season. [Crunchyroll sign-in](AUTHENTICATION.md#crunchyroll) · [Stream selection](GET-STARTED.md#crunchyroll-streams-and-quality)
 
 <details>
 <summary><strong>Bitrate Q&amp;A</strong></summary>

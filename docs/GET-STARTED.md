@@ -274,7 +274,7 @@ Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. 
 | Android phone only | [Android phone](AUTHENTICATION.md#android-phone-or-tablet) | `--vstream android --astream android` |
 | Web only | [Browser sign-in or cookie import](AUTHENTICATION.md#browser-cookie) | `--vstream web --astream web` |
 
-The phone session also supports `androidtab`. The web route uses the browser profile selected at sign-in; bare `--device web` defaults to Firefox. Available quality depends on the episode, account and service response.
+The phone session also supports `androidtab`. Use `web` as the value for `--vstream` or `--astream` with either browser. AniDL uses the browser profile you saved with `--device web firefox` or `--device web chrome`. Bare `--device web` defaults to Firefox. Available quality depends on the episode, account and service response.
 
 🔄 **Already signed in with an older version?** Copy `cr_token.yml` from the old installation’s `config/` folder into your [configuration folder](#configuration-folder) to reuse your login. AniDL can read the older file and updates its layout the next time it saves a login. A saved Firefox or Chrome login can use the `web` stream route on another operating system. If your saved session uses Safari, sign in with Firefox or Chrome before selecting `web` for either track. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**.
 
