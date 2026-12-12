@@ -173,6 +173,14 @@ for (const cache of [cached, oldCache]) {
 	assert.equal(f.writes.length, 0);
 	assert.equal(f.logs.length, 1);
 }
+// A failed forced check must not replay a stale notice or replace the last good cache.
+f = fixture({ cache: oldCache, reject: true, debug: true });
+await f.checkForkUpdate(installed, true);
+assert.deepEqual(f.calls, [`${api}/releases/tags/nightly-fork`]);
+assert.deepEqual(f.debugLogs, ['[DEBUG] Fork update: metadata lookup failed']);
+assert.deepEqual(f.logs, []);
+assert.deepEqual(f.writes, []);
+assert.equal(f.saved, oldCache);
 const expired = JSON.stringify({ ...legacy, fork: { ...oldFork, checkedAt: now - 86400000 } });
 f = fixture({ cache: expired, latest: published });
 await f.checkForkUpdate(installed);
@@ -310,9 +318,9 @@ for (const fork of [null, {}, installed.fork])
 		await updater.default();
 		assert.equal(routed, 1);
 	}
-// The wrapper reaches the real notice helper in both source and packaged modes.
+// The wrapper forwards force to the fork notifier in source and packaged modes.
 for (const mode of ['source', 'pkg', 'contentDirectory']) {
-	f = fixture();
+	f = fixture({ cache: oldCache, latest: { ...published, fork: { ...published.fork, revision: 5 } } });
 	const proc = { env: mode === 'contentDirectory' ? { contentDirectory: 'yes' } : {}, ...(mode === 'pkg' ? { pkg: {} } : {}) };
 	const actual = compile(
 		updaterCode,
@@ -333,8 +341,16 @@ for (const mode of ['source', 'pkg', 'contentDirectory']) {
 		{ process: proc }
 	);
 	await actual.default();
+	assert.equal(f.calls.length, 0);
+	assert.match(f.logs[0], /\[Rev4\]/);
+	await actual.default(true);
+	assert.deepEqual(f.calls, [`${api}/releases/tags/nightly-fork`, `${api}/contents/package.json?ref=${sha}`]);
+	assert.deepEqual(JSON.parse(f.saved), { ...legacy, fork: { ...binding, latest: { ...summary, fork: { ...summary.fork, revision: 5 } } } });
+	await actual.default();
 	assert.equal(f.calls.length, 2);
-	assert.equal(f.logs.length, 1);
+	assert.equal(f.logs.length, 3);
+	assert.match(f.logs[1], /\[Rev3\] -> 5\.8\.8 \(Nightly\) \[Rev5\]/);
+	assert.equal(f.logs[2], f.logs[1]);
 }
 let legacyRequests = 0,
 	legacyWrites = 0;

@@ -930,7 +930,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'service',
-		describe: 'Start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands.',
+		describe:
+			'For service commands, start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands. A standalone --update needs no service.',
 		docDescribe: true,
 		group: 'util',
 		service: ['all'],
@@ -945,8 +946,8 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'update',
 		group: 'util',
-		describe: `Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`,
-		docDescribe: `Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`,
+		describe: `Force a Nightly check with or without --service. Supports --debug. Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`,
+		docDescribe: `Use \`--update\` on its own or put \`--service crunchy\`, \`--service hidive\` or \`--service adn\` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are \`--debug\`, \`--nosess\`, \`--skipUpdate\`, \`--home\`, \`--proxy\` and \`--proxyAll\`. AniDL prints the [Nightly download link](${forkReleaseUrl(packageJson.fork)}) and exits with status 1 because installation is disabled.`,
 		service: ['all'],
 		type: 'boolean',
 		usage: ''

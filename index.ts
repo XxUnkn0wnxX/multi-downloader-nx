@@ -43,7 +43,8 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		return;
 	}
 	const selectedService = leadingCliService(raw);
-	if (!selectedService || !cliServices.includes(selectedService)) {
+	const globalUpdate = selectedService === undefined && (raw.includes('--update') || raw.includes('-update'));
+	if (!globalUpdate && (!selectedService || !cliServices.includes(selectedService))) {
 		const message = `Choose a service first. Use --service with exactly one name (${cliServices.join(', ')}).`;
 		if (raw.length === 1 && (first === '--auth' || first === '-auth')) global.console.error(message);
 		else {
@@ -61,14 +62,16 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		return;
 	}
 	try {
-		const { claimServiceInstance } = await import('./modules/module.service-instance');
-		claimServiceInstance(selectedService);
+		if (selectedService) {
+			const { claimServiceInstance } = await import('./modules/module.service-instance');
+			claimServiceInstance(selectedService);
+		}
 	} catch (error) {
 		global.console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;
 		return;
 	}
-	const [{ console }, { appArgv, overrideArguments, statusInvocation, checkAuthUsage, checkStatusUsage }, yamlCfg] = await Promise.all([
+	const [{ console }, { appArgv, overrideArguments, statusInvocation, checkAuthUsage, checkStatusUsage, updateUsage }, yamlCfg] = await Promise.all([
 		import('./modules/log'),
 		import('./modules/module.app-args'),
 		import('./modules/module.cfg-loader')
@@ -78,6 +81,12 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const authStatus = statusInvocation(raw, '--check-auth');
 	if (status === 'invalid' || authStatus === 'invalid') {
 		console.error(authStatus === 'invalid' ? checkAuthUsage : checkStatusUsage);
+		process.exitCode = 1;
+		return;
+	}
+	const updateStatus = statusInvocation(raw, '--update');
+	if (updateStatus === 'invalid') {
+		console.error(updateUsage);
 		process.exitCode = 1;
 		return;
 	}
@@ -97,6 +106,13 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const conflicts = groupedDefaultConflicts(cliDefaults);
 	if (conflicts.length) console.warn(`CLI config duplicates global defaults in ${conflicts.join(', ')}. Provider settings take precedence.`);
 	const argv = appArgv(cliDefaults);
+	if (updateStatus === 'valid') {
+		const { default: update } = await import('./modules/module.updater');
+		await update(true);
+		console.warn(`Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`);
+		process.exitCode = 1;
+		return;
+	}
 	if (argv.nosess) yamlCfg.ignoreSavedProviderSessions();
 	const authDecision = crunchyCliAuthDecision(argv);
 	if (argv.service === 'crunchy' && (argv.checklangs || status === 'valid' || authStatus === 'valid' || authDecision.kind === 'continue') && yamlCfg.isCRDeviceSignInPending()) {
@@ -117,11 +133,6 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		}
 		const service = argv.service === 'hidive' ? new (await import('./hidive')).default(false, true) : new (await import('./crunchy')).default(false, recoveryBudget, true);
 		if (!(await service.cli())) process.exitCode = 1;
-		return;
-	}
-	if (argv.update) {
-		console.warn(`Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`);
-		process.exitCode = 1;
 		return;
 	}
 	if (argv.dryRun && argv.addArchive) {
@@ -153,7 +164,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		import('./modules/module.updater')
 	]);
 	const SERVICES: Record<string, any> = { crunchy: Crunchy, hidive: Hidive, adn: ADN };
-	if (!argv.dryRun && !argv.skipUpdate) await update(argv.update);
+	if (!argv.dryRun && !argv.skipUpdate) await update();
 
 	if (argv.all && argv.but) {
 		console.error('--all and --but exclude each other!');

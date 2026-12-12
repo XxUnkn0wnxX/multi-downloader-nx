@@ -820,6 +820,26 @@ assert.equal(parse(['--qall=false', '--qall'], { crunchyroll: { qall: true } }).
 assert.equal(parse(['--qall', '--qall=false'], { crunchyroll: { qall: true } }).qall, false);
 assert.equal(parse(['--update']).update, true, 'the manual update flag remains accepted by the CLI parser');
 assert.equal(parse(['-update']).update, true, 'the existing single-dash spelling remains accepted');
+for (const service of ['', 'crunchy', 'hidive', 'adn']) {
+	const prefix = service ? ['--service', service] : [];
+	const flags = ['--update', '--debug', '--skipUpdate', '--nosess', '--proxy', 'http://proxy.invalid:8080', '--proxyAll'];
+	assert.equal(parser.statusInvocation([...prefix, ...flags], '--update'), 'valid');
+	const parsed = parse(flags, { global: { threads: 20, dubLang: ['fixture-invalid'] } }, undefined, false, false, service);
+	assert.deepEqual([parsed.update, parsed.debug, parsed.proxy, parsed.proxyAll], [true, true, 'http://proxy.invalid:8080', true]);
+}
+assert.equal(parser.statusInvocation(['-service', 'adn', '-update', '-debug'], '--update'), 'valid');
+assert.equal(parser.statusInvocation(['--update', '--proxy=http://proxy.invalid'], '--update'), 'valid');
+for (const extra of ['--auth', '--check-auth', '--check-status', '--checklangs', '--downloadArchive', '--dry-run', '--update', '-update', '--proxy', '--proxy=', 'extra']) {
+	assert.equal(parser.statusInvocation(['--update', extra], '--update'), 'invalid', extra);
+}
+for (const flags of [
+	['--update', '--service', 'crunchy'],
+	['--service', 'unknown', '--update'],
+	['--service', 'hidive', '--service=adn', '--update'],
+	['--service', 'hidive', '--update', '-s', '123']
+]) {
+	assert.equal(parser.statusInvocation(flags, '--update'), 'invalid', flags.join(' '));
+}
 for (const flag of ['--qall=false', '--no-qall']) {
 	assert.equal(parse([flag], { crunchyroll: { qall: true } }, { e: '1' }).qall, false, 'archive argument replacement preserves explicit CLI false');
 }
@@ -1243,6 +1263,7 @@ for (const [argv, cfg, crunchy] of [
 	assert.equal(text.includes('--device'), crunchy || argv.includes('hidive'));
 	assert(text.includes('--dry-run'));
 	assert(text.includes('--update'));
+	assert(text.replace(/\s+/g, ' ').includes('Force a Nightly check with or without --service.'));
 	assert(text.replace(/\s+/g, ' ').includes('Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork'));
 	if (crunchy) assert(text.includes('automatic per batch, or per request for multi-dub/--qall'));
 	assert(text.includes('--help') && text.includes('--version'));
@@ -1276,6 +1297,7 @@ assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device android for phone
 assert(!hidiveServiceHelp.includes('--device chrome'));
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device androidtv for TV activation/);
 assert(!crunchyServiceHelp.includes('--device api'));
+assert.match(generalHelp, /Usage: .*--service <service> \[options\] \| --update \[--debug\]/);
 const adnServiceHelp = help(['--service', 'adn', '--help']);
 const helpFlags = (text) => new Set(Array.from(text.matchAll(/(?:^|[^\w-])(--[\w-]+|-[A-Za-z])(?=$|[^\w-])/g), (match) => match[1]));
 const helpsByService = { crunchy: crunchyServiceHelp, hidive: hidiveServiceHelp, adn: adnServiceHelp };
@@ -1350,6 +1372,8 @@ const section = (name, service = 'crunchy') => {
 	return scope.split(`#### \`${name}\``)[1]?.split('#### `')[0] ?? '';
 };
 assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`crunchyroll\.discovery-timmer` or `global\.discovery-timmer`/);
+assert.match(section('--service', null), /`For service commands`/);
+assert.match(section('--update', null), /on its own[\s\S]*`--debug`/);
 assert.match(section('--dry-run', null), /`false`[\s\S]*`—`/);
 for (const [name, service] of [
 	['--username', 'hidive'],

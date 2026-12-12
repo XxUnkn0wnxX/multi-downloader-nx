@@ -18,9 +18,11 @@ Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDA
 
 When a binary path is not configured, search `PATH`, the active data root's `bin/`, then beside the executable. Recognize both `shaka-packager` and `packager` (with `.exe` on Windows), preferring the existing `shaka-packager` name within each location. Explicit paths and empty-string disable settings retain their precedence. [Download tools](GET-STARTED.md#download-tools)
 
-### Disable manual update requests on the fork
+### Manual fork update checks
 
-Keep `--update` recognized after a leading service so a manual request receives the fork-specific release location instead of invoking the upstream updater. The CLI exits with a nonzero status and prints this plain-text notice before authentication, provider, archive, or download actions:
+Run `anidl --update` with no service or select `crunchy`, `hidive` or `adn` first. Allow the [diagnostic modifiers](ARGUMENTS.md#--update) and reject other actions, download options and positional arguments before making a request. A manual check calls the existing fork notifier with `force=true`, bypassing the 24-hour cache and the automatic check preference. It runs before provider, authentication, archive or download work.
+
+After the check, print the following notice even if the lookup failed. Keep exit status 1 because the fork disables installation.
 
 <details>
 <summary>Show the manual update notice</summary>
@@ -31,7 +33,7 @@ Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/
 
 </details>
 
-This applies with `--dry-run` too. Derive the manual notice, CLI help and automatic notice destination from the same `fork.repository` and `fork.releaseTag` metadata. Preserve the existing refusal and nonzero exit.
+Derive the manual notice, CLI help and automatic notice destination from the same `fork.repository` and `fork.releaseTag` metadata. Never enter the upstream installer.
 
 ### Fork update notices
 
@@ -311,7 +313,7 @@ For HLS, `-q 0` picks the highest resolution and then the highest advertised bit
 
 `--dry-run` is a CLI or programmatic action and is not enabled by configuration. The simulation stops before license requests, media/subtitle/font downloads, chapter output, decryption, muxing and completed-download archive writes. Keep outer provider completion guards and cleanup of the preview's own playback sessions. The explicit `--tsd` **(Crunchyroll only)** and configured `tsd: true` capacity-based reset can still affect account sessions during an episode preview; standalone CLI `--tsd` retains its explicit force-clear behavior. The standalone font command lists planned URLs in preview mode.
 
-Dry runs skip automatic update checks and reject archive-add actions. An explicit `--update` request prints the fork notice above and exits. Existing authentication/refresh, metadata requests and HEAD checks, logging and GUI queue progression can still occur; `--debug` remains available. Normal download behavior and prerequisites must be preserved.
+Dry runs skip automatic update checks and reject `--update` and archive-add actions. Existing authentication/refresh, metadata requests and HEAD checks, logging and GUI queue progression can still occur. `--debug` remains available. Normal download behavior and prerequisites must be preserved.
 
 ### Crunchyroll subtitle font downloads
 

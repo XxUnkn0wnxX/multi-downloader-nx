@@ -301,16 +301,16 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--service ${service}` | `string` | `Yes` | `—` | [`crunchy`, `hidive`, `adn`] | `` | `global.service` |
+| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`, `adn`] | `` | `global.service` |
 
-Start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands.
+For service commands, start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands. A standalone --update needs no service.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--update` | `boolean` | `No` | `—` | `—` |
 
-Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork
+Use `--update` on its own or put `--service crunchy`, `--service hidive` or `--service adn` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are `--debug`, `--nosess`, `--skipUpdate`, `--home`, `--proxy` and `--proxyAll`. AniDL prints the [Nightly download link](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) and exits with status 1 because installation is disabled.
 #### `--home`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

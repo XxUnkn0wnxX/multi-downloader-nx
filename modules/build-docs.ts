@@ -93,7 +93,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
 					`\`${argument.docType ?? argument.type}\``,
-					`\`${argument.demandOption ? 'Yes' : 'No'}\``,
+					`\`${argument.name === 'service' ? 'For service commands' : argument.demandOption ? 'Yes' : 'No'}\``,
 					`\`${(argument.alias ? `${argument.alias.length > 1 ? '--' : '-'}${argument.alias}` : undefined) ?? '—'}\``,
 					...(choices ? [`[${choices.map((choice) => `\`${choice || "''"}\``).join(', ')}]`] : []),
 					...(argument.default !== undefined ? [`\`${defaultValue}\``] : []),

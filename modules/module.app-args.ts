@@ -511,26 +511,29 @@ const rejectDevicePositionals = (program: Command) => {
 const diagnosticModifiers = 'with optional --debug, --nosess, --skipUpdate, --home <path>, --proxy <url> or --proxyAll.';
 export const checkStatusUsage = `Use --service crunchy --check-status or --service hidive --check-status ${diagnosticModifiers}`;
 export const checkAuthUsage = `Use --service crunchy --check-auth or --service hidive --check-auth ${diagnosticModifiers}`;
+export const updateUsage = `Use --update on its own or after --service <crunchy|hidive|adn> ${diagnosticModifiers}`;
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
-export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' = '--check-status'): 'none' | 'valid' | 'invalid' {
-	if (!argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`))) return 'none';
-	const serviceAllowed = (service: string) => service === 'crunchy' || service === 'hidive';
+export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' | '--update' = '--check-status'): 'none' | 'valid' | 'invalid' {
+	const update = flag === '--update';
+	if (!argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`) || (update && arg === '-update'))) return 'none';
+	const serviceAllowed = (service: string) => service === 'crunchy' || service === 'hidive' || (update && service === 'adn');
 	let status = 0,
 		service = 0;
 	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
+		const arg = update ? argv[i].replace(/^-(?=[a-zA-Z]+$)/, '--') : argv[i];
+		const allowService = !update || i === 0;
 		if (arg === flag) status++;
 		else if (['--nosess', '--skipUpdate', '--debug', '--proxyAll'].includes(arg)) continue;
 		else if (arg === '--proxy' && argv[i + 1]?.trim() && !argv[i + 1].startsWith('-')) i++;
 		else if (arg.startsWith('--proxy=') && arg.slice('--proxy='.length).trim()) continue;
-		else if (arg === '--service' && serviceAllowed(argv[i + 1])) {
+		else if (allowService && arg === '--service' && serviceAllowed(argv[i + 1])) {
 			service++;
 			i++;
-		} else if (arg.startsWith('--service=') && serviceAllowed(arg.slice('--service='.length))) service++;
+		} else if (allowService && arg.startsWith('--service=') && serviceAllowed(arg.slice('--service='.length))) service++;
 		else return 'invalid';
 	}
-	return status === 1 && service === 1 ? 'valid' : 'invalid';
+	return status === 1 && (service === 1 || (update && service === 0)) ? 'valid' : 'invalid';
 }
 
 const guiArguments = new Map<string, ArgvType>();
@@ -550,7 +553,7 @@ const appArgv = (
 	const status = isGUI ? 'none' : statusInvocation(raw);
 	if (authStatus === 'invalid') throw new Error(checkAuthUsage);
 	if (status === 'invalid') throw new Error(checkStatusUsage);
-	const diagnostic = authStatus === 'valid' || status === 'valid';
+	const diagnostic = authStatus === 'valid' || status === 'valid' || (!isGUI && statusInvocation(raw, '--update') === 'valid');
 	const defaults = diagnostic
 		? {
 				global: Object.fromEntries(
@@ -658,7 +661,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	program
 		.name(process.platform === 'win32' ? 'aniDL.exe' : 'aniDL')
 		.description(pj.description)
-		.usage('--service <service> [options]')
+		.usage(service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug]')
 		.allowUnknownOption(false)
 		.allowExcessArguments(true);
 

@@ -4372,19 +4372,21 @@ try {
 			{
 				argv: { service: 'crunchy', dryRun: true, update: true, auth: true, addArchive: true },
 				rawArgs: ['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'],
+				updateStatus: 'invalid',
 				result: true,
 				expectedCalls: 0,
 				exit: 1,
 				updates: 0,
-				warning: updateDisabledNotice
+				error: 'Standalone update required'
 			},
 			{
 				argv: { service: 'crunchy', update: true },
 				rawArgs: ['--service', 'crunchy', '--update'],
+				updateStatus: 'valid',
 				result: true,
 				expectedCalls: 0,
 				exit: 1,
-				updates: 0,
+				updates: 1,
 				warning: updateDisabledNotice
 			},
 			{
@@ -4466,7 +4468,9 @@ try {
 						return {
 							appArgv: () => scenario.argv,
 							overrideArguments: () => {},
-							statusInvocation: (_raw, flag) => (flag === '--check-auth' ? scenario.authStatus : scenario.status) ?? 'none'
+							updateUsage: 'Standalone update required',
+							statusInvocation: (_raw, flag) =>
+								(flag === '--update' ? scenario.updateStatus : flag === '--check-auth' ? scenario.authStatus : scenario.status) ?? 'none'
 						};
 					if (id === './modules/module.cfg-loader')
 						return {
@@ -4486,7 +4490,8 @@ try {
 					if (['./crunchy', './hidive', './adn'].includes(id)) return { default: Provider, __esModule: true };
 					if (id === './modules/module.updater')
 						return {
-							default: async () => {
+							default: async (force = false) => {
+								assert.equal(force, scenario.updateStatus === 'valid');
 								updates++;
 							},
 							__esModule: true

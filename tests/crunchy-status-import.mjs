@@ -27,6 +27,7 @@ async function run(
 		defaults = '',
 		archiveData,
 		allowArchiveReader = false,
+		manualUpdate = false,
 		authReport = false,
 		statusReport,
 		homeOverride = false,
@@ -73,9 +74,9 @@ async function run(
 			process.exit = fakeProcess.exit;
 			process.stderr.write = (message) => (capture(message), true);
 		}
-		const logger = { ...quiet, info: capture, error: capture, log: capture };
+		const logger = { ...quiet, info: capture, error: capture, log: capture, ...(manualUpdate ? { warn: capture, debug: capture } : {}) };
 		process.on('unhandledRejection', exitTrap);
-		let requests = 0;
+		const requests = [];
 		function load(filename) {
 			if (cache.has(filename)) return cache.get(filename).exports;
 			const module = { exports: {} };
@@ -99,9 +100,9 @@ async function run(
 					return {
 						Agent: class {},
 						ProxyAgent: class {},
-						fetch: async () => {
-							requests++;
-							throw Error('unexpected network request');
+						fetch: async (url) => {
+							requests.push(url);
+							throw Error(manualUpdate ? 'simulated lookup failure' : 'unexpected network request');
 						}
 					};
 				if (id.startsWith('.')) {
@@ -146,7 +147,7 @@ async function run(
 		assert.equal(fakeProcess.exitCode ?? 0, exitCode, [...messages, exitFailure?.stack].filter(Boolean).join('\n'));
 		if (exitFailure) assert.equal(exitFailure.message, `fixture exit ${exitCode}`);
 		assert.equal(process.exitCode, originalExitCode, 'the fixture must not mutate the real process exit code');
-		assert.equal(requests, 0);
+		assert.deepEqual(requests, manualUpdate ? ['https://api.github.com/repos/XxUnkn0wnxX/multi-downloader-nx/releases/tags/nightly-fork'] : []);
 		assert.equal(fs.existsSync(path.join(directory, 'must-not-create')), false);
 		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
 		assert.equal(fs.existsSync(path.join(directory, 'config', 'updates.json')), false);
@@ -162,6 +163,7 @@ async function run(
 			if (page) assert.match(messages.join('\n'), page);
 			if (exactMessage) assert.equal(messages.join('\n'), exactMessage);
 			for (const file of ['crunchy.ts', 'adn.ts', 'hidive.ts', 'modules/module.updater.ts', 'modules/module.downloadArchive.ts']) {
+				if (manualUpdate && file === 'modules/module.updater.ts') continue;
 				if (allowArchiveReader && file === 'modules/module.downloadArchive.ts') continue;
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
@@ -238,7 +240,21 @@ for (const args of [
 ])
 	await run(args, { page: serviceFirstHelpError });
 
-// Every non-empty invocation needs an explicit supported service at the front.
+// The manual check is provider-independent. Simulate a failed lookup and still require the download notice.
+const updateNotice = 'Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork';
+await run(['--update'], { manualUpdate: true, exactMessage: updateNotice });
+for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive'], ['--service', 'adn']]) {
+	await run([...prefix, '--debug', '--update', '--skipUpdate'], {
+		manualUpdate: true,
+		homeOverride: true,
+		defaults: 'global:\n  skipUpdate: true\n  dubLang: [fixture-invalid]\n',
+		exactMessage: `[DEBUG] Fork update: metadata lookup failed\n${updateNotice}`
+	});
+}
+await run(['--update', '--auth'], { page: /Use --update on its own/ });
+await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'], { page: /Use --update on its own/ });
+
+// Provider actions still need an explicit supported service at the front.
 for (const args of [
 	['--version'],
 	['-v'],

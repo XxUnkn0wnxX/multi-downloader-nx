@@ -87,11 +87,9 @@ The release title shows the fork revision. To check your installed revision, loo
 
 ## Fork update notices
 
-Source and packaged CLI runs check for a newer published Nightly version at startup. The check reads GitHub release/package metadata and prints a download link; it does not install updates or download update packages. Successful lookups are cached for 24 hours, and a batch checks once before processing its episodes.
+AniDL checks for a new Nightly release once a day when you use it. To [check now](ARGUMENTS.md#--update), run `.\aniDL.exe --update` on Windows or `./aniDL --update` on macOS and Linux. AniDL shows the download link so you can install the update yourself.
 
-Use `--skipUpdate` or set `skipUpdate: true` under `global:` in the CLI defaults to disable the check. The code default is `false`. Dry runs and playback-status commands also skip it. A service command with `--update` prints the Nightly link and exits instead of installing anything. [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths)
-
-For example, an installed Rev3 detecting published Rev4 prints:
+Use `--skipUpdate` to skip the automatic check once, or set `skipUpdate: true` under `global:` in your [CLI defaults](GET-STARTED.md#set-defaults-and-output-paths) to turn it off.
 
 <details>
 <summary>Show an example update notice</summary>
@@ -102,8 +100,6 @@ Fork update available: 5.8.8 (Nightly) [Rev3] -> 5.8.8 (Nightly) [Rev4]
 ```
 
 </details>
-
-A newer base version takes precedence; Rev is compared only when the base version is equal. The check follows the completed release built from `main`, so an in-progress build does not create an early notice. [Fork update behavior](fork-changes.md#fork-update-notices)
 
 ## Legal warning
 
