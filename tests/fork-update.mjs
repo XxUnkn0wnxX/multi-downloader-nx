@@ -146,7 +146,10 @@ function fixture(options = {}) {
 	};
 }
 const api = 'https://api.github.com/repos/XxUnkn0wnxX/multi-downloader-nx';
-let f = fixture();
+const summary = { name: 'multi-downloader-nx', short_name: 'aniDL', ...sample };
+const published = { ...summary, scripts: { start: 'node gui.js' }, dependencies: { example: '1.0.0' }, fork: { ...sample.fork, extra: true } };
+const legacy = { lastCheck: now - 172800000, nextCheck: now - 86400000, legacy: 42 };
+let f = fixture({ cache: JSON.stringify(legacy), latest: published });
 await f.checkForkUpdate(installed);
 assert.deepEqual(f.calls, [`${api}/releases/tags/nightly-fork`, `${api}/contents/package.json?ref=${sha}`]);
 assert.deepEqual(f.logs, [
@@ -158,29 +161,39 @@ assert.equal(f.signals[0], f.signals[1]);
 assert.equal(f.signals[0].aborted, true);
 assert.match(f.writes[0], /updates\.json\..+\.tmp$/);
 const cached = f.saved;
-f = fixture({ cache: cached });
+const { repository, releaseTag, revision: installedRevision } = installed.fork;
+const binding = { repository, releaseTag, installedVersion: installed.version, installedRevision, checkedAt: now };
+assert.deepEqual(JSON.parse(cached), { ...legacy, fork: { ...binding, latest: summary } });
+const oldFork = { ...binding, latest: published };
+const oldCache = JSON.stringify({ ...legacy, fork: oldFork });
+for (const cache of [cached, oldCache]) {
+	f = fixture({ cache });
+	await f.checkForkUpdate(installed);
+	assert.equal(f.calls.length, 0);
+	assert.equal(f.writes.length, 0);
+	assert.equal(f.logs.length, 1);
+}
+const expired = JSON.stringify({ ...legacy, fork: { ...oldFork, checkedAt: now - 86400000 } });
+f = fixture({ cache: expired, latest: published });
 await f.checkForkUpdate(installed);
-assert.equal(f.calls.length, 0);
-assert.equal(f.logs.length, 1);
+assert.equal(f.calls.length, 2);
+assert.deepEqual(JSON.parse(f.saved), JSON.parse(cached));
 for (const cache of [
 	'bad',
 	JSON.stringify({ lastCheck: now }),
-	JSON.stringify({ fork: { ...JSON.parse(cached).fork, checkedAt: now + 10000 } }),
-	JSON.stringify({ fork: { ...JSON.parse(cached).fork, installedRevision: 2 } }),
-	JSON.stringify({ fork: { ...JSON.parse(cached).fork, repository: 'other/repo' } }),
-	JSON.stringify({ fork: { ...JSON.parse(cached).fork, releaseTag: 'other' } }),
-	JSON.stringify({ fork: { ...JSON.parse(cached).fork, checkedAt: now - 86400000 } })
+	JSON.stringify({ fork: { ...oldFork, checkedAt: now + 10000 } }),
+	JSON.stringify({ fork: { ...oldFork, installedRevision: 2 } }),
+	JSON.stringify({ fork: { ...oldFork, repository: 'other/repo' } }),
+	JSON.stringify({ fork: { ...oldFork, releaseTag: 'other' } })
 ]) {
 	f = fixture({ cache });
 	await f.checkForkUpdate(installed);
 	assert.equal(f.calls.length, 2);
+	assert.deepEqual(JSON.parse(f.saved).fork.latest, sample);
 }
 f = fixture({ cache: JSON.stringify({ legacy: 42 }), writeFail: true });
 await f.checkForkUpdate(installed);
 assert.equal(f.logs.length, 1);
-f = fixture({ cache: JSON.stringify({ legacy: 42 }) });
-await f.checkForkUpdate(installed);
-assert.equal(JSON.parse(f.saved).legacy, 42);
 for (const bad of [
 	{ ...release, draft: true },
 	{ ...release, published_at: null },

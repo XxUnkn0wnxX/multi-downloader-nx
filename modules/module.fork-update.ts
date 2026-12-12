@@ -72,6 +72,16 @@ function matches(latest: Metadata, installed: Metadata): boolean {
 	return latest.fork.repository === installed.fork.repository && latest.fork.releaseTag === installed.fork.releaseTag && latest.fork.channel === installed.fork.channel;
 }
 
+function cacheMetadata({ name, short_name, version, fork }: Metadata & { name?: unknown; short_name?: unknown }) {
+	const { channel, revision, repository, releaseTag } = fork;
+	return {
+		name: typeof name === 'string' ? name : undefined,
+		short_name: typeof short_name === 'string' ? short_name : undefined,
+		version,
+		fork: { channel, revision, repository, releaseTag }
+	};
+}
+
 function notice(installed: Metadata, latest: Metadata): void {
 	const order = compareVersions(latest.version, installed.version);
 	if (order > 0 || (order === 0 && latest.fork.revision > installed.fork.revision)) {
@@ -180,7 +190,7 @@ export async function checkForkUpdate(installed: unknown, force = false): Promis
 			installedVersion: installed.version,
 			installedRevision: installed.fork.revision,
 			checkedAt: Date.now(),
-			latest
+			latest: cacheMetadata(latest)
 		};
 		const temporary = `${cachePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
 		try {
