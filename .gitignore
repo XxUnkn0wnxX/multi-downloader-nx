@@ -118,6 +118,7 @@ guistate.json
 /tmp/
 
 ## Local tools and device files
+/.graphify/
 bin
 !/config-defaults/bin/
 !/config-defaults/fonts/

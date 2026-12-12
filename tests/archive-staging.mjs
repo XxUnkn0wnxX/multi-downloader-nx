@@ -62,6 +62,8 @@ try {
 	fs.writeFileSync(path.join(sourceFonts, 'NotoSans-Regular.ttf'), 'synthetic old loose font');
 
 	const files = new Map([
+		['.graphify/graph.json', Buffer.from('{}')],
+		['.graphify/exports/fixture/Generated/index.md', Buffer.from('# Local graph\n')],
 		['docs/nested/guide.md', Buffer.from('# Fixture guide\n', 'utf8')],
 		['docs/nested/reference.bin', Buffer.from([0, 255, 1, 128, 13, 10])],
 		['docs/nested/asset.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>\n', 'utf8')],
