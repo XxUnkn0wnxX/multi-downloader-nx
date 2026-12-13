@@ -5668,16 +5668,19 @@ export default class Crunchy implements ServiceClass {
 					const reuseMain = sharedManifest && needHlsVideo && videoFormat === 'HLS';
 					const sharedMaster = videoFormat === 'HLS' ? hlsQualities(vstreamPlaylistBody, videoUrl, options.x) : undefined;
 					const expectedHls = (needHlsVideo || (sharedManifest && videoFormat === 'HLS')) ? episode?.hlsVariants?.get(sourceGuid) : undefined;
+					// A numbered DASH row can pin the returning video by height, but cannot index a
+					// newly encountered audio master, even if it shares the selected version GUID.
+					const fromDash = globalPass?.kind === 'audio' || !!returnedHlsPreview?.previousQuality ||
+						((episode?.main?.format === 'DASH' || !!mixedDash) && !episode?.hlsVariants?.has(sourceGuid));
+					const hlsAudioQuality = multiDub && fromDash ? 0 : options.q;
 					const videoVariant = expectedHls ? sharedMaster?.qualities.find((item) => hlsVideoIdentity(item) === expectedHls)
-						: sharedMaster && selectHlsQuality(sharedMaster, options.q, retainedQuality);
+						: sharedMaster && selectHlsQuality(sharedMaster, needHlsVideo ? options.q : hlsAudioQuality, retainedQuality);
 					if ((needHlsVideo && episode?.requestedVideo && sourceGuid !== episode.requestedVideo) || (expectedHls && !videoVariant)) {
 						console.error('The selected video version or HLS rendition changed before transfer.');
 						return undefined;
 					}
 					const audioMaster = !options.noaudio && audioFormat === 'HLS'
 						? (sharedManifest ? sharedMaster : hlsQualities(astreamPlaylistBody, acurStream.url, options.x)) : undefined;
-					// A DASH row number cannot select a rendition in a newly returned HLS audio master.
-					const hlsAudioQuality = multiDub && (globalPass?.kind === 'audio' || (episode?.main?.format === 'DASH' && !episode.hlsVariants?.has(sourceGuid))) ? 0 : options.q;
 					const audioVariant = sharedManifest ? videoVariant : audioMaster && selectHlsQuality(audioMaster, hlsAudioQuality);
 					const location = audioMaster && hlsAudioLocation(audioMaster, audioVariant, acurStream.url, audioLanguage, multiDub ? reuseMain : undefined);
 					const embeddedKey = location?.inBand && multiDub && location.url && audioVariant

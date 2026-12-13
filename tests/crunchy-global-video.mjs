@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createCipheriv } from 'node:crypto';
 import output from 'node:console';
 import { setTimeout, clearTimeout, setImmediate } from 'node:timers';
 import process from 'node:process';
@@ -1709,6 +1711,7 @@ const mediaDeps = {
 				downloads.push(this.options);
 				pipelineEvents.push({ kind: 'transfer', output: this.options.output });
 				control.onMediaDownload?.(this.options);
+				if (control.nativeDownload) return new control.nativeDownload(this.options).download();
 				if (control.failTransferFor && this.options.m3u8json?.segments[0]?.uri.includes(`/${control.failTransferFor}/`)) return { ok: false };
 				return { ok: true };
 			}
@@ -2165,6 +2168,7 @@ function resetGlobal(overrides = {}) {
 			rateDiscovery: false,
 			failLicense: false,
 			failTransferFor: undefined,
+			nativeDownload: undefined,
 			strictLicense: false,
 			failLicenseFor: undefined,
 			hls: false,
@@ -2921,6 +2925,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			layouts = {},
 			quality = {},
 			durations = {},
+			independentAudio = false,
 			dryRun,
 			playlist,
 			useHls = () => true
@@ -2930,6 +2935,19 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			const playlists = [];
 			resetGlobal({ subtitleFixture: { byDub }, strictLicense: true, ...settings });
 			service.req.getData = async function (target, request) {
+				const audioId = independentAudio && /\/v3\/(EN|JA)\/audio\/play\?queue=1$/.exec(target)?.[1];
+				if (audioId) {
+					mediaRequests.push({ target, method: request.method });
+					return {
+						ok: true,
+						res: Response.json({
+							token: own('token-' + audioId + '-audio'),
+							url: 'https://example.test/' + audioId + '/master.m3u8?audio',
+							hardSubs: {},
+							audioLocale: mediaLocale(audioId)
+						})
+					};
+				}
 				const id = /\/v3\/(EN|JA|FR)\/video\/play/.exec(target)?.[1];
 				if (id) {
 					const result = await original.call(this, target, request);
@@ -3110,6 +3128,328 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 		}
 		const hlsText = (text) => ({ ok: true, res: new Response(text) });
 		for (const dryRun of [true, false]) {
+			const listeners = process.listenerCount('SIGINT');
+			const cancelled = await runHlsDubs({
+				dryRun,
+				playlist(id, role) {
+					if (id === 'JA' && role === 'master') process.emit('SIGINT');
+				}
+			});
+			assert.equal(cancelled.result, false);
+			assert(cancelled.logs.some((line) => line.includes('discovery cancelled')));
+			assert.equal(process.listenerCount('SIGINT'), listeners);
+			assert.deepEqual(childPlaylists(cancelled.playlists), []);
+			noOutput();
+		}
+		// Keep the real provider, native segment writer and checkpoints together. Only the
+		// request responses and retry timer are synthetic. Each run reopens the same files.
+		{
+			const dir = statusFixtureDir('hls-recovery-');
+			const original = { content: service.cfg.dir.content, getData: service.req.getData, statSync: mediaDeps.fs.statSync };
+			const waits = [];
+			const { default: nativeDownload } = compile(
+				'modules/hls-download.ts',
+				{
+					'./module.aria2': compile('modules/module.aria2.ts'),
+					'./module.fetch': {},
+					'./module.helper': { formatTime: () => '' },
+					'./log': { console: mediaLogger }
+				},
+				{
+					setTimeout: (callback, ms) => {
+						waits.push(ms);
+						return setImmediate(callback);
+					}
+				}
+			);
+			const key = Buffer.alloc(16, 9);
+			const requests = [];
+			const run = async (name, { dryRun = false, stop, retry = false, cancel, signature = 'initial', force = 'y', version = '1' } = {}) => {
+				requests.length = waits.length = 0;
+				const interrupt = new AbortController();
+				// Inject cancellation at the writer boundary while the second part is in flight.
+				class InterruptibleDownload extends nativeDownload {
+					constructor(options) {
+						super({ ...options, signal: interrupt.signal });
+					}
+				}
+				service.req.getData = async function (target, request) {
+					const url = new URL(target);
+					const match = /^\/(EN|JA)\/(high-([12])\.ts|keys\/synthetic)$/.exec(url.pathname);
+					if (!match) return original.getData.call(this, target, request);
+					const [, id, part, n] = match;
+					const first = !requests.some((item) => item.target === target);
+					requests.push({ target, path: id + '/' + part, request, active: activeTokens.size });
+					if (!n) return { ok: true, res: new Response(key) };
+					if (n === '2' && cancel === id) interrupt.abort();
+					if (n === '2' && (stop === id || (retry && first))) {
+						const res = new Response(null, { status: 503 });
+						return { ok: false, res, error: { res } };
+					}
+					let body = Buffer.from(id + n);
+					if (id === 'JA') {
+						const iv = Buffer.alloc(16);
+						iv.writeUInt32BE(Number(n) - 1, 12);
+						const cipher = createCipheriv('aes-128-cbc', key, iv);
+						body = Buffer.concat([cipher.update(body), cipher.final()]);
+					}
+					return { ok: true, res: new Response(body) };
+				};
+				const result = await runHlsDubs({
+					dryRun,
+					settings: { nativeDownload: cancel ? InterruptibleDownload : nativeDownload },
+					flags: { fileName: name, partsize: 1, force, nosubs: true, dlsubs: ['none'] },
+					playlist(id, role, text) {
+						if (role !== 'high') return;
+						if (id === 'JA') text = text.replace('#EXTINF:2,', '#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="identity",URI="keys/synthetic"\n#EXTINF:2,');
+						return hlsText(text.replaceAll('.ts\n', '.ts?asset=' + version + '&hdnts=' + signature + '\n'));
+					}
+				});
+				for (const { target, request, active } of requests) {
+					assert.equal(active, 0);
+					assert.equal(request.method, 'GET');
+					assert.deepEqual(Object.keys(request.headers), [], 'legacy media and key requests carry no account or device headers');
+					if (!target.includes('/keys/')) assert(target.endsWith('?asset=' + version + '&hdnts=' + signature));
+				}
+				return result;
+			};
+			const paths = () => requests.map((item) => item.path);
+			// The native writer first prefetches the identity key and then fills its cache on first use.
+			const keyReads = ['JA/keys/synthetic', 'JA/keys/synthetic'];
+			const completed = () => {
+				assert.equal(downloads.length, 2);
+				assert(downloads.every((item) => item.userAgent === undefined && item.request === service.req));
+				assert.equal(hlsNotices().length, 1);
+				assert.deepEqual(
+					downloads.map((item) => fs.readFileSync(item.output, 'utf8')),
+					['EN1EN2', 'JA1JA2']
+				);
+				assert(downloads.every((item) => !fs.existsSync(item.output + '.resume')));
+				assert.equal(muxCalls[0].options.lockedVideo.path, downloads[0].output);
+				assert.deepEqual(
+					pipelineEvents.map(({ kind }) => kind),
+					['transfer', 'transfer', 'mux', 'archive']
+				);
+			};
+			// Feed actual fragmented MP4 playlists through the downloader and the provider's
+			// Audio/Video mapping. The merger fixture separately checks signed cue timing.
+			async function verifyHlsMux() {
+				const missing = ['ffmpeg', 'ffprobe', 'mkvmerge'].filter((bin) => spawnSync(bin, ['-version'], { stdio: 'ignore', timeout: 5000 }).error?.code === 'ENOENT');
+				if (missing.length) {
+					output.log('# SKIP actual HLS mux verification requires ' + missing.join(', '));
+					return;
+				}
+				const invoke = (bin, ...args) => execFileSync(bin, args, { cwd: dir, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+				const inspect = (file) => {
+					const { streams, packets } = JSON.parse(invoke('ffprobe', '-v', 'error', '-show_streams', '-show_packets', '-show_data_hash', 'sha256', '-of', 'json', file));
+					return streams.map(({ index, codec_type, tags, disposition }) => ({
+						type: codec_type,
+						lang: tags?.language,
+						flags: [disposition.default, disposition.forced],
+						hashes: packets.filter((packet) => packet.stream_index === index).map((packet) => packet.data_hash)
+					}));
+				};
+				const fragments = new Map();
+				const playlists = {};
+				for (const [id, color, frequency] of [
+					['EN', 'red', 320],
+					['JA', 'blue', 630]
+				]) {
+					invoke(
+						'ffmpeg',
+						'-nostdin',
+						'-v',
+						'error',
+						'-f',
+						'lavfi',
+						'-i',
+						'color=c=' + color + ':size=32x32:rate=4:d=2',
+						'-f',
+						'lavfi',
+						'-i',
+						'sine=frequency=' + frequency + ':sample_rate=16000:duration=2',
+						'-c:v',
+						'libx264',
+						'-preset',
+						'ultrafast',
+						'-threads',
+						'1',
+						'-g',
+						'4',
+						'-c:a',
+						'aac',
+						'-f',
+						'hls',
+						'-hls_segment_type',
+						'fmp4',
+						'-hls_time',
+						'1',
+						'-hls_fmp4_init_filename',
+						id + '-init.mp4',
+						id + '.m3u8'
+					);
+					playlists[id] = fs.readFileSync(path.join(dir, id + '.m3u8'), 'utf8');
+					for (const file of [id + '-init.mp4', id + '0.m4s', id + '1.m4s']) fragments.set('/' + id + '/' + file, fs.readFileSync(path.join(dir, file)));
+				}
+				const loader = mediaDeps['./modules/module.cfg-loader'];
+				const merger = mediaDeps['./modules/module.merger'];
+				const saved = { load: loader.loadBinCfg, bin: service.cfg.bin, mux: service.muxStreams, merger: merger.default };
+				try {
+					let failure;
+					const requested = [];
+					service.req.getData = function (target, request) {
+						const key = new URL(target).pathname;
+						const body = fragments.get(key);
+						if (!body) return original.getData.call(this, target, request);
+						requested.push(key);
+						if (key === failure) return { ok: false, res: new Response(null, { status: 503 }) };
+						return { ok: true, res: new Response(body) };
+					};
+					loader.loadBinCfg = async () => ({ ffmpeg: 'ffmpeg', mkvmerge: 'mkvmerge' });
+					merger.default = compile('modules/module.merger.ts', {
+						'./module.fontsData': fixtureFontData,
+						'./module.ffmpegChapter': {},
+						'./log': { console: mediaLogger },
+						'./module.helper': {
+							exec(tool, _bin, command) {
+								const args = command.match(/(?:[^\s"]+|"[^"]*")+/g).map((arg) => arg.replaceAll('"', ''));
+								const result = spawnSync(tool, args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+								assert.ifError(result.error);
+								pipelineEvents.push({ kind: tool });
+								return { isOk: result.status === 0, err: { code: result.status, message: result.stderr } };
+							}
+						}
+					}).default;
+					service.muxStreams = async function (items, options) {
+						assert.equal(options.lockedVideo.sourceGuid, 'JA');
+						assert.equal(items.find((item) => item.type === 'Audio' && item.embeddedAudio)?.sourceGuid, 'EN');
+						return Crunchy.prototype.muxStreams.call(this, items, options);
+					};
+					const mapped = (fileName, flags) =>
+						runHlsDubs({
+							dryRun: false,
+							quality: { JA: 2000000 },
+							settings: { nativeDownload },
+							flags: { ffmpegOptions: [], mkvmergeOptions: [], fileName, nosubs: true, dlsubs: ['none'], ...flags },
+							playlist: (id, role) => (role === 'high' ? hlsText(playlists[id]) : undefined)
+						});
+					for (failure of ['/JA/JA-init.mp4', '/JA/JA0.m4s']) {
+						requested.length = 0;
+						const failed = await mapped('failed-' + path.basename(failure), { partsize: 1 });
+						assert.equal(failed.result, false);
+						assert.deepEqual(requested, ['/JA/JA-init.mp4', ...Array(failure.endsWith('.mp4') ? 0 : 10).fill('/JA/JA0.m4s')]);
+						assert.deepEqual(
+							pipelineEvents.map(({ kind }) => kind),
+							['transfer']
+						);
+						assert.equal(hlsNotices().length + archiveWrites.length, 0);
+					}
+					failure = undefined;
+					let main, extra;
+					for (const forceMuxer of ['ffmpeg', 'mkvmerge']) {
+						const nocleanup = forceMuxer === 'ffmpeg';
+						requested.length = 0;
+						const result = await mapped(forceMuxer, { forceMuxer, nocleanup });
+						assert.equal(result.result, true, JSON.stringify(result.logs.slice(-12)));
+						assert.deepEqual(requested, ['/JA/JA-init.mp4', '/JA/JA0.m4s', '/JA/JA1.m4s', '/EN/EN-init.mp4', '/EN/EN0.m4s', '/EN/EN1.m4s']);
+						assert.deepEqual(
+							pipelineEvents.map(({ kind }) => kind),
+							['transfer', 'transfer', forceMuxer, 'archive']
+						);
+						assert.equal(hlsNotices().length, 1);
+						assert.equal(archiveWrites.length, 1);
+						assert(downloads.every((item) => fs.existsSync(item.output) === nocleanup));
+						if (nocleanup) {
+							for (const [i, item] of downloads.entries()) {
+								const expected = requested.slice(3 * i, 3 * i + 3).map((uri) => fragments.get(uri));
+								assert.deepEqual(fs.readFileSync(item.output), Buffer.concat(expected));
+							}
+							[main, extra] = downloads.map((item) => inspect(item.output));
+							for (const i of [0, 1]) {
+								assert(main[i].hashes.length > 0 && main[i].hashes.every(Boolean));
+								assert.notDeepEqual(main[i].hashes, extra[i].hashes);
+							}
+						}
+						const tracks = inspect(forceMuxer + '.mkv');
+						assert.deepEqual(
+							tracks.map(({ type, flags }) => [type, flags]),
+							[
+								['video', [1, 0]],
+								['audio', [1, 0]],
+								['audio', [1, 0]]
+							]
+						);
+						assert.deepEqual(
+							tracks.slice(1).map(({ lang }) => lang),
+							['eng', 'jpn']
+						);
+						assert.deepEqual(
+							tracks.map(({ hashes }) => hashes),
+							[main[0].hashes, extra[1].hashes, main[1].hashes]
+						);
+					}
+				} finally {
+					loader.loadBinCfg = saved.load;
+					service.cfg.bin = saved.bin;
+					service.muxStreams = saved.mux;
+					merger.default = saved.merger;
+				}
+			}
+			try {
+				service.cfg.dir.content = dir;
+				mediaDeps.fs.statSync = fs.statSync;
+				const preview = await run('retry', { dryRun: true });
+				assert.equal(preview.result, true);
+				assert.deepEqual(paths(), []);
+				assert.deepEqual(fs.readdirSync(dir), []);
+				assert.equal(hlsNotices().length, 1);
+				const retried = await run('retry', { retry: true });
+				assert.equal(retried.result, true, JSON.stringify(retried.logs.slice(-12)));
+				assert.deepEqual(childPlaylists(retried.playlists), childPlaylists(preview.playlists));
+				assert.deepEqual(paths(), ['EN/high-1.ts', 'EN/high-2.ts', 'EN/high-2.ts', ...keyReads, 'JA/high-1.ts', 'JA/high-2.ts', 'JA/high-2.ts']);
+				assert.deepEqual(waits, [1000, 1000]);
+				completed();
+				for (const id of ['EN', 'JA']) {
+					assert.equal((await run('interrupt-' + id, { cancel: id })).result, false);
+					assert.equal(downloads.length, id === 'EN' ? 1 : 2);
+					assert.equal(waits.length + muxCalls.length + archiveWrites.length, 0);
+					assert.equal(hlsNotices().length, id === 'EN' ? 0 : 1);
+					assert.equal(fs.readFileSync(downloads.at(-1).output, 'utf8'), id + '1');
+					const name = 'resume-' + id;
+					assert.equal((await run(name, { stop: id })).result, false);
+					assert.equal(downloads.length, id === 'EN' ? 1 : 2);
+					assert.equal(hlsNotices().length, id === 'EN' ? 0 : 1);
+					assert.equal(waits.length, 9);
+					assert.deepEqual(paths().slice(-10), Array(10).fill(id + '/high-2.ts'));
+					assert.equal(muxCalls.length + archiveWrites.length, 0);
+					const partial = downloads.at(-1).output;
+					assert.equal(fs.readFileSync(partial, 'utf8'), id + '1');
+					const { completed: parts, bytes, total, playlist } = JSON.parse(fs.readFileSync(partial + '.resume', 'utf8'));
+					assert.deepEqual([parts, bytes, total], [1, 3, 2]);
+					assert.match(playlist, /^[a-f0-9]{64}$/);
+					if (id === 'EN') {
+						const changed = await run(name, { version: '2', signature: 'rotated', force: 'n' });
+						assert.equal(changed.result, false);
+						assert(changed.logs.some((line) => line.includes('checkpoint cannot be reused')));
+						assert.equal(requests.length + muxCalls.length + archiveWrites.length, 0);
+						assert.equal(fs.readFileSync(partial, 'utf8'), 'EN1');
+					}
+					const resumed = await run(name, { signature: 'rotated', force: 'c' });
+					assert.equal(resumed.result, true, JSON.stringify(resumed.logs.slice(-12)));
+					assert.deepEqual(paths(), id === 'EN' ? ['EN/high-2.ts', ...keyReads, 'JA/high-1.ts', 'JA/high-2.ts'] : [...keyReads, 'JA/high-2.ts']);
+					assert.equal(resumed.logs.filter((line) => line.includes('Resuming from the saved media checkpoint.')).length, 1);
+					assert.equal(waits.length, 0);
+					completed();
+				}
+				await verifyHlsMux();
+			} finally {
+				service.req.getData = original.getData;
+				service.cfg.dir.content = original.content;
+				mediaDeps.fs.statSync = original.statSync;
+				fs.rmSync(dir, { recursive: true, force: true });
+			}
+		}
+		for (const dryRun of [true, false]) {
 			const returned = await runHlsDubs({ dryRun, useHls: (_id, play) => play > 1 });
 			assert.equal(returned.result, true, JSON.stringify(returned));
 			assert.deepEqual(childPlaylists(returned.playlists), ['JA/high', 'EN/high'], 'the fresh manifest replaces DASH timing and the selected version supplies its own audio');
@@ -3243,6 +3583,35 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			const lateNumbered = await runHlsDubs({ dryRun, flags: { q: 1 }, useHls: (id, play) => id === 'JA' && play > 1 });
 			assert.equal(lateNumbered.result, true, JSON.stringify(lateNumbered));
 			assert.deepEqual(childPlaylists(lateNumbered.playlists), ['JA/high'], 'do not use a DASH catalogue index on a newly returned HLS audio master');
+			for (const independentAudio of [false, true]) {
+				const switched = await runHlsDubs({
+					dryRun,
+					independentAudio,
+					flags: { q: 1, bypasssync: true, ...(independentAudio && { astream: 'legacyAudio' }) },
+					useHls: (_id, play) => play > 1,
+					layouts: { JA: 'separate', EN: independentAudio ? 'separate' : 'embedded' },
+					playlist(_id, role, text) {
+						// DASH row 1 is 1080p. Only the lower HLS variant has embedded audio.
+						if (role === 'master') return hlsText(text.replace('1280x720', '1920x1080').replace(',AUDIO="dub"\nlow.m3u8', '\nlow.m3u8'));
+					}
+				});
+				assert.equal(switched.result, true, JSON.stringify(switched));
+				const expected = ['EN/high', ...(independentAudio ? ['EN/separate'] : []), 'JA/separate'];
+				assert.deepEqual(childPlaylists(switched.playlists), expected);
+				assert.equal(hlsNotices().length, 0);
+				if (!dryRun) {
+					assert.deepEqual(
+						downloads.map((item) => new URL(item.m3u8json.segments[0].uri).pathname),
+						expected.map((child) => '/' + child + '-1.ts')
+					);
+					assert.equal(muxCalls[0].options.lockedVideo.sourceGuid, 'EN');
+					assert.deepEqual(
+						Array.from(muxCalls[0].options.muxAudioLanguages, (lang) => lang.code),
+						['eng', 'jpn']
+					);
+					assert.equal(archiveWrites.length, 1);
+				}
+			}
 			const laterWinner = { dryRun, useHls: (id) => id === 'EN' };
 			const legacy = await runHlsDubs({
 				...laterWinner,
