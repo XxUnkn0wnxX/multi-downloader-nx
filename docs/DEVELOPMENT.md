@@ -155,6 +155,8 @@ The fork’s release target is the CLI. When a shared change touches GUI code, r
 
 Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 
+For [Crunchyroll quality selection](QOL.md#how-anidl-chooses-crunchyroll-video-quality), run the [video catalogue](../tests/crunchy-video-catalog.mjs) and [global video](../tests/crunchy-global-video.mjs) fixtures. Check the selected row, timing warnings and track ownership in both preview and download. For changes to muxing, run the [merger fixture](../tests/merger-result.mjs) with FFmpeg, ffprobe and MKVmerge on `PATH`. It checks the output packets and subtitle cues with `--syncTiming` off and on. Missing tools produce an explicit skip.
+
 For HIDIVE playback changes, run `node tests/dry-run.mjs`. It covers V5 streaming, same-session V4 fallback, mixed video and audio sessions, and Android phone offline preview and transfer. Session recovery and Crunchyroll offline licensing have separate fixtures. [Provider playback tests](../tests/dry-run.mjs) · [HIDIVE session recovery tests](../tests/hidive-key-diagnostics.mjs) · [Crunchyroll offline license tests](../tests/crunchy-offline-license.mjs)
 
 To check types, lint and formatting locally, run the same commands as CI.

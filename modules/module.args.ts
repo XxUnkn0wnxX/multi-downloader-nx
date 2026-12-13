@@ -259,12 +259,12 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'q',
 		group: 'dl',
-		describe: 'Set the quality level. Use 0 to use the maximum quality.',
+		describe: 'Select a listed quality number. Use 0 for automatic selection.',
 		default: {
 			default: 0
 		},
 		docDescribe:
-			'Use the listed quality number. The default is 0 for the maximum quality. Set q under global or a provider group to save a choice, or pass -q to override it for one run. Crunchyroll ranks by dimensions, then advertised bitrate, and compares compatible current and legacy video within exactly the selected audio languages and selects the highest current audio independently during global DASH selection. HLS audio follows the chosen variant. Use bare --qall to include all languages, or pass explicit extra language tags to limit the comparison. Crunchyroll reports a short reason when checks force video fallback. Its compact quality list shows up to four Current and four Legacy entries in each of the top three resolution groups, with stable full-catalogue numbers; compact view may have gaps where rows are hidden. Use --qall to show every eligible video quality. Short manifest and video-source language tags such as [V:jpn] identify each row, which marks the selected entry. Its audio quality list uses independent [A:eng] language tags and shows the selected audio server below the row. A fallback can mark discarded and re-selected entries. An HLS download shows its selected quality. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use separate LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.',
+			'Choose a listed quality number or use `-q 0` (default) for automatic selection. Save `q` under `global` or a provider group and override it with `-q` for one run. For shared Crunchyroll DASH streams, automatic selection considers dub timing, then resolution and advertised bitrate. A valid numbered choice keeps its row. If a numbered streaming DASH row disappears before transfer, AniDL can try one eligible replacement at the same height. The list marks the old and new rows `Discarded` and `Re-selected`. Compact lists show up to four Current and four Legacy entries in each of the top three resolution groups. Hidden rows leave gaps. Use `--qall` to show all eligible entries. Tags such as `[V:jpn]` and `[A:eng]` identify video and audio separately. Global DASH picks the highest Current audio independently and shows the selected audio server. HLS shows its selected variant and uses its audio group. HIDIVE streaming uses the qualities advertised in the selected DASH manifest. HIDIVE Android offline downloads use LOW, MEDIUM and HIGH tiers. `-q 0` selects HIGH.',
 		service: ['all'],
 		type: 'number',
 		usage: '${qualityLevel}'
@@ -277,7 +277,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 			'Scan all Crunchyroll languages and show all video qualities (slower; may cause rate limits). Optional comma- or space-separated tags add video languages to selected dubs: ' +
 			crunchyDubLanguageCodes.join(', '),
 		docDescribe:
-			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional Crunchyroll language tags (the same as the Crunchyroll `--dubLang` choices, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. Under `global:` or `crunchyroll:`, set `qall: false` (default), `qall: true` or a list such as `qall: [deu, jpn]`. Only Crunchyroll uses this preference; its provider setting overrides the global value. HIDIVE and ADN ignore it. A comma- or space-separated string of tags also works. A CLI flag replaces the saved scope; `--qall=false` disables it for one run. In the CLI, saved `qall` is applied and validated only for downloads, previews with selected episodes and archive replay, not searching, listing-only commands, `--checklangs` or standalone diagnostics. The same selection applies to previews and downloads. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` or configured `qall: true` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
+			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional Crunchyroll language tags (the same as the Crunchyroll `--dubLang` choices, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. Under `global:` or `crunchyroll:`, set `qall: false` (default), `qall: true` or a list such as `qall: [deu, jpn]`. Only Crunchyroll uses this preference; its provider setting overrides the global value. HIDIVE and ADN ignore it. A comma- or space-separated string of tags also works. A CLI flag replaces the saved scope; `--qall=false` disables it for one run. In the CLI, saved `qall` is applied and validated only for downloads, previews with selected episodes and archive replay, not searching, listing-only commands, `--checklangs` or standalone diagnostics. Previews and downloads use the same selection. Extra video sources never add audio, change subtitle choices or increase the dub count in timing results. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` or configured `qall: true` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
 		default: { default: false },
 		choices: crunchyDubLanguageCodes,
 		service: ['crunchy'],
@@ -306,12 +306,12 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'dlVideoOnce',
-		describe: 'Download only once the video with the best selected quality',
+		describe: 'Request the selected video once when downloading multiple dubs.',
 		type: 'boolean',
 		group: 'dl',
 		service: ['crunchy', 'adn'],
 		docDescribe:
-			'On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll, download video once for per-language DASH downloads. With HLS, later dubs use the selected audio rendition. When audio is carried inside the variant, fetching it also transfers the embedded video. Global Crunchyroll DASH selection already shares one video. --keepAllVideos retains downloaded video tracks.',
+			'On ADN, request the best selected video quality once and use the lowest video quality for later dubs. On Crunchyroll this option applies to per-language DASH downloads. Shared DASH already uses one video with either setting. When HLS carries a required dub only inside another video, AniDL announces that extra transfer and uses its audio in the single-video mux. `--keepAllVideos` requests multiple video tracks.',
 		usage: '',
 		default: {
 			default: false
@@ -595,9 +595,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		service: ['crunchy'],
 		type: 'boolean',
-		describe: 'Bypass video/audio timing checks. May cause audio/video desync.',
+		describe: 'Skip selection timing checks. Audio can drift out of sync.',
 		docDescribe:
-			'Bypass video/audio timing checks for selected-dub and --qall discovery. May cause audio/video desync. Not needed with --noaudio; subtitle timings are never used.',
+			'Skip timing checks when selecting Crunchyroll streams, including `--qall` comparisons. Audio may drift. This leaves language, availability and protection checks in place. `--noaudio` already skips checks that require audio. Subtitle cues do not affect selection. The mux option `--syncTiming` works independently.',
 		default: { default: false },
 		usage: ''
 	},
@@ -685,7 +685,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		sharedHelp: 'Choose audio languages by tag. Separate tags with spaces or commas, for example --dubLang jpn,fra.',
 		describe:
 			'Set the language to download: ' +
-			`\nCrunchy Only: ${crunchyDubLanguageCodes.join(', ')}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every explicitly requested dub must be available for the episode; --allDubs downloads the available dubs instead. --noaudio skips this requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.`,
+			`\nCrunchy Only: ${crunchyDubLanguageCodes.join(', ')}\nSeparate language tags with spaces, commas or a mixture, for example --dubLang eng,jpn hin. Invalid tags are listed and rejected before provider requests. Crunchyroll: both -s and --srz support multiple languages. Direct episode-ID and --extid requests use only the first dub. Every requested dub must be available. Shared DASH selection stops by default if no video matches the timing of every requested dub. --allDubs selects the available dubs. --noaudio skips the audio requirement. Selecting more than two Crunchyroll dubs prints a multi-stream discovery warning. HIDIVE: the selected audio manifest must contain all requested dubs. Use --allDubs for every advertised dub or --noaudio to skip audio selection.`,
 		docDescribe: true,
 		group: 'dl',
 		choices: dubLanguageCodes,
@@ -732,9 +732,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'allDubs',
-		describe: 'If selected, all available dubs will get downloaded',
+		describe: 'Download the dubs available for each episode.',
 		docDescribe:
-			'Download the audio dubs actually available for each episode; a missing configured or expected language does not stop the download. For example, Japanese can download even when English is unavailable. For each episode independently, Crunchyroll compares video manifests for the found audio languages and uses the same multi-audio timing checks and compact quality output. Crunchyroll always prints a multi-stream discovery warning, even when only one or two dubs are available. Unfiltered --qall instead uses the full-stream warning. Warnings are printed only once per command. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.',
+			'Download every dub available for the episode, even if a configured language is missing. For multiple dubs in a shared Crunchyroll DASH stream, automatic selection prefers the video matching the most dubs. If none matches two, AniDL chooses by quality alone. A numbered choice keeps its own timing result. AniDL warns about possible drift and keeps every selected audio track. A missing required track still stops completion. The default list stays compact. Crunchyroll prints one multi-stream discovery warning per command, even for one available dub. Bare `--qall` uses the full-stream warning. HIDIVE orders the available dubs with English first, then Japanese and the other languages alphabetically.',
 		group: 'dl',
 		service: ['all'],
 		type: 'boolean',
@@ -793,8 +793,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'keepAllVideos',
 		group: 'mux',
-		describe: 'Keeps all videos when merging instead of discarding extras',
-		docDescribe: 'If set to true, it will keep all videos in the merge process, rather than discarding the extra videos.',
+		describe: 'Include all downloaded video tracks in the mux.',
+		docDescribe:
+			'Include all downloaded video tracks in the final file. On Crunchyroll this opts out of shared single-video selection. Use `--nocleanup` to retain separate input files after muxing.',
 		service: ['crunchy', 'adn'],
 		compatibilityServices: ['hidive'],
 		type: 'boolean',
@@ -806,11 +807,9 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'syncTiming',
 		group: 'mux',
-		describe: 'Attempts to sync timing for multi-dub downloads EXPERIMENTAL',
+		describe: 'Adjust eligible audio and subtitle timing during muxing (experimental).',
 		docDescribe:
-			'If enabled attempts to sync timing for multi-dub downloads.' +
-			'\nNOTE: This is currently experimental and syncs audio and subtitles, though subtitles has a lot of guesswork' +
-			'\nIf you find bugs with this, please report it in the discord or github',
+			'Experimental duration-based adjustment for combined video and audio inputs. With a locked Crunchyroll video, both FFmpeg and MKVmerge keep it as the reference. Shorter inputs move later, longer inputs move earlier and equal durations stay unchanged. Eligible subtitles and captions follow the audio adjustment. Split DASH tracks and mixed inputs with separate audio keep their timing. This option works independently of `--bypasssync` and cannot guarantee lip sync.',
 		service: ['crunchy', 'adn'],
 		compatibilityServices: ['hidive'],
 		type: 'boolean',

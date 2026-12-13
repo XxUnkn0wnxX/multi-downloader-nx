@@ -126,7 +126,7 @@ const providerSections = cliServices.map((service) => {
 <summary>Show options for <code>--service ${service}</code> (${label})</summary>
 
 Use \`--service ${service}\` before these options. For the full help on your computer, run \`aniDL --service ${service} --help\`.
-${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll)\n' : service === 'hidive' ? '\n[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)\n' : ''}
+${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll) · [How AniDL chooses video quality](QOL.md#how-anidl-chooses-crunchyroll-video-quality)\n' : service === 'hidive' ? '\n[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)\n' : ''}
 ${renderOptions(options, service)}
 
 </details>`;

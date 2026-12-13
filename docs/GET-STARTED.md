@@ -709,13 +709,14 @@ A download with `--offline-lic` requires a Widevine CDM. When the phone download
 
 ### Choose audio and quality
 
-By default, AniDL requests Japanese audio and uses `-q 0` to choose the highest compatible video quality. To change either for one episode, add the option to your [download command](#download-the-episode).
+The defaults are Japanese audio and automatic quality (`-q 0`). Add these options to your [download command](#download-the-episode) to change the selection.
 
-- Use `--dubLang jpn,eng` to request specific audio languages. Each requested dub must be available for that episode.
-- Use `--allDubs` to download the dubs available for each episode, even when a configured dub is missing.
-- Use `--qall` **(Crunchyroll only)** to display the full quality list for every available language, or pass optional language tags to limit the comparison to those tags plus your selected dubs. Scanning additional languages can take longer and may trigger rate limits that affect normal viewing.
+- `--dubLang jpn,eng` requires both dubs in that order. AniDL stops if the shared DASH list has no video that fits both.
+- `--allDubs` keeps the available dubs for each episode. If no video fits them all, check the timing warnings for possible drift.
+- `--qall` expands the Crunchyroll video list. Add tags such as `--qall deu` to compare just those extra languages. Audio and subtitle choices stay the same. Larger searches take longer and can trigger rate limits.
+- `-q 5` selects row 5 if listed. `[V:jpn]` identifies Japanese video and `[A:jpn]` identifies Japanese audio. `[Current M]` and `[Legacy M]` identify the video source family.
 
-The default quality list compares video sources for your selected audio languages. In the numbered list, `[Current M]` and `[Legacy M]` show source families, while labels such as `[V:jpn]` identify the video source language. Enter a listed number with `-q` to select it. Audio has its own list. For example, `[A:jpn]` marks Japanese audio.
+See [how AniDL chooses Crunchyroll video quality](QOL.md#how-anidl-chooses-crunchyroll-video-quality) for timing counts, row replacements and embedded HLS audio.
 
 <details>
 <summary>More about audio selection and quality lists</summary>
@@ -730,7 +731,7 @@ Pass extra language tags after `--qall`, separated by commas or spaces. For exam
 
 In streaming mode, bare `--qall` (also `-qall`) compares all available languages. Set `qall: true` under `global:` or `crunchyroll:` to use that scope by default, or save a language list such as `qall: [deu, jpn]` (a comma- or space-separated string also works). Only Crunchyroll reads the setting, and its provider group overrides global. Use `--qall=false` for one run, or set `qall: false` to restore the compact list by default. See [experimental Android phone downloads](#experimental-android-phone-downloads) for offline limits.
 
-AniDL compares compatible video by resolution, then advertised bandwidth. The listed bandwidth, in decimal `kb/s`, is the rate advertised for the stream. The downloaded file’s average can differ. The default `-q 0` picks the best eligible entry in the active catalogue. A positive number selects the listed entry. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Passing `-q 0` on the command line overrides that setting for one run. See [quality discovery details](fork-changes.md#discover-available-crunchyroll-legacy-qualities) and the [CLI options](ARGUMENTS.md#--qall).
+Video quality uses resolution, then advertised bandwidth in decimal `kb/s`. A file’s average bitrate can differ. Set `q: 2` under `crunchyroll:` to save a Crunchyroll choice or under `global:` to share it with other providers. Pass `-q 0` to return to automatic selection for one run. [CLI options](ARGUMENTS.md#--qall)
 
 </details>
 
@@ -752,7 +753,7 @@ The automatic pause for one dub is 250–400 ms between batches, with response-t
 
 Use `--discovery-timmer` (also `--disctmr` or `-disctmr`) **(Crunchyroll only)** for a fixed pause in milliseconds. Its matching config keys are `discovery-timmer` and `disctmr`. Zero turns off the normal pause. Request deadlines and rate-limit waits still apply. The separate `partsize` setting controls media segment downloads. See [discovery pacing and recovery](fork-changes.md#discover-available-crunchyroll-legacy-qualities).
 
-AniDL checks declared video and audio timelines when selecting compatible streams. If the shared video catalogue cannot match the timing of every dub selected with `--dubLang`, AniDL stops and identifies the timing mismatch. Remove the conflicting dub codes and retry. For a single selected dub, AniDL can fall back to the requested version. Using `--bypasssync` **(Crunchyroll only)** or setting `bypasssync: true` skips that check and can leave audio out of sync. Set `bypasssync: false` to restore it. See [timing options](ARGUMENTS.md#--bypasssync) before using it.
+Use `--bypasssync` **(Crunchyroll only)** or set `bypasssync: true` to skip selection timing checks. Audio may drift. Set `bypasssync: false` to restore the checks. Experimental `--syncTiming` is a separate mux option for combined video and audio inputs. [Timing options](ARGUMENTS.md#--bypasssync)
 
 </details>
 
@@ -790,7 +791,7 @@ Crunchyroll's automatic default flags take precedence over `defaultAudio` and `d
 
 When running different services at the same time, give their outputs distinct filenames if you customize the filename template.
 
-If combining the tracks into the final file fails, AniDL keeps its input files and leaves the download unmarked. Use `--nocleanup` to keep the separate tracks after a successful download too.
+If combining the tracks into the final file fails, AniDL keeps its input files and leaves the download unmarked. Use `--nocleanup` to keep the separate tracks after a successful mux too. `--keepAllVideos` puts multiple video tracks in the final file. Use `--skipSubMux` to keep subtitles as separate files.
 
 <details>
 <summary>Cleanup, retries and existing files</summary>
