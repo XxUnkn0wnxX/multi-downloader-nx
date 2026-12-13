@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import consoleOutput from 'node:console';
@@ -30,7 +31,8 @@ const code = ts.transpileModule(source, {
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
 }).outputText;
 const module = { exports: {} };
-vm.runInNewContext(code, { module, exports: module.exports, require: (id) => deps[id] ?? require(id), console: fakeConsole }, { filename: 'module.merger.ts' });
+// MediaInfo checks read callbacks with instanceof Promise, so keep them in its realm.
+vm.compileFunction(code, ['module', 'exports', 'require'], { filename: 'module.merger.ts' })(module, module.exports, (id) => deps[id] ?? require(id));
 const Merger = module.exports.default;
 
 function makeMerger(output) {
@@ -163,6 +165,87 @@ const noAudio = new Merger({
 });
 assert(noAudio.MkvMerge().includes('--no-audio') && noAudio.MkvMerge().includes('--track-order 0:0'));
 assert(!/-map \d+:a:0/.test(noAudio.FFmpeg()));
+// A locked, later main input is authoritative before as well as after timing analysis.
+const timingLanguages = [en, ja, fr, hi, { code: 'spa', name: 'Spanish' }];
+const timingInputs = timingLanguages.map((lang, i) => {
+	const file = path.join(tmp, `duration-${i}`);
+	fs.writeFileSync(file, Uint8Array.of(i));
+	return { path: file, lang, isPrimary: lang === fr, sourceIndex: i };
+});
+const durations = [1199.5, 1200, 1200.75, 1200, 1200.0024];
+deps['mediainfo.js'].mediaInfoFactory = async () => ({
+	async analyzeData(size, read) {
+		const [index] = await read(size(), 0);
+		return { media: { track: [{ '@type': 'Video', Duration: durations[index] }] } };
+	}
+});
+function timingLayout(inputs) {
+	return {
+		...layout,
+		onlyVid: [],
+		onlyAudio: [],
+		videoAndAudio: inputs,
+		lockedVideo: inputs[1],
+		trackOrder: { languages: timingLanguages, allDubs: false, noaudio: false },
+		subtitles: [
+			sub('English CC', en, { closedCaption: true }),
+			sub('English Full', en),
+			sub('English Signs', en, { signs: true }),
+			sub('French Full', fr),
+			sub('French Signs', fr, { signs: true }),
+			sub('French CC', fr, { closedCaption: true }),
+			sub('Japanese CC', ja, { closedCaption: true })
+		]
+	};
+}
+for (const syncTiming of [false, true]) {
+	const options = timingLayout(timingInputs.map((input) => ({ ...input })));
+	const merger = new Merger(options);
+	if (syncTiming) await merger.createDelays();
+	const ff = merger.FFmpeg(),
+		mkv = merger.MkvMerge();
+	assert.deepEqual(
+		[...ff.matchAll(/-map (\d+):v:0/g)].map((match) => match[1]),
+		['1']
+	);
+	assert.match(mkv, /--track-order 1:0,0:1,1:1,2:1,3:1,4:1,/);
+	assert.deepEqual(
+		options.videoAndAudio.map((item) => item.sourceIndex),
+		[0, 1, 2, 3, 4]
+	);
+	const expected = syncTiming ? [500, -750, -3, 500, -750, -750, -750] : [];
+	assert.deepEqual(
+		[...ff.matchAll(/-itsoffset (\S+)ms/g)].map((match) => Number(match[1])),
+		expected
+	);
+	assert.deepEqual(
+		[...mkv.matchAll(/--sync \d+:(\S+)/g)].map((match) => Number(match[1])),
+		expected
+	);
+	assert.deepEqual(
+		options.subtitles.map((item) => item.delay ?? 0),
+		syncTiming ? [-0.5, 0, 0, 0.75, 0.75, 0.75, 0] : Array(7).fill(0)
+	);
+	assert.equal((ff.match(/-i "/g) ?? []).length, 12, 'each mux input is used exactly once');
+}
+for (const keepAllVideos of [false, true]) {
+	const opts = timingLayout([timingInputs[2], timingInputs[1], timingInputs[0]].map((item) => ({ ...item })));
+	delete opts.lockedVideo;
+	opts.keepAllVideos = keepAllVideos;
+	const merger = new Merger(opts);
+	await merger.createDelays();
+	assert.deepEqual(
+		opts.videoAndAudio.map((item) => item.sourceIndex),
+		[0, 1, 2],
+		'unlocked duration sorting remains shortest-first'
+	);
+	assert.deepEqual(
+		opts.videoAndAudio.map((item) => item.delay ?? 0),
+		[0, 0.5, 1.25]
+	);
+	assert.equal((merger.FFmpeg().match(/-map \d+:v:0/g) ?? []).length, keepAllVideos ? 3 : 1);
+	assert(merger.MkvMerge().includes(keepAllVideos ? '--track-order 0:0,1:0,2:0,' : '--track-order 0:0,0:1,'));
+}
 // Mixed DASH/HLS descriptors retain the original source-first video even though inputs use different arrays.
 for (const splitFirst of [true, false]) {
 	const split = { ...vi('mixed-split', en), sourceIndex: splitFirst ? 0 : 1 };
@@ -236,5 +319,123 @@ const sidecars = new Merger({ ...layout, skipSubMux: true });
 assert(!sidecars.FFmpeg().includes('/fake/en-signs'));
 assert(!sidecars.MkvMerge().includes('/fake/en-signs'));
 
-fs.rmSync(tmp, { recursive: true, force: true });
+// Distinct packet hashes catch a wrong video or a relabelled dub, even when the track order looks right.
+async function verifyMuxedTiming() {
+	const run = (bin, ...args) => execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+	const inspect = (file) => {
+		const { streams, packets } = JSON.parse(run('ffprobe', '-v', 'error', '-show_streams', '-show_packets', '-show_data_hash', 'sha256', '-of', 'json', file));
+		return streams.map(({ index, codec_type, tags, disposition }) => {
+			const content = packets.filter((packet) => packet.stream_index === index).map((packet) => ({ hash: packet.data_hash, ms: Math.round(Number(packet.pts_time) * 1000) }));
+			assert(content.length && content.every((packet) => packet.hash && Number.isFinite(packet.ms)), file);
+			return { type: codec_type, content, ms: content[0].ms, lang: tags?.language, forced: disposition.forced, default: disposition.default };
+		});
+	};
+	const sources = [en, ja, fr].map((lang, i) => {
+		const file = path.join(tmp, lang.code + '.mp4');
+		// Offset the AAC encoder's 1,024-sample lead-in so all inputs start at zero.
+		run(
+			'ffmpeg',
+			'-nostdin',
+			'-v',
+			'error',
+			'-f',
+			'lavfi',
+			'-i',
+			'color=c=' + ['red', 'green', 'blue'][i] + ':size=32x32:rate=4:d=' + [2.5, 3, 3.75][i],
+			'-itsoffset',
+			'0.064',
+			'-f',
+			'lavfi',
+			'-i',
+			'sine=frequency=' + [300, 550, 820][i] + ':sample_rate=16000:duration=2',
+			'-c:v',
+			'libx264',
+			'-preset',
+			'ultrafast',
+			'-threads',
+			'1',
+			'-c:a',
+			'aac',
+			'-b:a',
+			'32k',
+			file
+		);
+		return { path: file, lang, isPrimary: lang === fr, sourceIndex: i };
+	});
+	const originals = sources.map((source) => inspect(source.path));
+	for (const index of [0, 1]) assert.equal(new Set(originals.map((tracks) => tracks[index].content[0].hash)).size, 3);
+	const subtitles = timingLayout(sources).subtitles;
+	for (const [i, item] of subtitles.entries()) {
+		item.file = path.join(tmp, 'cue-' + i + '.srt');
+		fs.writeFileSync(item.file, '1\n00:00:01,100 --> 00:00:01,350\ncue ' + i + '\n\n');
+	}
+	deps['mediainfo.js'].mediaInfoFactory = require('mediainfo.js').mediaInfoFactory;
+	exec = (tool, _bin, command) => {
+		const args = command.match(/(?:[^\s"]+|"[^"]*")+/g).map((arg) => arg.replaceAll('"', ''));
+		const result = spawnSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+		assert.ifError(result.error);
+		assert(result.status === 0 || (tool === 'mkvmerge' && result.status === 1), result.stdout + result.stderr);
+		return { isOk: result.status === 0, err: { code: result.status } };
+	};
+	for (const syncTiming of [false, true]) {
+		const options = { ...timingLayout(sources), subtitles };
+		const merger = new Merger(options);
+		if (syncTiming) {
+			await merger.createDelays();
+			assert.deepEqual(
+				sources.map((source) => source.duration),
+				[2.5, 3, 3.75]
+			);
+		}
+		for (const tool of ['ffmpeg', 'mkvmerge']) {
+			const label = tool + ' sync=' + syncTiming;
+			options.output = path.join(tmp, tool + '-' + syncTiming + '.mkv');
+			assert.equal(await merger.merge(tool, tool), true, label);
+			const tracks = inspect(options.output);
+			assert.deepEqual(
+				tracks.map((track) => track.type),
+				['video', 'audio', 'audio', 'audio', ...Array(7).fill('subtitle')],
+				label
+			);
+			const relativePackets = (track) => track.content.map(({ hash, ms }) => ({ hash, ms: ms - tracks[0].ms }));
+			assert.deepEqual(relativePackets(tracks[0]), originals[1][0].content, label);
+			assert.deepEqual(
+				tracks.slice(1, 4).map((track) => track.lang),
+				['eng', 'jpn', tool === 'mkvmerge' ? 'fre' : 'fra'],
+				label
+			);
+			assert(
+				tracks.every((track) => track.default === 1),
+				label
+			);
+			assert.deepEqual(
+				tracks.map((track) => track.forced),
+				[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
+				label
+			);
+			const times = tracks.map((track) => track.ms - tracks[0].ms);
+			const shift = syncTiming ? [500, 0, -750] : [0, 0, 0];
+			for (const [i, pair] of originals.entries()) {
+				// MKVmerge discards packets before zero. FFmpeg moves the timeline as a whole.
+				const expected = pair[1].content.map(({ hash, ms }) => ({ hash, ms: ms - pair[0].ms + shift[i] })).filter((packet) => tool !== 'mkvmerge' || packet.ms >= 0);
+				assert(expected.length > 0);
+				assert.deepEqual(relativePackets(tracks[1 + i]), expected, label + ' ' + sources[i].lang.code);
+			}
+			assert.deepEqual(
+				times.slice(4),
+				[0, 0, shift[0], 0, shift[2], shift[2], shift[2]].map((delta) => 1100 + delta),
+				label
+			);
+		}
+	}
+	consoleOutput.log('Verified selected video, dub packets, signed timing and subtitle cues with FFmpeg and MKVmerge');
+}
+
+try {
+	const missing = ['ffmpeg', 'ffprobe', 'mkvmerge'].filter((tool) => spawnSync(tool, ['-version'], { stdio: 'ignore', timeout: 5000 }).error?.code === 'ENOENT');
+	if (missing.length) consoleOutput.log('# SKIP actual mux verification requires ' + missing.join(', '));
+	else await verifyMuxedTiming();
+} finally {
+	fs.rmSync(tmp, { recursive: true, force: true });
+}
 consoleOutput.log('Mux result handling tests passed');

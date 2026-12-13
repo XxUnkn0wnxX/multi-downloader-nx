@@ -38,6 +38,8 @@ export type ParsedFont = {
 
 export type MergerOptions = {
 	videoAndAudio: MergerInput[];
+	/** The selected entry in videoAndAudio or onlyVid. Unlocked callers retain duration-based selection. */
+	lockedVideo?: MergerInput;
 	onlyVid: MergerInput[];
 	onlyAudio: MergerInput[];
 	subtitles: SubtitleInput[];
@@ -71,6 +73,8 @@ class Merger {
 		//Don't bother scanning it if there is only 1 vna stream
 		if (this.options.videoAndAudio.length > 1) {
 			const vnas = this.options.videoAndAudio;
+			const locked = this.options.lockedVideo;
+			if (locked && !vnas.includes(locked)) return; // A separate video has no combined duration reference.
 			//get and set durations on each videoAndAudio Stream
 			for (const [vnaIndex, vna] of vnas.entries()) {
 				const file = await fsp.open(vna.path);
@@ -91,23 +95,21 @@ class Merger {
 				const videoInfo = result?.media?.track?.filter((stream) => stream['@type'] == 'Video');
 				vnas[vnaIndex].duration = videoInfo?.[0].Duration;
 			}
-			//Sort videoAndAudio streams by duration (shortest first)
-			vnas.sort((a, b) => {
-				if (!a.duration || !b.duration) return -1;
-				return a.duration - b.duration;
-			});
-			//Set Delays
-			const shortestDuration = vnas[0].duration;
-			for (const [vnaIndex, vna] of vnas.entries()) {
-				//Don't calculate the shortestDuration track
-				if (vnaIndex == 0) {
-					if (!vna.isPrimary && vna.isPrimary !== undefined)
+			if (!locked) {
+				vnas.sort((a, b) => {
+					if (!a.duration || !b.duration) return -1;
+					return a.duration - b.duration;
+				});
+			}
+			const reference = locked ?? vnas[0];
+			for (const vna of vnas) {
+				if (vna === reference) {
+					if (!locked && !vna.isPrimary && vna.isPrimary !== undefined)
 						console.warn("Shortest video isn't primary, this might lead to problems with subtitles. Please report on github or discord if you experience issues.");
 					continue;
 				}
-				if (vna.duration && shortestDuration) {
-					//Calculate the tracks delay
-					vna.delay = Math.ceil((vna.duration - shortestDuration) * 1000) / 1000;
+				if (vna.duration && reference.duration) {
+					vna.delay = Math.ceil((vna.duration - reference.duration) * 1000) / 1000;
 					//TODO: set primary language for audio so it can be used to determine which track needs the delay
 					//The above is a problem in the event that it isn't the dub that needs the delay, but rather the sub.
 					//Alternatively: Might not work: it could be checked if there are multiple of the same video language, and if there is
@@ -238,7 +240,10 @@ class Merger {
 		let hasVideo = false;
 		const allVideos = [...this.options.onlyVid, ...this.options.videoAndAudio];
 		const mixedLayout = this.options.onlyVid.length > 0 && this.options.videoAndAudio.length > 0 && allVideos.every((video) => video.sourceIndex !== undefined);
-		const preferredVideo = mixedLayout ? allVideos.reduce((first, video) => (video.sourceIndex! < first.sourceIndex! ? video : first)) : undefined;
+		const preferredVideo =
+			this.options.lockedVideo ?? (mixedLayout ? allVideos.reduce((first, video) => (video.sourceIndex! < first.sourceIndex! ? video : first)) : undefined);
+		// createDelays already rounds the duration delta to a millisecond. A shorter input must move later.
+		const offsetMs = (delay: number) => (this.options.lockedVideo ? -Math.round(delay * 1000) : -Math.ceil(delay * 1000));
 		const addVideo = (vid: MergerInput, combined: boolean) => {
 			const video = !!this.options.keepAllVideos || (preferredVideo ? vid === preferredVideo : !hasVideo);
 			const audio = combined && !policy.noaudio;
@@ -286,7 +291,7 @@ class Merger {
 				const v = input.value;
 				if (input.kind === 'subtitle') {
 					const sub = v as SubtitleInput;
-					if (sub.delay) args.push(`--sync 0:-${Math.ceil(sub.delay * 1000)}`);
+					if (sub.delay) args.push(`--sync 0:${offsetMs(sub.delay)}`);
 					args.push(
 						'--track-name',
 						`0:"${title(sub)}"`,
@@ -297,7 +302,7 @@ class Merger {
 					);
 				} else {
 					const track = v as MergerInput;
-					if (input.kind === 'combined' && track.delay) args.push(`--sync ${audioId}:-${Math.ceil(track.delay * 1000)}`);
+					if (input.kind === 'combined' && track.delay) args.push(`--sync ${audioId}:${offsetMs(track.delay)}`);
 					args.push('--no-subtitles', '--no-attachments');
 					if (input.video) {
 						const id = input.kind === 'combined' ? videoId : 0;
@@ -332,8 +337,8 @@ class Merger {
 		const args: string[] = [];
 		inputs.forEach((input, index) => {
 			const value = input.value;
-			const delay = input.kind === 'subtitle' ? (value as SubtitleInput).delay : input.kind === 'combined' && index > 0 ? (value as MergerInput).delay : undefined;
-			if (delay) args.push(`-itsoffset -${Math.ceil(delay * 1000)}ms`);
+			const delay = input.kind === 'subtitle' || (input.kind === 'combined' && (index > 0 || this.options.lockedVideo)) ? value.delay : undefined;
+			if (delay) args.push(`-itsoffset ${offsetMs(delay)}ms`);
 			args.push(`-i "${input.path}"`);
 		});
 		if (this.options.chapters?.length) {
