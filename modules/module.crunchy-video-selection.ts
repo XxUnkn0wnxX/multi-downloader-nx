@@ -2,15 +2,18 @@ import { console } from './log';
 import { DiscoveryClock, DiscoveryScheduler } from './module.crunchy-discovery-scheduler';
 import { PlaybackRecoveryBudget, PlaybackRefusal } from './module.crunchy-playback-recovery';
 import { FetchParams, Req } from './module.fetch';
-import { legacyManifestCandidates, type LegacyPlaybackManifest } from './module.crunchy-manifests';
+import { legacyManifestCandidates, type LegacyPlaybackManifest, type selectHlsAudio } from './module.crunchy-manifests';
 import {
+	bestTimingMatch,
 	CatalogVideo,
 	describeTimingMismatch,
 	inspectVideoManifest,
 	rankVideoCandidates,
+	scoreVideoTiming,
 	timingCompatible,
 	VideoFamily,
 	VideoSource,
+	VideoTimingScore,
 	VIDEO_SELECTION_DEFAULTS
 } from './module.crunchy-video-catalog';
 
@@ -133,6 +136,7 @@ type ProbeInput = {
 	requested: string[];
 	ordinal: number;
 	ignoreTiming: boolean;
+	noAudio?: boolean;
 	debug: boolean;
 	signal?: AbortSignal;
 	clock?: DiscoveryClock;
@@ -154,14 +158,147 @@ type ProbeInput = {
 	resolve?: (source: VideoSource, lease: PlaybackLease, downloadUrl: string) => string;
 };
 
-/** Metadata-only sequential probes. A failed/unknown lease closure stops the entire discovery. */
+export type VideoCatalogue = {
+	status: 'ok';
+	ranked: CatalogVideo[];
+	entries: CatalogVideo[];
+	references: CatalogVideo[];
+	scores?: VideoTimingScore[];
+	timingFallbackReason?: string;
+};
+
 export type DiscoveryResult =
-	| { status: 'ok'; entries: CatalogVideo[]; references: CatalogVideo[]; timingFallbackReason?: string }
-	| { status: 'fallback'; reason: string }
+	| VideoCatalogue
+	| { status: 'fallback'; reason: string; requestedVideos?: CatalogVideo[] }
 	| { status: 'unsafe'; reason?: string }
 	| { status: 'rate-limited'; reason: string }
 	| { status: 'cancelled' };
 
+export type VideoChoice = {
+	status: 'selected';
+	entries: CatalogVideo[];
+	selected: CatalogVideo;
+	quality: number;
+	score?: VideoTimingScore;
+	allowTimingExceptions: boolean;
+	byQuality: boolean;
+};
+
+type VideoDecision = VideoChoice | { status: 'strict'; best: VideoTimingScore } | { status: 'unavailable'; entries: CatalogVideo[] };
+
+/** Keep the displayed rows in their original order even when the automatic winner is in the middle. */
+function chooseFromRows(
+	entries: CatalogVideo[],
+	scores: VideoTimingScore[] | undefined,
+	quality: number,
+	allowTimingExceptions: boolean,
+	replacements?: CatalogVideo[]
+): VideoChoice | undefined {
+	const numbered = !replacements && quality !== 0;
+	const pool = replacements ?? entries;
+	let best: VideoTimingScore | undefined;
+	if (!numbered && allowTimingExceptions && scores) {
+		const candidates = new Set(pool);
+		best = bestTimingMatch(scores.filter(({ video }) => candidates.has(video)));
+	}
+	const selected = numbered ? entries[quality - 1] : best && best.matches >= 2 ? best.video : pool[pool.length - 1];
+	if (!selected) return;
+	return {
+		status: 'selected',
+		entries,
+		selected,
+		quality,
+		score: scores?.find(({ video }) => video === selected),
+		allowTimingExceptions,
+		byQuality: !!best && best.matches < 2
+	};
+}
+
+export function chooseCatalogueVideo(catalogue: VideoCatalogue, quality: number, allDubs: boolean, bypassSync: boolean): VideoDecision {
+	const { scores } = catalogue;
+	const allowTimingExceptions = !!scores && allDubs && !bypassSync;
+	let entries = catalogue.entries;
+	if (!entries.length && scores?.length) {
+		if (!allowTimingExceptions) return { status: 'strict', best: bestTimingMatch(scores)! };
+		entries = catalogue.ranked;
+	}
+	return chooseFromRows(entries, scores, quality, allowTimingExceptions) ?? { status: 'unavailable', entries };
+}
+
+/** Call once, only for a recoverable pre-transfer loss after release. Never widen a numbered group. */
+export function chooseVideoReplacement(original: VideoChoice, catalogue: VideoCatalogue, preferred: string[]): VideoChoice | undefined {
+	const { entries, selected, quality, allowTimingExceptions } = original;
+	if (quality !== 0 && (!Number.isFinite(selected.height) || selected.height <= 0)) return;
+	const pool = entries.filter((entry) =>
+		quality === 0
+			? preferred.includes(entry.source.guid) && entry.family === 'Current'
+			: entry.height === selected.height && entry.representationKey !== selected.representationKey
+	);
+	return chooseFromRows(entries, catalogue.scores, quality, allowTimingExceptions, pool);
+}
+
+type DubName = (source: VideoSource) => string;
+export function describeDubMismatch({ source, timing }: VideoTimingScore['results'][number], name: DubName): string {
+	const label = `${name(source)} (${source.languageCode})`;
+	if (timing.reason?.endsWith('frame rate differs')) return `${label} frame rate differs from this video.`;
+	if (timing.driftSeconds === undefined || !Number.isFinite(timing.driftSeconds)) return `${label} timing is unknown.`;
+	return `${label} differs from this video by ${timing.driftSeconds.toFixed(2)} s.`;
+}
+
+export function strictTimingFailure(best: VideoTimingScore, name: DubName): string {
+	const { video, results, matches } = best;
+	const exceptions = results.filter(({ timing }) => !timing.compatible);
+	const codes = [...new Set(exceptions.map(({ source }) => source.languageCode))];
+	// A regional outlier may share its CLI code with a matching version.
+	const canRemove = matches > 0 && !results.some(({ source, timing }) => timing.compatible && codes.includes(source.languageCode));
+	const retry = canRemove ? `Remove ${codes.join(', ')} from --dubLang and retry, or rerun` : 'Rerun';
+	return [
+		`No video matches all ${results.length} requested dubs. Best match: ${video.source.languageCode}, ${matches}/${results.length} within tolerance.`,
+		...exceptions.map((result) => describeDubMismatch(result, name)),
+		`${retry} with --bypasssync to keep all dubs despite the sync risk.`
+	].join('\n');
+}
+
+export function timingNotices(score: VideoTimingScore, byQuality: boolean, name: DubName) {
+	const { video, results, matches } = score;
+	return {
+		noPair: byQuality ? 'No video in the eligible group matches two dubs. Ignoring timing for this DASH selection only.' : undefined,
+		notice: `[Notice] Selected ${video.source.languageCode} video${byQuality ? ' by quality' : ''}. ${matches}/${results.length} dubs within tolerance.`,
+		warnings: results.filter(({ timing }) => !timing.compatible).map((result) => `${describeDubMismatch(result, name)} Keeping the audio. It may be out of sync.`)
+	};
+}
+
+type FallbackQuality = Pick<CatalogVideo, 'height' | 'width' | 'bandwidth'>;
+
+/** Compare each requested source's own selected quality. Never apply a DASH catalogue number to HLS. */
+export function chooseRequestedVideo(requested: string[], hls: Map<string, FallbackQuality>, dash: CatalogVideo[], quality: number) {
+	let best: { guid: string; quality: FallbackQuality } | undefined;
+	for (const guid of requested) {
+		const rows = dash.filter((item) => item.source.guid === guid);
+		const candidate = hls.get(guid) ?? rows[(quality === 0 ? rows.length : Math.min(quality, rows.length)) - 1];
+		if (!candidate) continue;
+		const prior = best?.quality;
+		if (!prior || (candidate.height - prior.height || candidate.width - prior.width || candidate.bandwidth - prior.bandwidth) > 0) best = { guid, quality: candidate };
+	}
+	return best?.guid;
+}
+
+/** Only for selected multi-dub streaming audio. An absent group or a failed request never proves in-band audio. */
+export function chooseHlsDubAudio(selection: ReturnType<typeof selectHlsAudio>, variantHasAudio: boolean, reuseMain: boolean) {
+	const { matches, groupId } = selection;
+	const candidates = matches.length ? matches : selection.entries.filter(([, track]) => !track.language);
+	const preferred = candidates.filter(([, track]) => (reuseMain ? !track.uri : !!track.uri));
+	const selected = preferred.find(([, track]) => track.default) ?? preferred.find(([, track]) => track.autoselect) ?? preferred[0] ?? selection.selected;
+	if (selected?.[1].uri) return { kind: 'separate' as const, selected };
+	if (!selected && (groupId || !variantHasAudio)) return { kind: 'missing' as const };
+	return { kind: reuseMain ? ('main' as const) : ('extra' as const), selected };
+}
+
+export function embeddedAudioNotice(language: { name: string; code: string }, dryRun: boolean): string {
+	return `${dryRun ? '[Dry-Run] ' : ''}[Notice] [HLS] ${language.name} (${language.code}) audio is embedded. Downloading an additional video for its audio only.`;
+}
+
+/** Metadata-only sequential probes. A failed/unknown lease closure stops the entire discovery. */
 export async function discoverVideoCandidates(input: ProbeInput): Promise<DiscoveryResult> {
 	if (input.signal?.aborted) return { status: 'cancelled' };
 	const byGuid = new Map<string, VideoSource>();
@@ -391,13 +528,21 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 	if (scheduler.remaining() <= 0) return { status: 'rate-limited', reason: 'discovery timed out' };
 	if (input.resolutions && currentSources.size !== sources.length) return { status: 'fallback', reason: 'offline manifest unavailable for a video source' };
 	if (input.traceSelection && input.debug) console.debug(`${input.traceSelection} timing references: ${references.size}/${new Set(input.requested).size} resolved.`);
-	if (references.size !== new Set(input.requested).size) return { status: 'fallback', reason: 'metadata unavailable' };
-	const referenceTracks = [...references.values()];
 	const ranked = rankVideoCandidates([...new Map(entries.map((entry) => [entry.representationKey, entry])).values()], input.requested);
-	const eligible = ranked.filter((item) => {
-		const result = timingCompatible(item, referenceTracks);
-		if (!result.compatible && input.debug) console.debug(`[DEBUG] ${item.source.guid} ${item.family} ${item.representationId} timing: ${result.reason}`);
-		return input.ignoreTiming || result.compatible;
+	if (references.size !== new Set(input.requested).size) {
+		// An HLS master has no DASH reference. Keep already discovered requested rows for the format fallback.
+		return { status: 'fallback', reason: 'metadata unavailable', requestedVideos: ranked.filter((item) => input.requested.includes(item.source.guid)) };
+	}
+	const referenceTracks = [...references.values()];
+	// Only score a complete streaming DASH catalogue, after every discovery lease has closed.
+	const scores =
+		!input.resolutions && !input.noAudio && referenceTracks.length > 1 && ranked.length ? ranked.map((video) => scoreVideoTiming(video, referenceTracks)) : undefined;
+	const eligible = ranked.filter((item, index) => {
+		const score = scores?.[index];
+		const compatible = score ? score.matches === referenceTracks.length : timingCompatible(item, referenceTracks).compatible;
+		if (!compatible && input.debug)
+			console.debug(`[DEBUG] ${item.source.guid} ${item.family} ${item.representationId} timing: ${timingCompatible(item, referenceTracks).reason}`);
+		return input.ignoreTiming || compatible;
 	});
 	if (input.traceSelection && input.debug)
 		console.debug(
@@ -412,5 +557,5 @@ export async function discoverVideoCandidates(input: ProbeInput): Promise<Discov
 			(best.height === chosen.height && (best.width > chosen.width || (best.width === chosen.width && best.bandwidth > chosen.bandwidth))));
 	const timing = best && !input.ignoreTiming && better ? timingCompatible(best, referenceTracks) : undefined;
 	const timingFallbackReason = timing && !timing.compatible ? describeTimingMismatch(timing) : undefined;
-	return { status: 'ok', entries: eligible, references: referenceTracks, timingFallbackReason };
+	return { status: 'ok', ranked, entries: eligible, references: referenceTracks, scores, timingFallbackReason };
 }

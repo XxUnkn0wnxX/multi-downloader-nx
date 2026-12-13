@@ -97,13 +97,14 @@ assert.match(localRetryText, /^\d{2}:\d{2}:\d{4} - \d{2}:\d{2}:\d{2}$/);
 assert(!localRetryText.includes('T') && !localRetryText.includes('Z'));
 const recoveryModule = compile('modules/module.crunchy-playback-recovery.ts');
 const manifests = compile('modules/module.crunchy-manifests.ts', { './log': { console: log }, './module.transform-mpd': {}, './module.crunchy-video-catalog': catalog });
-const { discoverVideoCandidates } = compile('modules/module.crunchy-video-selection.ts', {
-	'./log': { console: log },
-	'./module.crunchy-video-catalog': catalog,
-	'./module.crunchy-discovery-scheduler': scheduler,
-	'./module.crunchy-playback-recovery': recoveryModule,
-	'./module.crunchy-manifests': manifests
-});
+const { discoverVideoCandidates, chooseCatalogueVideo, chooseVideoReplacement, chooseRequestedVideo, chooseHlsDubAudio, embeddedAudioNotice, strictTimingFailure, timingNotices } =
+	compile('modules/module.crunchy-video-selection.ts', {
+		'./log': { console: log },
+		'./module.crunchy-video-catalog': catalog,
+		'./module.crunchy-discovery-scheduler': scheduler,
+		'./module.crunchy-playback-recovery': recoveryModule,
+		'./module.crunchy-manifests': manifests
+	});
 const sources = [
 	{ guid: 'EN', locale: 'en-US', languageCode: 'eng' },
 	{ guid: 'JA', locale: 'ja-JP', languageCode: 'jpn' }
@@ -118,7 +119,14 @@ async function run({
 	oversized = false,
 	debug = false,
 	duplicateSource = false,
-	duplicateTrack = false
+	duplicateTrack = false,
+	probeSources = sources,
+	acceptCurrentManifest,
+	requested = ['EN'],
+	noAudio = false,
+	resolutions,
+	unknownTiming = false,
+	includeLegacy = false
 } = {}) {
 	let active = 0,
 		peak = 0;
@@ -127,8 +135,11 @@ async function run({
 		requests = [];
 	messages.length = 0;
 	const input = {
-		sources: duplicateSource ? [...sources, sources[0]] : sources,
-		requested: ['EN'],
+		sources: duplicateSource ? [...probeSources, probeSources[0]] : probeSources,
+		acceptCurrentManifest,
+		requested,
+		noAudio,
+		resolutions,
 		ordinal: 1,
 		ignoreTiming,
 		debug,
@@ -148,9 +159,10 @@ async function run({
 			async getData(target, options) {
 				requests.push([target, options]);
 				if (rateLimited) return { ok: false, res: new Response('', { status: 429 }) };
-				if (target.includes('/0/clean/') || target.includes('/1/clean/')) return { ok: false, res: new Response('', { status: 404 }) };
-				const id = target.includes('/JA/') ? 'JA' : 'EN';
+				if (!includeLegacy && (target.includes('/0/clean/') || target.includes('/1/clean/'))) return { ok: false, res: new Response('', { status: 404 }) };
+				const id = target.split('/static/')[1].split('/')[0];
 				let body = xml(id, mismatch && id === 'JA' ? 6 : 4);
+				if (unknownTiming && id === 'EN') body = body.replace(' frameRate="24"', '');
 				if (duplicateTrack) body = body.replace('</AdaptationSet>', `${body.match(/<Representation[\s\S]*?<\/Representation>/)[0]}</AdaptationSet>`);
 				return { ok: true, res: new Response(oversized ? 'x'.repeat(catalog.VIDEO_SELECTION_DEFAULTS.maxManifestBytes + 1) : body) };
 			}
@@ -185,6 +197,210 @@ assert.equal(mismatched.result.timingFallbackReason, 'timing drift 2.00s');
 const forced = await run({ mismatch: true, ignoreTiming: true });
 assert.equal(forced.result.entries.length, 2);
 assert.equal(forced.result.timingFallbackReason, undefined);
+assert.equal(forced.result.scores, undefined, 'one requested version never activates coverage scoring');
+{
+	const regional = { guid: 'IN', locale: 'en-IN', languageCode: 'eng' };
+	const scope = {
+		probeSources: [...sources, regional, { guid: 'FR', locale: 'fr-FR', languageCode: 'fra' }],
+		requested: ['EN', 'JA', 'EN', 'IN'],
+		duplicateSource: true,
+		duplicateTrack: true,
+		includeLegacy: true
+	};
+	const full = await run(scope);
+	const partial = await run({ ...scope, mismatch: true });
+	for (const probe of [full, partial]) {
+		assert.equal(probe.result.status, 'ok');
+		assert.deepEqual(probe.opened, ['EN', 'JA', 'IN', 'FR']);
+		assert.deepEqual(
+			probe.closed,
+			probe.opened.map((guid) => [guid, `token-${guid}`])
+		);
+		assert.equal(probe.active, 0);
+		assert.equal(probe.peak, 1);
+		assert.equal(probe.requests.length, 12, 'one Current and two Legacy probes per distinct GUID');
+		assert.equal(probe.result.ranked.length, 12);
+		assert.equal(probe.result.scores.length, 12);
+		for (const [index, score] of probe.result.scores.entries()) {
+			assert.equal(score.video, probe.result.ranked[index]);
+			assert.deepEqual(
+				Array.from(score.results, ({ source }) => [source.guid, source.locale]),
+				[
+					['EN', 'en-US'],
+					['JA', 'ja-JP'],
+					['IN', 'en-IN']
+				],
+				'duplicate GUIDs, Legacy encodes and extra video languages are never extra dubs'
+			);
+		}
+	}
+	assert.deepEqual(full.result.entries, full.result.ranked);
+	assert.equal(partial.result.entries.length, 0);
+	assert.deepEqual(
+		Array.from(partial.result.ranked, (entry) => entry.representationKey),
+		Array.from(full.result.ranked, (entry) => entry.representationKey)
+	);
+	const winner = catalog.bestTimingMatch(partial.result.scores);
+	assert.equal(winner.matches, 2);
+	assert.equal(winner.video.source.guid, 'EN');
+	assert.equal(winner.video.family, 'Current');
+	assert.equal(winner.results[1].timing.driftSeconds, 2);
+	assert.equal(partial.result.scores.at(-1).matches, 1, 'highest bitrate matches only Japanese');
+	const unknown = await run({ requested: ['EN', 'JA'], unknownTiming: true });
+	assert.deepEqual(
+		Array.from(unknown.result.scores, (entry) => entry.matches),
+		[0, 1]
+	);
+	assert.equal(catalog.describeTimingMismatch(unknown.result.scores[1].results[0].timing), 'timing unknown');
+	assert.equal(unknown.result.scores[1].results[0].timing.driftSeconds, undefined);
+	for (const problem of [{ requested: ['EN', 'missing'] }, { failClose: true }, { oversized: true }, { rateLimited: true }]) {
+		const failed = await run({ requested: ['EN', 'JA'], ...problem });
+		assert.notEqual(failed.result.status, 'ok');
+		assert.equal(failed.result.scores, undefined);
+	}
+	for (const mode of [{ noAudio: true, ignoreTiming: true }, { resolutions: [1080] }]) {
+		const excluded = await run({ requested: ['EN', 'JA'], ...mode });
+		assert.equal(excluded.result.status, 'ok');
+		assert.equal(excluded.result.scores, undefined);
+	}
+}
+// Use the same captured Current references for every row, including video-only sources.
+{
+	const english = sources[0],
+		japanese = sources[1];
+	const french = { guid: 'FR', locale: 'fr-FR', languageCode: 'fra' };
+	const german = { guid: 'DE', locale: 'de-DE', languageCode: 'deu' };
+	const name = ({ guid }) => ({ EN: 'English', JA: 'Japanese', FR: 'French', DE: 'German' })[guid];
+	const video = (source, seconds, mbps, height = 1080) => {
+		const [entry] = catalog.inspectVideoManifest(xml(source.guid, seconds), source, 'Current', 'https://cdn.example.test/play.mpd');
+		return { ...entry, height, bandwidth: mbps * 1000000, representationKey: [source.guid, seconds, mbps, height].join('/') };
+	};
+	const catalogue = (ranked, references) => {
+		const scores = ranked.map((entry) => catalog.scoreVideoTiming(entry, references));
+		return { ranked, references, scores, entries: ranked.filter((_, i) => scores[i].matches === references.length) };
+	};
+	const en = video(english, 4, 5);
+	const ja = video(japanese, 6, 9);
+	const fr = video(french, 4, 12);
+	const de = video(german, 8, 14);
+	const variants = [video(english, 4, 2), video(japanese, 6, 3), en, ja];
+	const pair = catalogue(variants, [en, ja]);
+	const selection = (data, q = 0) => chooseCatalogueVideo(data, q, true, false);
+	const automatic = selection(pair);
+	assert.equal(automatic.selected, ja);
+	assert.equal(automatic.byQuality, true);
+	assert.equal(automatic.entries, variants);
+	const numbered = selection(pair, 2);
+	assert.equal(numbered.selected, variants[1]);
+	assert.equal(numbered.byQuality, false);
+	const report = timingNotices(automatic.score, automatic.byQuality, name);
+	assert.equal(report.noPair, 'No video in the eligible group matches two dubs. Ignoring timing for this DASH selection only.');
+	assert.equal(timingNotices(numbered.score, numbered.byQuality, name).noPair, undefined);
+	assert.equal(report.notice, '[Notice] Selected jpn video by quality. 1/2 dubs within tolerance.');
+	assert.deepEqual(Array.from(report.warnings), ['English (eng) differs from this video by 2.00 s. Keeping the audio. It may be out of sync.']);
+	for (const q of [-1, 1.5, 5, 999]) assert.equal(selection(pair, q).status, 'unavailable');
+	const four = catalogue([...variants, fr, de], [en, ja, fr, de]);
+	assert.equal(selection(four).selected, fr, 'two exceptions do not discard the agreeing pair');
+	assert.equal(selection(four, 6).selected, de, 'one matching dub on a valid numbered choice outranks a higher score elsewhere');
+	assert.equal(selection(four, 6).byQuality, false);
+	assert.equal(selection(four, 6).score.matches, 1);
+	assert.equal(timingNotices(selection(four).score, false, name).warnings.length, 2);
+	const strict = chooseCatalogueVideo(four, 0, false, false);
+	assert.equal(strict.status, 'strict');
+	assert.match(strictTimingFailure(strict.best, name), /fra, 2\/4.*\nJapanese \(jpn\).*\nGerman \(deu\).*\nRemove jpn, deu from --dubLang/);
+	const regional = catalogue([en], [en, { ...ja, source: { guid: 'IN', locale: 'en-IN', languageCode: 'eng' } }]);
+	assert.doesNotMatch(
+		strictTimingFailure(regional.scores[0], ({ locale }) => locale),
+		/Remove eng/
+	);
+	const forced = chooseCatalogueVideo({ ...four, entries: four.ranked }, 0, true, true);
+	assert.equal(forced.selected, de);
+	assert.equal(forced.allowTimingExceptions, false);
+	assert.equal(forced.byQuality, false);
+	const all = catalogue([...variants, fr, de], [en, fr]);
+	assert.equal(selection(all).selected, fr);
+	assert.deepEqual(selection(all, 2).entries, [variants[0], en, fr]);
+	assert.equal(selection(all, 2).selected, en);
+	assert.equal(selection(all, 4).status, 'unavailable');
+	const untimed = { ...ja, timing: undefined };
+	const unknown = catalogue([en, untimed], [en, untimed]);
+	assert.equal(selection(unknown).score.matches, 0, 'no pair selects the highest quality even with zero matches');
+	assert.equal(timingNotices(selection(unknown).score, true, name).warnings.length, 2);
+	const fps = { ...en, timing: { ...ja.timing, fps: 30 } };
+	assert.match(strictTimingFailure(catalog.scoreVideoTiming(ja, [ja, fps]), name), /English \(eng\) frame rate differs/);
+
+	const rows = [video(german, 4, 1, 360), video(english, 4, 6, 720), video(french, 4, 7, 720), video(japanese, 6, 8, 720), video(english, 4, 9, 720), de];
+	const group = catalogue(rows, [en, ja, fr]);
+	const replacement = chooseVideoReplacement(selection(group, 5), group, ['EN']);
+	assert.equal(replacement.selected, rows[2], 'keep 720p and prefer two matches over the higher bitrate');
+	assert.equal(replacement.entries.indexOf(replacement.selected), 2);
+	assert.equal(replacement.quality, 5);
+	assert.equal(chooseVideoReplacement(selection(group, 6), group, ['EN']), undefined, 'no same-height 1080p alternative');
+	assert.equal(chooseVideoReplacement(selection(group, 1), group, ['EN']), undefined, 'no same-height 360p alternative');
+	assert.equal(chooseVideoReplacement(selection(group), group, ['EN']).selected, rows[4], 'automatic stays within the preferred Current pool');
+	const single = { ...group, entries: rows, scores: undefined, references: [en] };
+	const lower = chooseCatalogueVideo(single, 2, false, false);
+	assert.equal(lower.selected, rows[1]);
+	assert.equal(lower.score, undefined);
+	assert.equal(chooseVideoReplacement(lower, single, ['EN']).selected, rows[4]);
+	assert.equal(chooseVideoReplacement({ ...lower, selected: { ...lower.selected, height: 0 } }, single, ['EN']), undefined);
+	const hiddenRows = Array.from({ length: 8 }, (_, index) => video(english, 4, index + 1, 720));
+	const hidden = catalogue(hiddenRows, [en, fr]);
+	const chosen = selection(hidden, 2);
+	const display = catalog.formatGroupedVideoQualities(
+		hiddenRows.map((row) => ({ ...row, text: catalog.formatVideoCandidate(row) })),
+		chosen.entries.indexOf(chosen.selected),
+		{ compact: true }
+	);
+	assert.match(display, /\[2\].*2000 kb\/s.*<-- Selected/);
+	assert.doesNotMatch(display, /\[1\]/);
+	assert.equal(chooseVideoReplacement(chosen, hidden, ['EN']).selected, hiddenRows[7]);
+}
+{
+	const japanese = { name: 'Japanese', code: 'jpn', cr_locale: 'ja-JP' };
+	const input = (group, shared = false) =>
+		chooseHlsDubAudio(manifests.selectHlsAudio({ mediaGroups: { AUDIO: { dub: group } } }, { attributes: { AUDIO: 'dub' } }, japanese), true, shared);
+	const embedded = { language: 'ja-JP', default: true };
+	const separate = { language: 'ja-JP', uri: 'japanese.m3u8' };
+	assert.equal(input({ embedded, separate }).kind, 'separate');
+	assert.equal(input({ embedded, separate }).selected[1], separate);
+	assert.equal(input({ embedded, separate }, true).kind, 'main');
+	assert.equal(input({ embedded }).kind, 'extra');
+	assert.equal(input({ main: { default: true }, local: { uri: 'dub.m3u8' } }).kind, 'separate');
+	assert.equal(input({ main: {}, local: { default: true, uri: 'dub.m3u8' } }, true).kind, 'main');
+	assert.equal(input({ embedded, other: { language: 'fr-FR', uri: 'other.m3u8' } }).kind, 'extra');
+	assert.equal(input({ separate }).kind, 'separate');
+	assert.equal(input({ english: { language: 'en-US' } }).kind, 'missing');
+	assert.equal(input({}).kind, 'missing');
+	const none = manifests.selectHlsAudio({}, { attributes: {} }, japanese);
+	assert.equal(chooseHlsDubAudio(none, false, false).kind, 'missing');
+	assert.equal(chooseHlsDubAudio(none, true, false).kind, 'extra');
+	const notice = '[Notice] [HLS] Japanese (jpn) audio is embedded. Downloading an additional video for its audio only.';
+	assert.equal(embeddedAudioNotice(japanese, false), notice);
+	assert.equal(embeddedAudioNotice(japanese, true), '[Dry-Run] ' + notice);
+}
+{
+	const requested = ['EN', 'JA'];
+	const mixed = await run({ requested, acceptCurrentManifest: (source) => (source.guid === 'JA' ? 'skip-source' : true) });
+	assert.equal(mixed.result.status, 'fallback');
+	assert.equal(mixed.active, 0);
+	assert.deepEqual(mixed.opened, requested);
+	assert.equal(mixed.requests.length, 4, 'no legacy probes after a returned HLS master');
+	const rows = mixed.result.requestedVideos;
+	assert.deepEqual(
+		Array.from(rows, (item) => item.source.guid),
+		['EN']
+	);
+	const hls = new Map([['JA', { height: 720, width: 1280, bandwidth: 12000000 }]]);
+	assert.equal(chooseRequestedVideo(requested, hls, rows, 0), 'EN', 'higher resolution wins across available formats');
+	const low = { ...rows[0], height: 480, width: 720 };
+	assert.equal(chooseRequestedVideo(requested, hls, [low, ...rows], 1), 'JA', 'compare the chosen row from each source');
+	hls.set('EN', { ...hls.get('JA') });
+	assert.equal(chooseRequestedVideo(requested, hls, [], 0), 'EN', 'ties follow requested order');
+	hls.set('JA', { ...hls.get('JA'), bandwidth: 15000000 });
+	assert.equal(chooseRequestedVideo(requested, hls, [], 0), 'JA', 'a later higher bitrate wins at the same resolution');
+	assert.equal(chooseRequestedVideo(requested, new Map(), [], 0), undefined);
+}
 const badClose = await run({ failClose: true });
 assert.equal(badClose.result.status, 'unsafe');
 assert.deepEqual(badClose.opened, ['EN']);

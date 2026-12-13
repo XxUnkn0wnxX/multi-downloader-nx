@@ -76,6 +76,12 @@ export type TimingCompatibility = {
 	driftSeconds?: number;
 };
 
+export type VideoTimingScore = {
+	video: CatalogVideo;
+	results: { source: VideoSource; timing: TimingCompatibility }[];
+	matches: number;
+};
+
 type Element = globalThis.Element;
 type BaseRef = { url: URL; server: string; baseUrlOrdinals: [number, number, number, number] };
 type AddressingInfo = {
@@ -492,6 +498,21 @@ export function describeTimingMismatch(timing: TimingCompatibility): string {
 	if (timing.reason?.endsWith('frame rate differs')) return 'frame rate differs';
 	if (timing.driftSeconds === undefined || !Number.isFinite(timing.driftSeconds)) return 'timing unknown';
 	return `timing drift ${timing.driftSeconds.toFixed(2)}s`;
+}
+
+/** Discovery supplies one Current video reference per selected version GUID. */
+export function scoreVideoTiming(video: CatalogVideo, references: CatalogVideo[]): VideoTimingScore {
+	const results = references.map((reference) => ({ source: reference.source, timing: timingCompatible(video, [reference]) }));
+	return { video, results, matches: results.filter(({ timing }) => timing.compatible).length };
+}
+
+/** Scores stay in ascending catalogue order, so the last equal score wins. */
+export function bestTimingMatch(scores: VideoTimingScore[]): VideoTimingScore | undefined {
+	let best: VideoTimingScore | undefined;
+	for (const score of scores) {
+		if (!best || score.matches >= best.matches) best = score;
+	}
+	return best;
 }
 
 /** Return ascending resolution/bandwidth order; q=0 consumers select the final entry. */

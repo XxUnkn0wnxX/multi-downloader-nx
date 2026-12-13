@@ -248,7 +248,55 @@ for (const [description, offsetTiming] of [
 	]) {
 		const candidate = { ...timingReference, timing: { ...timingReference.timing, ...offsetTiming(frames) } };
 		assert.equal(catalog.timingCompatible(candidate, [timingReference]).compatible, expected, description + ' at ' + frames + ' frames');
+		const score = catalog.scoreVideoTiming(candidate, [timingReference, { ...candidate, source: source('other', 'eng') }]);
+		assert.equal(score.matches, expected ? 2 : 1);
+		assert.equal(score.results[1].timing.compatible, true, 'score the second reference even when the first fails');
+		if (!expected) {
+			const mismatch = score.results[0].timing;
+			assert.match(mismatch.reason, new RegExp(description === 'cumulative frame-rate drift' ? 'frame rate' : description));
+			assert.equal(catalog.describeTimingMismatch(mismatch), description === 'cumulative frame-rate drift' ? 'frame rate differs' : 'timing drift 0.06s');
+		}
 	}
+}
+
+{
+	const track = (guid, start, bandwidth, locale = 'en-US') =>
+		descriptor({
+			representationKey: guid,
+			source: source(guid, 'eng', locale),
+			bandwidth,
+			timing: start === undefined ? undefined : { ...timingReference.timing, timelineStart: start, timelineEnd: start + 4 }
+		});
+	const us = track('us', 0, 6000000);
+	const india = track('in', 0.04, 4000000, 'en-IN');
+	const third = track('third', 0.08, 15000000);
+	const extra = track('extra', 2, 20000000);
+	const unknown = track('unknown', undefined, 23000000);
+	const score = (videos, references) => catalog.rankVideoCandidates(videos, ['us', 'in']).map((video) => catalog.scoreVideoTiming(video, references));
+	const rows = score([third, india, us, extra, unknown], [us, india, third]);
+	assert.deepEqual(
+		rows.map((row) => row.matches),
+		[3, 2, 2, 0, 0]
+	);
+	assert.equal(catalog.bestTimingMatch(rows).video, india, 'a full match beats higher-bitrate partial matches');
+	assert.equal(catalog.bestTimingMatch(rows.slice(1)).video, third, 'equal coverage uses the catalogue tie-break');
+	assert.equal(catalog.describeTimingMismatch(rows[4].results[0].timing), 'timing unknown');
+	assert.equal(rows[4].results[0].timing.driftSeconds, undefined);
+	const partial = score([us, third, extra], [us, india, extra]);
+	assert.deepEqual(
+		partial.map((row) => row.matches),
+		[2, 1, 1]
+	);
+	assert.equal(catalog.bestTimingMatch(partial).video, us);
+	const disjoint = score([us, extra, unknown], [us, extra]);
+	assert.deepEqual(
+		disjoint.map((row) => row.matches),
+		[1, 1, 0]
+	);
+	assert.equal(catalog.bestTimingMatch(disjoint).video, extra, 'strict best evidence distinguishes a single match from none');
+	assert.equal(catalog.bestTimingMatch([]), undefined);
+	const tie = track('tie', 0, us.bandwidth);
+	assert.equal(catalog.bestTimingMatch(score([us, tie], [us, india])).video, us, 'equal quality retains requested-source preference');
 }
 const gappedTimeline = catalog.inspectVideoManifest(timeline('<S t="0" d="1" r="1"/><S t="3" d="1"/>'), source(), 'Legacy 0', manifestUrl)[0];
 assert.equal(gappedTimeline.timing, undefined);
