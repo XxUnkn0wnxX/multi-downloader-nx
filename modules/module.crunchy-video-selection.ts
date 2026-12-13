@@ -270,28 +270,44 @@ export function timingNotices(score: VideoTimingScore, byQuality: boolean, name:
 
 type FallbackQuality = Pick<CatalogVideo, 'height' | 'width' | 'bandwidth'>;
 
-/** Compare each requested source's own selected quality. Never apply a DASH catalogue number to HLS. */
-export function chooseRequestedVideo(requested: string[], hls: Map<string, FallbackQuality>, dash: CatalogVideo[], quality: number) {
-	let best: { guid: string; quality: FallbackQuality } | undefined;
+type RequestedVideo = { format: 'HLS'; guid: string; quality: FallbackQuality } | { format: 'DASH'; guid: string; quality: CatalogVideo; rows: CatalogVideo[] };
+
+/** Compare the original per-source rows. A mixed catalogue does not have a global DASH row number. */
+export function chooseRequestedVideo(requested: string[], hls: Map<string, FallbackQuality>, dash: CatalogVideo[], quality: number): RequestedVideo | undefined {
+	let best: RequestedVideo | undefined;
 	for (const guid of requested) {
 		const rows = dash.filter((item) => item.source.guid === guid);
-		const candidate = hls.get(guid) ?? rows[(quality === 0 ? rows.length : Math.min(quality, rows.length)) - 1];
-		if (!candidate) continue;
+		const variant = hls.get(guid);
+		const row = rows[(quality === 0 ? rows.length : Math.min(quality, rows.length)) - 1];
+		if (!variant && !row) continue;
+		const candidate: RequestedVideo = variant ? { format: 'HLS', guid, quality: variant } : { format: 'DASH', guid, quality: row, rows };
 		const prior = best?.quality;
-		if (!prior || (candidate.height - prior.height || candidate.width - prior.width || candidate.bandwidth - prior.bandwidth) > 0) best = { guid, quality: candidate };
+		const { height, width, bandwidth } = candidate.quality;
+		if (!prior || (height - prior.height || width - prior.width || bandwidth - prior.bandwidth) > 0) best = candidate;
 	}
-	return best?.guid;
+	return best;
 }
 
-/** Only for selected multi-dub streaming audio. An absent group or a failed request never proves in-band audio. */
-export function chooseHlsDubAudio(selection: ReturnType<typeof selectHlsAudio>, variantHasAudio: boolean, reuseMain: boolean) {
+type HlsAudioSource = 'main' | 'separate' | 'extra';
+
+/** Only for selected multi-dub streaming audio. A failed request never proves in-band audio. */
+export function chooseHlsDubAudio(
+	selection: ReturnType<typeof selectHlsAudio>,
+	variantHasAudio: boolean,
+	reuseMain: boolean,
+	identifyUri: (uri: string) => HlsAudioSource = () => 'separate'
+) {
 	const { matches, groupId } = selection;
 	const candidates = matches.length ? matches : selection.entries.filter(([, track]) => !track.language);
-	const preferred = candidates.filter(([, track]) => (reuseMain ? !track.uri : !!track.uri));
-	const selected = preferred.find(([, track]) => track.default) ?? preferred.find(([, track]) => track.autoselect) ?? preferred[0] ?? selection.selected;
-	if (selected?.[1].uri) return { kind: 'separate' as const, selected };
-	if (!selected && (groupId || !variantHasAudio)) return { kind: 'missing' as const };
-	return { kind: reuseMain ? ('main' as const) : ('extra' as const), selected };
+	const inBand = reuseMain ? 'main' : 'extra';
+	const sources = candidates.map((entry) => ({ entry, kind: entry[1].uri ? identifyUri(entry[1].uri) : inBand }));
+	for (const kind of ['main', 'separate', 'extra'] as const) {
+		const preferred = sources.filter((item) => item.kind === kind).map((item) => item.entry);
+		const selected = preferred.find(([, track]) => track.default) ?? preferred.find(([, track]) => track.autoselect) ?? preferred[0];
+		if (selected) return { kind, selected };
+	}
+	if (groupId || !variantHasAudio) return { kind: 'missing' as const };
+	return { kind: reuseMain ? ('main' as const) : ('extra' as const) };
 }
 
 export function embeddedAudioNotice(language: { name: string; code: string }, dryRun: boolean): string {
