@@ -327,7 +327,7 @@ async function verifyMuxedTiming() {
 		return streams.map(({ index, codec_type, tags, disposition }) => {
 			const content = packets.filter((packet) => packet.stream_index === index).map((packet) => ({ hash: packet.data_hash, ms: Math.round(Number(packet.pts_time) * 1000) }));
 			assert(content.length && content.every((packet) => packet.hash && Number.isFinite(packet.ms)), file);
-			return { type: codec_type, content, ms: content[0].ms, lang: tags?.language, forced: disposition.forced, default: disposition.default };
+			return { type: codec_type, content, ms: content[0].ms, title: tags?.title, lang: tags?.language, forced: disposition.forced, default: disposition.default };
 		});
 	};
 	const sources = [en, ja, fr].map((lang, i) => {
@@ -429,6 +429,110 @@ async function verifyMuxedTiming() {
 		}
 	}
 	consoleOutput.log('Verified selected video, dub packets, signed timing and subtitle cues with FFmpeg and MKVmerge');
+
+	// Reuse the same samples as standalone DASH-style files. No combined-video
+	// duration adjustment applies here, even when --syncTiming is requested.
+	const videoFile = path.join(tmp, 'picture.mp4');
+	const audioFiles = [en, ja].map((lang) => ({ lang, path: path.join(tmp, lang.code + '.m4a') }));
+	run(
+		'ffmpeg',
+		'-nostdin',
+		'-v',
+		'error',
+		'-i',
+		sources[0].path,
+		'-i',
+		sources[1].path,
+		'-map',
+		'1:v:0',
+		'-c',
+		'copy',
+		videoFile,
+		'-map',
+		'0:a:0',
+		'-c',
+		'copy',
+		audioFiles[0].path,
+		'-map',
+		'1:a:0',
+		'-c',
+		'copy',
+		audioFiles[1].path
+	);
+	for (const tool of ['ffmpeg', 'mkvmerge']) {
+		// An explicit multi-video, video-only mux stays outside the lock.
+		const retained = path.join(tmp, tool + '-all-videos.mkv');
+		const allVideos = new Merger({
+			...layout,
+			onlyVid: [],
+			onlyAudio: [],
+			videoAndAudio: sources.map(({ path, lang }) => ({ path, lang })),
+			subtitles: [],
+			keepAllVideos: true,
+			trackOrder: { languages: [en, ja, fr], allDubs: true, noaudio: true },
+			output: retained
+		});
+		assert.equal(await allVideos.merge(tool, tool), true, tool);
+		assert.deepEqual(
+			inspect(retained).map((track) => [track.type, track.content]),
+			originals.map(([video]) => ['video', video.content]),
+			tool
+		);
+		for (const skipSubMux of [false, true]) {
+			const label = tool + '-split-' + skipSubMux;
+			const clone = (file) => {
+				const copy = path.join(tmp, label + '-' + path.basename(file));
+				fs.copyFileSync(file, copy);
+				return copy;
+			};
+			const video = { path: clone(videoFile), lang: ja };
+			const audio = audioFiles.map((item) => ({ ...item, path: clone(item.path) }));
+			const cues = subtitles.slice(0, 3).map(({ file, language, signs, closedCaption }) => ({ file: clone(file), language, signs, closedCaption }));
+			const output = path.join(tmp, label + '.mkv');
+			const merger = new Merger({
+				...layout,
+				onlyVid: [video],
+				onlyAudio: audio,
+				lockedVideo: video,
+				subtitles: cues,
+				trackOrder: { languages: [ja, en], allDubs: false, noaudio: false },
+				skipSubMux,
+				ccTag: 'SDH',
+				output
+			});
+			await merger.createDelays();
+			assert.doesNotMatch(merger.FFmpeg(), /-itsoffset/);
+			assert.doesNotMatch(merger.MkvMerge(), /--sync /);
+			assert.equal(await merger.merge(tool, tool), true, label);
+			const tracks = inspect(output);
+			assert.deepEqual(
+				tracks.slice(0, 3).map(({ type, content }) => [type, content]),
+				[originals[1][0], originals[1][1], originals[0][1]].map(({ type, content }) => [type, content]),
+				label
+			);
+			assert.deepEqual(
+				tracks.slice(1, 3).map(({ lang }) => lang),
+				['jpn', 'eng'],
+				label
+			);
+			assert.deepEqual(
+				tracks.slice(3).map((track) => [track.title, track.default, track.forced, track.ms]),
+				skipSubMux
+					? []
+					: [
+							['English Signs', 1, 1, 1100],
+							['English', 1, 0, 1100],
+							['English SDH', 1, 0, 1100]
+						],
+				label
+			);
+			merger.cleanUp();
+			assert(fs.existsSync(output));
+			for (const input of [video, ...audio]) assert(!fs.existsSync(input.path), label);
+			for (const cue of cues) assert.equal(fs.existsSync(cue.file), skipSubMux, label);
+		}
+	}
+	consoleOutput.log('Verified separate tracks, subtitle roles and sidecar cleanup with FFmpeg and MKVmerge');
 }
 
 try {

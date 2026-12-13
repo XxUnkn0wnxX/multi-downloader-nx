@@ -4136,6 +4136,220 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 				assert.equal(archiveWrites.length, 1);
 			}
 		}
+
+		// Changing the video owner must leave the requested dubs' subtitle sources,
+		// roles and file policy intact. Drive the real mux handoff in the normal run.
+		const runSubtitleControls = async () => {
+			const loader = mediaDeps['./modules/module.cfg-loader'];
+			const converter = mediaDeps['./modules/module.vtt2ass'];
+			const webAuth = mediaDeps['./modules/module.crunchy-phone-auth'];
+			const saved = {
+				mux: service.muxStreams,
+				get: service.req.getData,
+				sessions: loader.loadCRSessions,
+				filename: langData.subsFile,
+				convert: converter.default,
+				mergeResult: fakeMergeResult,
+				fonts: fixtureFontData.assFonts,
+				getFonts: service.getFonts
+			};
+			const full = ['Subtitle', japaneseSubtitle, '01.eng.English'];
+			const signs = ['Signs', englishSigns, '01.eng.English.signs'];
+			const cc = ['Caption', englishCaptions, '02.eng.English.SDH'];
+			const roles = [full, signs, cc];
+			const profile = webAuth.webAuthProfile('chrome', 'darwin');
+			const fallbackAgent = webAuth.webAuthProfile('firefox').userAgent;
+			const webvtt = 'WEBVTT\n\nSTYLE\n::cue(.Subtitle) {font-size: 42px;color: white;}\n\n00:00:00.000 --> 00:00:01.000\n<c.Subtitle>Fixture text</c>\n';
+			const ass = [
+				'[Script Info]',
+				'; www.closedcaptionconverter.com',
+				'PlayResX: 640',
+				'PlayResY: 360',
+				'PlayDepth: 0',
+				'WrapStyle: 0',
+				'Original Script: Original',
+				'[Events]',
+				'Dialogue: 0,0:00:01.00,0:00:25.00,Default,,0,0,0,,Keep',
+				'Dialogue: 0,0:00:26.00,0:00:27.00,Default,,0,0,0,,Past end'
+			].join('\n');
+			const fixes = { layoutResFix: true, scaledBorderAndShadowFix: true, scaledBorderAndShadow: 'no', originalScriptFix: true, subtitleTimestampFix: true, srtAssFix: true };
+			const common = { ...options, qall: true, qallLanguages: ['fra'], ccTag: 'SDH', defaultSub: languageItems[1], skipMuxOnSubFail: true };
+			const cases = [
+				{ flags: { qall: false }, winner: 'JA' },
+				{ flags: { syncTiming: true }, savedProfile: true },
+				{ flags: { dlsubs: ['all', 'none'], allDubs: true, qallLanguages: undefined, nocleanup: true } },
+				{ flags: { CC: false }, expected: [full, signs] },
+				{ flags: { CC: false, skipSubMux: true }, expected: [full, signs] },
+				{ flags: { dlsubs: ['none', 'en'], CC: true }, expected: [], notice: 'Subtitles downloading skipped! (--dlsubs none)' },
+				{ flags: { dlsubs: ['none'] }, expected: [] },
+				{ flags: { dlsubs: ['fr'] }, expected: [] },
+				{ flags: { dlsubs: ['all'], nosubs: true, dlsubsExplicit: true }, expected: [], notice: 'Subtitles will not be downloaded or muxed (--nosubs)' },
+				{ flags: { nosubs: true, dlsubsExplicit: false }, expected: [], notice: 'Subtitles downloading skipped! (--nosubs)' },
+				{ flags: { skipmux: true, nocleanup: true } },
+				{ flags: { noASSConv: false, fontName: 'Noto Sans', fontSize: 27, ...fixes }, conversion: 27 },
+				{ flags: { noASSConv: false, fontName: 'Noto Sans', fontSize: 27, originalFontSize: true, skipSubMux: true }, conversion: 42 },
+				{ flags: { ...fixes }, sourceAss: true },
+				{ flags: { ...fixes, noSubFix: true }, sourceAss: true },
+				...['layoutResFix', 'scaledBorderAndShadowFix', 'originalScriptFix', 'subtitleTimestampFix', 'srtAssFix'].map((flag) => ({
+					flags: { ...fixes, [flag]: false },
+					sourceAss: true
+				})),
+				{ flags: {}, unavailable: true, expected: [signs, cc] },
+				{ flags: {}, muxFailure: true },
+				...[full, cc].flatMap((failed) => [true, false].map((skipMuxOnSubFail) => ({ flags: { skipMuxOnSubFail, allDubs: true }, failed })))
+			];
+			try {
+				langData.subsFile = reportLangData.subsFile;
+				converter.default = compile('modules/module.vtt2ass.ts', {
+					'./log': { console: mediaLogger },
+					'./module.colors.json': require('../modules/module.colors.json')
+				}).default;
+				service.muxStreams = async (items, flags) => {
+					await saved.mux(items, flags);
+					return Crunchy.prototype.muxStreams.call(service, items, flags);
+				};
+				for (const { flags, winner = 'FR', expected = roles, notice, savedProfile, conversion, sourceAss, failed, unavailable, muxFailure } of cases) {
+					const selected = { ...common, ...flags };
+					const sources = { ...byDub, FR: { subtitles: { en: enSubtitle(extraSubtitle) } } };
+					if (unavailable) sources.JA = {};
+					if (sourceAss) sources.JA = { subtitles: { en: { ...enSubtitle(japaneseSubtitle), format: 'ass' } } };
+					loader.loadCRSessions = () => ({ sessions: savedProfile ? { web: { auth_type: 'web', web_auth_profile: profile } } : {} });
+					for (const dryRun of [true, false]) {
+						const label = JSON.stringify({ flags, dryRun, failed, unavailable, muxFailure });
+						resetGlobal({ japaneseAudio: 'trace-conflict', strictLicense: true, subtitleFixture: { byDub: sources } });
+						const headers = [],
+							fontRequests = [];
+						observedMerger = undefined;
+						muxTimingCount = muxCleanupCount = 0;
+						fakeMergeResult = !muxFailure;
+						fixtureFontData.assFonts = (body) => (body.includes('Noto Sans') ? ['Noto Sans'] : []);
+						service.getFonts = async (preview, fonts) => fontRequests.push([preview, ...fonts]);
+						service.req.getData = async (url, args) => {
+							const response = await saved.get.call(service.req, url, args);
+							if (!url.startsWith('https://subtitle.example.test/')) return response;
+							headers.push({ ...args.headers });
+							if (url === failed?.[1]) return { ok: false };
+							return { ok: true, res: new Response(sourceAss && url === japaneseSubtitle ? ass : webvtt) };
+						};
+						const input = { ...selectedEpisode(dubs), allDubs: !!flags.allDubs };
+						input.data[0].durationMs = 20000;
+						const callOptions = { ...selected, dryRun };
+						const result = await service.downloadEpisode(input, callOptions);
+						assert.equal(result, dryRun || !muxFailure, label);
+						assert.deepEqual(callOptions, { ...selected, dryRun }, label);
+						assert(
+							formatLogs().some((line) => line.includes('Selected video:') && line.includes(winner === 'FR' ? '[V:fra]' : '[V:jpn]')),
+							label
+						);
+						assert.equal(activeTokens.size, 0, label);
+						assert.deepEqual(selectedAudio(), dubs, label);
+						if (notice) assert.equal(formatLogs().filter((line) => line === notice).length, dryRun ? 0 : 1, label);
+						assert.deepEqual(
+							formatLogs().filter((line) => /^Downloading (subtitle|caption|signs) \(/.test(line)),
+							expected.map(([kind]) => 'Downloading ' + kind.toLowerCase() + ' (en)...'),
+							label
+						);
+						if (dryRun) {
+							noOutput();
+							assert.equal(fileWrites.size + fileDeletes.length, 0, label);
+							assert.deepEqual(
+								mediaLogs.filter(([line]) => /^(Subtitle|Caption|Signs) URL /.test(String(line))).map(([kind, url]) => [kind, url]),
+								expected.map(([kind, url]) => [kind + ' URL (en):', url]),
+								label
+							);
+							assert.deepEqual(fontRequests, conversion && !flags.skipSubMux ? [[true, 'Noto Sans']] : [], label);
+							continue;
+						}
+						assert.equal(downloads.length, 3, label);
+						assert.deepEqual(
+							licenseCalls.map(({ headers }) => headers['x-cr-content-id']),
+							[winner, 'JA', 'EN'],
+							label
+						);
+						assert.equal(fileDeletes.filter((file) => file.endsWith('.enc.m4s')).length, flags.nocleanup ? 0 : 3, label);
+						assert.deepEqual(
+							subtitleRequests(),
+							expected.map(([, url]) => url),
+							label
+						);
+						assert.deepEqual(
+							headers,
+							expected.map(() => ({ 'User-Agent': savedProfile ? profile.userAgent : fallbackAgent })),
+							label
+						);
+						const kept = expected.filter((role) => role !== failed);
+						const files = [...fileWrites.keys()].filter((name) => /\.(?:ass|vtt)$/.test(name));
+						assert.equal(files.length, kept.length, label);
+						for (const [index, role] of kept.entries()) {
+							const body = fileWrites.get(files[index]);
+							const directAss = sourceAss && role === full;
+							const suffix = role[2] + (conversion || directAss ? '.ass' : '.vtt');
+							assert(files[index].endsWith('.' + suffix), files[index] + ' ' + label);
+							assert(
+								formatLogs().some((line) => line.startsWith('Subtitle downloaded: ') && line.endsWith('.' + suffix)),
+								label
+							);
+							if (conversion) {
+								assert(body.includes('Style: Subtitle,Noto Sans,' + conversion + ','), body);
+								assert(body.includes('Fixture text'), label);
+							} else if (directAss && !flags.noSubFix) {
+								assert.equal(body.includes('LayoutResX: 640\nLayoutResY: 360'), flags.layoutResFix, label);
+								assert.equal(body.includes('Original Script: Crunchyroll'), flags.originalScriptFix, label);
+								assert.equal(body.includes('ScaledBorderAndShadow: no'), flags.scaledBorderAndShadowFix, label);
+								assert.match(body, flags.subtitleTimestampFix ? /0:00:01.00,0:00:20.00,.*Keep/ : /0:00:01.00,0:00:25.00,.*Keep/);
+								assert.equal(body.includes('Past end'), !flags.subtitleTimestampFix, label);
+								assert.equal(body.includes('PlayDepth: 0'), !flags.srtAssFix, label);
+								assert.doesNotMatch(body, /closedcaptionconverter/);
+							} else assert.equal(body, directAss ? ass : webvtt, label);
+						}
+						assert.equal(archiveWrites.length, muxFailure ? 0 : 1, label);
+						assert.equal(muxCalls.length, flags.skipmux ? 0 : 1, label);
+						const skipForSubs = !!((failed || unavailable) && selected.skipMuxOnSubFail);
+						const madeMerger = !flags.skipmux && !skipForSubs;
+						assert.equal(!!observedMerger, madeMerger, label);
+						assert.equal(muxCleanupCount, Number(madeMerger && !muxFailure && !flags.nocleanup), label);
+						assert.equal(muxTimingCount, Number(!!flags.syncTiming && madeMerger), label);
+						assert.deepEqual(fontRequests, conversion && !flags.skipSubMux ? [[false, 'Noto Sans', 'Noto Sans', 'Noto Sans']] : [], label);
+						if (flags.skipmux) continue;
+						assert.equal(!!muxCalls[0].options.subdlfailed, !!(failed || unavailable), label);
+						assert.equal(
+							formatLogs().some((line) => line.includes('Skip muxing since some subtitles failed')),
+							skipForSubs,
+							label
+						);
+						if (!madeMerger) {
+							// Reuse the exact options object after an early or late failure.
+							resetGlobal({ japaneseAudio: 'trace-conflict', strictLicense: true, subtitleFixture: { byDub } });
+							service.req.getData = saved.get;
+							assert.equal(await service.downloadEpisode({ ...selectedEpisode(dubs), e: '2', allDubs: !!flags.allDubs }, callOptions), true, label);
+							assert.deepEqual(subtitleRequests(), [japaneseSubtitle, englishSigns, englishCaptions], label);
+							assert.equal(observedMerger.subtitles.length, 3, label);
+							assert.equal(archiveWrites.length, 1, label);
+							continue;
+						}
+						assert.equal(observedMerger.ccTag, 'SDH');
+						assert.equal(observedMerger.defaults.sub, languageItems[1]);
+						assert.equal(!!observedMerger.skipSubMux, !!flags.skipSubMux);
+						assert.deepEqual(
+							Array.from(observedMerger.subtitles, (sub) => [sub.file, sub.language.code, sub.signs, sub.closedCaption]),
+							kept.map((role, i) => [files[i], 'eng', role === signs, role === cc]),
+							label
+						);
+					}
+				}
+			} finally {
+				service.muxStreams = saved.mux;
+				service.req.getData = saved.get;
+				loader.loadCRSessions = saved.sessions;
+				langData.subsFile = saved.filename;
+				converter.default = saved.convert;
+				fixtureFontData.assFonts = saved.fonts;
+				if (saved.getFonts === Crunchy.prototype.getFonts) delete service.getFonts;
+				else service.getFonts = saved.getFonts;
+				fakeMergeResult = saved.mergeResult;
+			}
+		};
+		await runSubtitleControls();
 	} finally {
 		service.cfg.bin = bin;
 		languageItems.pop();

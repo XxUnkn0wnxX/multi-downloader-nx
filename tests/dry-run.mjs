@@ -33,20 +33,57 @@ const sideEffect =
 		throw new Error(`unexpected ${name} side effect: ${args.map(String).join(' ')}`);
 	};
 
+// Only reuse the compiled program. Every provider instance still gets its own
+// VM, module exports, dependency overrides and mutable state.
+const scripts = new Map();
 function compile(file, requireFn, extra = {}) {
-	const source = fs.readFileSync(file, 'utf8');
-	const code = ts.transpileModule(source, {
-		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
-	}).outputText;
+	if (!scripts.has(file)) {
+		const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+			compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
+		}).outputText;
+		scripts.set(file, new vm.Script(code, { filename: file }));
+	}
 	const exports = {};
 	const module = { exports };
-	vm.runInNewContext(
-		code,
-		{ exports, module, require: requireFn, process, console: output, Buffer, URL, crypto: webcrypto, AbortSignal: globalThis.AbortSignal, setTimeout, clearTimeout, ...extra },
-		{ filename: file }
-	);
+	scripts.get(file).runInNewContext({
+		exports,
+		module,
+		require: requireFn,
+		process,
+		console: output,
+		Buffer,
+		URL,
+		crypto: webcrypto,
+		AbortSignal: globalThis.AbortSignal,
+		setTimeout,
+		clearTimeout,
+		...extra
+	});
 	return module.exports;
 }
+
+// HIDIVE consumes the shared HLS helpers. Exercise their real implementation
+// with the catalogue constants intact and catch any attempt to rank its video.
+const crunchyVideoCalls = [];
+const catalog = requireTs(path.join(root, 'modules/module.crunchy-video-catalog.ts'), import.meta.url);
+const guardedCatalog = Object.fromEntries(
+	Object.entries(catalog).map(([name, value]) => [
+		name,
+		typeof value !== 'function'
+			? value
+			: () => {
+					crunchyVideoCalls.push(name);
+					assert.fail('Unexpected Crunchyroll video operation in HIDIVE: ' + name);
+				}
+	])
+);
+const sharedManifests = compile(path.join(root, 'modules/module.crunchy-manifests.ts'), (id) => {
+	if (id === './module.crunchy-video-catalog') return guardedCatalog;
+	if (id === './log') return { console: fakeConsole };
+	if (id === './module.transform-mpd') return requireTs(path.join(root, 'modules/module.transform-mpd.ts'), import.meta.url);
+	if (id === '@xmldom/xmldom' || id === 'm3u8-parser') return requireTs(id, import.meta.url);
+	throw new Error('Unexpected shared manifest import ' + id);
+});
 
 const accountDisplay = compile(path.join(root, 'modules/module.account-display.ts'));
 const forkDisplay = compile(path.join(root, 'modules/module.fork-display.ts'), () => {
@@ -74,7 +111,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 		'@xmldom/xmldom': requireTs('@xmldom/xmldom', import.meta.url),
 		'm3u8-parser': requireTs('m3u8-parser', import.meta.url),
 		'mpd-parser': requireTs('mpd-parser', import.meta.url),
-		'./modules/module.crunchy-manifests': requireTs(path.join(root, 'modules/module.crunchy-manifests.ts'), import.meta.url),
+		'./modules/module.crunchy-manifests': sharedManifests,
 		'./modules/module.hidive-offline': requireTs(path.join(root, 'modules/module.hidive-offline.ts'), import.meta.url),
 		'./package.json': { version: 'test' },
 		'./modules/module.account-display': accountDisplay,
@@ -2057,6 +2094,7 @@ try {
 		assert(effects.path > 0);
 	});
 
+	assert.deepEqual(crunchyVideoCalls, [], 'Neighbouring providers must never run Crunchyroll video selection');
 	output.log(`# ${passed} dry-run provider checks passed`);
 } finally {
 	await new Promise((resolve, reject) => requireTs('log4js', import.meta.url).shutdown((error) => (error ? reject(error) : resolve())));
