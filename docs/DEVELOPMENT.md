@@ -381,6 +381,13 @@ The folder, ignore rules and separation from application checks/builds are prepa
 </details>
 
 <details>
+<summary>⭐ TODO: Code cleanup and shared CLI options</summary>
+
+See the [draft cleanup outline](../todo/CODE-CLEANUP.md) for ideas on splitting up the download flow, sharing options across services and retiring redundant flags.
+
+</details>
+
+<details>
 <summary>⭐ TODO: Desktop GUI rework (very low priority)</summary>
 
 See the [rough GUI rework outline](../todo/GUI-REWORK.md) for the deferred desktop launch, packaging and shared data-root ideas. This is not part of the current CLI release scope.
