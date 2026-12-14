@@ -1,26 +1,25 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-
-function onPath(name) {
-	return spawnSync(name, ['--version'], { stdio: 'ignore', timeout: 5000 }).error?.code !== 'ENOENT';
-}
+import { findMediaTool } from '../.github/scripts/fixture-media-tools.mjs';
 
 function run(tool, ...args) {
 	return execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
 }
 
 test('Shaka Packager and Bento4 decrypt synthetic video and audio segments', async (t) => {
-	const packager = ['shaka-packager', 'packager'].find(onPath);
-	if (!packager || !onPath('ffmpeg')) return t.skip('Generating the local CENC fixture requires FFmpeg and Shaka Packager on PATH');
+	const packager = findMediaTool('shaka-packager') ?? findMediaTool('packager');
+	const ffmpegPath = findMediaTool('ffmpeg');
+	if (!packager || !ffmpegPath) return t.skip('Generating the local CENC fixture requires FFmpeg and Shaka Packager on PATH');
+	const mp4decrypt = findMediaTool('mp4decrypt');
 	const dir = mkdtempSync(path.join(os.tmpdir(), 'anidl-cenc-'));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const source = path.join(dir, 'source.mp4');
-	const ffmpeg = (...args) => run('ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', ...args);
+	const ffmpeg = (...args) => run(ffmpegPath, '-hide_banner', '-loglevel', 'error', '-nostdin', ...args);
 	ffmpeg(
 		'-f',
 		'lavfi',
@@ -70,9 +69,9 @@ test('Shaka Packager and Bento4 decrypt synthetic video and audio segments', asy
 			run(packager, `input=${encrypted},stream=${track},output=${output}`, '--enable_raw_key_decryption', '--keys', `label=KEY1:key_id=${kid}:key=${key}`);
 			assert.equal(hash(output), expected);
 		});
-		await t.test(`Bento4 mp4decrypt ${track}`, { skip: !onPath('mp4decrypt') && 'mp4decrypt is unavailable' }, () => {
+		await t.test(`Bento4 mp4decrypt ${track}`, { skip: !mp4decrypt && 'mp4decrypt is unavailable' }, () => {
 			const output = path.join(dir, track + '.bento.m4s');
-			run('mp4decrypt', '--key', `${kid}:${key}`, encrypted, output);
+			run(mp4decrypt, '--key', `${kid}:${key}`, encrypted, output);
 			assert.equal(hash(output), expected);
 		});
 	}

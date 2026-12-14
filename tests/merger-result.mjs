@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { findMuxTools } from '../.github/scripts/fixture-media-tools.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-merger-result-'));
@@ -320,8 +321,8 @@ assert(!sidecars.FFmpeg().includes('/fake/en-signs'));
 assert(!sidecars.MkvMerge().includes('/fake/en-signs'));
 
 // Distinct packet hashes catch a wrong video or a relabelled dub, even when the track order looks right.
-async function verifyMuxedTiming() {
-	const run = (bin, ...args) => execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+async function verifyMuxedTiming(tools) {
+	const run = (bin, ...args) => execFileSync(tools[bin], args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
 	const inspect = (file) => {
 		const { streams, packets } = JSON.parse(run('ffprobe', '-v', 'error', '-show_streams', '-show_packets', '-show_data_hash', 'sha256', '-of', 'json', file));
 		return streams.map(({ index, codec_type, tags, disposition }) => {
@@ -372,7 +373,7 @@ async function verifyMuxedTiming() {
 	deps['mediainfo.js'].mediaInfoFactory = require('mediainfo.js').mediaInfoFactory;
 	exec = (tool, _bin, command) => {
 		const args = command.match(/(?:[^\s"]+|"[^"]*")+/g).map((arg) => arg.replaceAll('"', ''));
-		const result = spawnSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+		const result = spawnSync(tools[tool], args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
 		assert.ifError(result.error);
 		assert(result.status === 0 || (tool === 'mkvmerge' && result.status === 1), result.stdout + result.stderr);
 		return { isOk: result.status === 0, err: { code: result.status } };
@@ -536,9 +537,9 @@ async function verifyMuxedTiming() {
 }
 
 try {
-	const missing = ['ffmpeg', 'ffprobe', 'mkvmerge'].filter((tool) => spawnSync(tool, ['-version'], { stdio: 'ignore', timeout: 5000 }).error?.code === 'ENOENT');
+	const { tools, missing } = findMuxTools();
 	if (missing.length) consoleOutput.log('# SKIP actual mux verification requires ' + missing.join(', '));
-	else await verifyMuxedTiming();
+	else await verifyMuxedTiming(tools);
 } finally {
 	fs.rmSync(tmp, { recursive: true, force: true });
 }

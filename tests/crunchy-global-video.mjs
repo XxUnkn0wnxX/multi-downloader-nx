@@ -11,6 +11,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import ts from 'typescript';
+import { findMuxTools } from '../.github/scripts/fixture-media-tools.mjs';
 
 const { AbortController, AbortSignal, Response, Headers, queueMicrotask, structuredClone } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -3234,12 +3235,12 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			// Feed actual fragmented MP4 playlists through the downloader and the provider's
 			// Audio/Video mapping. The merger fixture separately checks signed cue timing.
 			async function verifyHlsMux() {
-				const missing = ['ffmpeg', 'ffprobe', 'mkvmerge'].filter((bin) => spawnSync(bin, ['-version'], { stdio: 'ignore', timeout: 5000 }).error?.code === 'ENOENT');
+				const { tools, missing } = findMuxTools();
 				if (missing.length) {
 					output.log('# SKIP actual HLS mux verification requires ' + missing.join(', '));
 					return;
 				}
-				const invoke = (bin, ...args) => execFileSync(bin, args, { cwd: dir, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+				const invoke = (bin, ...args) => execFileSync(tools[bin], args, { cwd: dir, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
 				const inspect = (file) => {
 					const { streams, packets } = JSON.parse(invoke('ffprobe', '-v', 'error', '-show_streams', '-show_packets', '-show_data_hash', 'sha256', '-of', 'json', file));
 					return streams.map(({ index, codec_type, tags, disposition }) => ({
@@ -3313,7 +3314,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 						'./module.helper': {
 							exec(tool, _bin, command) {
 								const args = command.match(/(?:[^\s"]+|"[^"]*")+/g).map((arg) => arg.replaceAll('"', ''));
-								const result = spawnSync(tool, args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+								const result = spawnSync(tools[tool], args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
 								assert.ifError(result.error);
 								pipelineEvents.push({ kind: tool });
 								return { isOk: result.status === 0, err: { code: result.status, message: result.stderr } };
