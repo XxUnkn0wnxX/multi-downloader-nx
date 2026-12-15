@@ -201,6 +201,8 @@ Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` f
 
 ### Long episode filenames
 
+The default filename includes the episode title and quality, for example `[CR] Example Show - S01E11 - The Return [WEB-DL 1080p].mkv`. New profiles use this format. Existing profiles keep their saved `fileName` setting. If you omit it, AniDL uses the built-in default.
+
 Crunchyroll, HIDIVE and ADN check the final component of the [filename template](ARGUMENTS.md#--filename) after quality selection and before writing files. This applies to the default, saved settings and `--fileName`. AniDL budgets 255 UTF-8 bytes, including 48 bytes for track, subtitle and checkpoint suffixes and any extra space a longer caption tag needs. Folder names, the saved template and episode metadata stay unchanged.
 
 If the name exceeds that budget, AniDL first omits `${title}` and its separator. It keeps the episode number and the remaining template fields. If the remaining template omits the show or series name, omits the episode number or still needs too much space, AniDL uses the service, episode ID and available resolution. A warning shows the chosen name once per episode. Previews prefix it with `[Dry-Run]`.

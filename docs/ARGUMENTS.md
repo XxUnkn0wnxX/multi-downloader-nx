@@ -264,7 +264,7 @@ Set the options given to ffmpeg
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--fileName ${fileName}` | `string` | `No` | `—` | `[${service}] ${showTitle} - S${season}E${episode} [${height}p]` | `global.fileName` |
+| All services | `--fileName ${fileName}` | `string` | `No` | `—` | `[${service}] ${showTitle} - S${season}E${episode} - ${title} [WEB-DL ${height}p]` | `global.fileName` |
 
 Set the filename template. Insert variables with ${variable_name} and use path separators to create folders.
 Available variables include 'title', 'episode', 'showTitle', 'seriesTitle', 'season', 'width', 'height', 'service'.

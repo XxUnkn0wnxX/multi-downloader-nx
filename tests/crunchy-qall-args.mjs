@@ -215,6 +215,7 @@ assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
 const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/config/cli-defaults.yml'), 'utf8'));
+assert.equal(yamlConfig.global.fileName, '[${service}] ${showTitle} - S${season}E${episode} - ${title} [WEB-DL ${height}p]');
 assert.equal(yamlConfig.global.qall, false);
 assert.equal(yamlConfig.crunchyroll.qall, undefined, 'the starter provider group does not override the global default');
 assert.deepEqual(Object.keys(yamlConfig), ['global', 'crunchyroll', 'hidive', 'adn']);
@@ -267,6 +268,10 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 	appArgs.overrideArguments(config, override, isGUI);
 	return appArgs.argvC;
 }
+
+const savedTemplate = { global: { fileName: '[${service}] ${showTitle} - S${season}E${episode} [${height}p]' } };
+assert.equal(parse([], savedTemplate).fileName, savedTemplate.global.fileName);
+assert.equal(parse(['--fileName', '${showTitle} - ${episode}'], savedTemplate).fileName, '${showTitle} - ${episode}');
 
 function throwsCliError(action, pattern) {
 	const originalExit = process.exit;

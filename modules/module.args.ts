@@ -840,7 +840,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		type: 'string',
 		usage: '${fileName}',
 		default: {
-			default: '[${service}] ${showTitle} - S${season}E${episode} [${height}p]'
+			default: '[${service}] ${showTitle} - S${season}E${episode} - ${title} [WEB-DL ${height}p]'
 		}
 	},
 	{

@@ -8,6 +8,7 @@ Changes specific to this fork are grouped below with their implementation commit
 
 These changes are available for beta testing on `develop`.
 
+- Default filenames now include the episode title and a quality label such as `[WEB-DL 1080p]`. Existing `fileName` settings stay unchanged.
 - Crunchyroll, HIDIVE and ADN shorten [oversized episode filenames](fork-changes.md#long-episode-filenames) automatically. The warning shows the chosen name and the episode keeps its full title in metadata.
 - **(Crunchyroll only)** `--device android` handles the return from sign-in automatically. `--device web [firefox|chrome]` signs in through the included desktop window, defaults to Firefox, and saves a portable session for the `web` stream route. Existing `chrome` and `firefox` stream settings in saved defaults resolve to `web`. [Sign-in guide](AUTHENTICATION.md#crunchyroll)
 - `--token` cookie imports use the Chrome profile; `--device web` uses its selected profile. New phone and TV sign-ins use `Pixel 7 (Android 16)` and `SHIELD Android TV (Android 12)`. [Sign-in details](CRUNCHYROLL-AUTH.md#browser-cookie-inputs)
