@@ -586,7 +586,8 @@ function usableMediaFile(file: string) {
 }
 
 function filenameCaptionTag(options: CrunchyDownloadOptions) {
-	return options.CC !== false && !options.nosubs && !options.skipsubs && options.hslang === 'none' && !options.dlsubs?.includes('none') ? options.ccTag : undefined;
+	const skipByLanguage = options.dlsubs?.includes('none') && !options.dlsubs.includes('all');
+	return options.CC !== false && !options.nosubs && !options.skipsubs && options.hslang === 'none' && !skipByLanguage ? options.ccTag : undefined;
 }
 
 type PlaybackRouting = {

@@ -4262,7 +4262,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			};
 			const full = ['Subtitle', japaneseSubtitle, '01.eng.English'];
 			const signs = ['Signs', englishSigns, '01.eng.English.signs'];
-			const cc = ['Caption', englishCaptions, '02.eng.English.SDH'];
+			const cc = ['Caption', englishCaptions, '02.eng.English'];
 			const roles = [full, signs, cc];
 			const profile = webAuth.webAuthProfile('chrome', 'darwin');
 			const fallbackAgent = webAuth.webAuthProfile('firefox').userAgent;
@@ -4281,10 +4281,19 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			].join('\n');
 			const fixes = { layoutResFix: true, scaledBorderAndShadowFix: true, scaledBorderAndShadow: 'no', originalScriptFix: true, subtitleTimestampFix: true, srtAssFix: true };
 			const common = { ...options, qall: true, qallLanguages: ['fra'], ccTag: 'SDH', defaultSub: languageItems[1], skipMuxOnSubFail: true };
+			// The 207-byte base fits the normal allowance, but the custom caption would need 269 bytes.
+			const longCaption = {
+				fileName: '${showTitle} - ${episode} - ${title}',
+				override: [`title='${'x'.repeat(196)}'`],
+				ccTag: 'English Closed Captions - Hearing Impaired'
+			};
 			const cases = [
 				{ flags: { qall: false }, winner: 'JA' },
 				{ flags: { syncTiming: true }, savedProfile: true },
 				{ flags: { dlsubs: ['all', 'none'], allDubs: true, qallLanguages: undefined, nocleanup: true } },
+				{ flags: { ...longCaption, dlsubs: ['all', 'none'] }, shortened: 'Test - 1' },
+				{ flags: { ...longCaption, dlsubs: ['none', 'all'] }, shortened: 'Test - 1' },
+				{ flags: { ...longCaption, dlsubs: ['none'] }, expected: [] },
 				{ flags: { CC: false }, expected: [full, signs] },
 				{ flags: { CC: false, skipSubMux: true }, expected: [full, signs] },
 				{ flags: { dlsubs: ['none', 'en'], CC: true }, expected: [], notice: 'Subtitles downloading skipped! (--dlsubs none)' },
@@ -4315,7 +4324,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 					await saved.mux(items, flags);
 					return Crunchy.prototype.muxStreams.call(service, items, flags);
 				};
-				for (const { flags, winner = 'FR', expected = roles, notice, savedProfile, conversion, sourceAss, failed, unavailable, muxFailure } of cases) {
+				for (const { flags, winner = 'FR', expected = roles, notice, shortened, savedProfile, conversion, sourceAss, failed, unavailable, muxFailure } of cases) {
 					const selected = { ...common, ...flags };
 					const sources = { ...byDub, FR: { subtitles: { en: enSubtitle(extraSubtitle) } } };
 					if (unavailable) sources.JA = {};
@@ -4351,6 +4360,12 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 						assert.equal(activeTokens.size, 0, label);
 						assert.deepEqual(selectedAudio(), dubs, label);
 						if (notice) assert.equal(formatLogs().filter((line) => line === notice).length, dryRun ? 0 : 1, label);
+						assert.deepEqual(
+							formatLogs().filter((line) => line.includes('Filename too long')),
+							shortened ? [`${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "${shortened}".`] : [],
+							label
+						);
+						if (shortened && !dryRun) assert.equal(path.basename(muxCalls[0].options.output), shortened, label);
 						assert.deepEqual(
 							formatLogs().filter((line) => /^Downloading (subtitle|caption|signs) \(/.test(line)),
 							expected.map(([kind]) => 'Downloading ' + kind.toLowerCase() + ' (en)...'),
@@ -4390,7 +4405,8 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 						for (const [index, role] of kept.entries()) {
 							const body = fileWrites.get(files[index]);
 							const directAss = sourceAss && role === full;
-							const suffix = role[2] + (conversion || directAss ? '.ass' : '.vtt');
+							const suffix = role[2] + (role === cc ? '.' + selected.ccTag : '') + (conversion || directAss ? '.ass' : '.vtt');
+							if (shortened) assert.equal(path.basename(files[index]), shortened + '.' + suffix, label);
 							assert(files[index].endsWith('.' + suffix), files[index] + ' ' + label);
 							assert(
 								formatLogs().some((line) => line.startsWith('Subtitle downloaded: ') && line.endsWith('.' + suffix)),
@@ -4434,7 +4450,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 							assert.equal(archiveWrites.length, 1, label);
 							continue;
 						}
-						assert.equal(observedMerger.ccTag, 'SDH');
+						assert.equal(observedMerger.ccTag, selected.ccTag);
 						assert.equal(observedMerger.defaults.sub, languageItems[1]);
 						assert.equal(!!observedMerger.skipSubMux, !!flags.skipSubMux);
 						assert.deepEqual(
