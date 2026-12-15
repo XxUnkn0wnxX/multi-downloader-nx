@@ -1,7 +1,7 @@
 import packageJSON from '../package.json';
 import fs from 'fs';
 import path from 'path';
-import { args, cliServices, configCanSet, configGroupName, groups, optionAppliesToService, preferredConfigKey } from './module.args';
+import { adnMaintenanceNotice, args, availableCliServices, cliServices, configCanSet, configGroupName, groups, optionAppliesToService, preferredConfigKey } from './module.args';
 import { displayVersion } from './module.fork-display';
 
 const serviceLabels: Record<(typeof cliServices)[number], string> = {
@@ -19,9 +19,9 @@ const intro = `# ${packageJSON.name} v${displayVersion(packageJSON)}
 
 [🚀 Getting started](GET-STARTED.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [Report an issue](https://github.com/${packageJSON.fork.repository}/issues)
 
-Run a service command as \`aniDL --service <name> <options>\`, using \`crunchy\`, \`hidive\` or \`adn\`. The global list covers all three services. Open a service section for its additional options.
+Run a service command as \`aniDL --service <name> <options>\`, using \`crunchy\` or \`hidive\`. ${adnMaintenanceNotice}
 
-For general help, run \`aniDL --help\`. For service-specific help, use \`aniDL --service crunchy --help\`, \`aniDL --service hidive --help\` or \`aniDL --service adn --help\`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
+For general help, run \`aniDL --help\`. For service-specific help, use \`aniDL --service crunchy --help\` or \`aniDL --service hidive --help\`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
 
 ## Legal Warning
 
@@ -62,7 +62,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 				const flag = (argument.name.length > 1 ? '--' : '-') + argument.name;
 				const provider = argument.service.find((name) => name === service);
 				const serviceDoc = provider && provider !== 'all' ? argument.serviceDocs?.[provider] : undefined;
-				const choices = serviceDoc?.choices ?? argument.choices;
+				const choices = argument.name === 'service' ? availableCliServices : (serviceDoc?.choices ?? argument.choices);
 				const usage = [service ? `--service ${service}` : '', flag, serviceDoc?.usage ?? argument.usage].filter(Boolean).join(' ');
 				const columns = [
 					'**Service**',
@@ -125,7 +125,7 @@ const providerSections = cliServices.map((service) => {
 <details>
 <summary>Show options for <code>--service ${service}</code> (${label})</summary>
 
-Use \`--service ${service}\` before these options. For the full help on your computer, run \`aniDL --service ${service} --help\`.
+${service === 'adn' ? adnMaintenanceNotice : `Use \`--service ${service}\` before these options. For the full help on your computer, run \`aniDL --service ${service} --help\`.`}
 ${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll) · [How AniDL chooses video quality](QOL.md#how-anidl-chooses-crunchyroll-video-quality)\n' : service === 'hidive' ? '\n[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)\n' : ''}
 ${renderOptions(options, service)}
 

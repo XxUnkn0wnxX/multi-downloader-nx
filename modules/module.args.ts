@@ -3,7 +3,10 @@ import { forkReleaseUrl } from './module.fork-display';
 import { dubLanguageCodes, languages, searchLocales, subtitleLanguagesFilter } from './module.langsData';
 import { CrunchyVideoPlayStreams, CrunchyAudioPlayStreams } from '../@types/enums';
 
+// Keep ADN registered for existing profiles and internal provider fixtures.
 export const cliServices = ['crunchy', 'hidive', 'adn'];
+export const availableCliServices = cliServices.filter((name) => name !== 'adn');
+export const adnMaintenanceNotice = 'ADN is disabled until maintenance can be completed.';
 const crunchyDubLanguageCodes = [...new Set(languages.filter((language) => language.cr_locale).map((language) => language.code))];
 
 const groups = {
@@ -65,13 +68,13 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'auth',
-		sharedHelp: 'Sign in with your username or email and password (HIDIVE and ADN)',
+		sharedHelp: 'Sign in to HIDIVE with your username or email and password',
 		describe: 'Sign in (Crunchyroll CLI: use --device or --token)',
 		type: 'boolean',
 		group: 'auth',
 		service: ['all'],
 		docDescribe:
-			'Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both replace the API sign-in only. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
+			'Use `--service hidive --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both replace the API sign-in only. On Crunchyroll, `--auth` shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).',
 		usage: ''
 	},
 	{
@@ -226,7 +229,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 's',
 		group: 'dl',
 		type: 'string',
-		describe: 'Select a season (Crunchyroll or HIDIVE) or a show (ADN)',
+		describe: 'Select a season on Crunchyroll or HIDIVE',
 		docDescribe:
 			'Select a season ID on Crunchyroll or HIDIVE, or a show ID on ADN. On Crunchyroll, combine -s with --srz to select one season of a series, or use --dubLang or --allDubs to select audio languages.',
 		service: ['all'],
@@ -931,8 +934,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'service',
-		describe:
-			'For service commands, start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands. A standalone --update needs no service.',
+		describe: `Start with --service followed by ${availableCliServices.join(' or ')}. Specify one service per command. Add --help to see its commands. A standalone --update needs no service. ${adnMaintenanceNotice}`,
 		docDescribe: true,
 		group: 'util',
 		service: ['all'],
@@ -948,7 +950,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		name: 'update',
 		group: 'util',
 		describe: `Force a Nightly check with or without --service. Supports --debug. Updates disabled on this fork. Download updates: ${forkReleaseUrl(packageJson.fork)}`,
-		docDescribe: `Use \`--update\` on its own or put \`--service crunchy\`, \`--service hidive\` or \`--service adn\` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are \`--debug\`, \`--nosess\`, \`--skipUpdate\`, \`--home\`, \`--proxy\` and \`--proxyAll\`. AniDL prints the [Nightly download link](${forkReleaseUrl(packageJson.fork)}) and exits with status 1 because installation is disabled.`,
+		docDescribe: `Use \`--update\` on its own or put \`--service crunchy\` or \`--service hidive\` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are \`--debug\`, \`--nosess\`, \`--skipUpdate\`, \`--home\`, \`--proxy\` and \`--proxyAll\`. AniDL prints the [Nightly download link](${forkReleaseUrl(packageJson.fork)}) and exits with status 1 because installation is disabled.`,
 		service: ['all'],
 		type: 'boolean',
 		usage: ''

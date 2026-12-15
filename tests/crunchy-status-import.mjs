@@ -16,6 +16,7 @@ const { URL, URLSearchParams, AbortController, Headers, Response, TextEncoder, T
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nativeRequire = createRequire(import.meta.url);
 const transformed = new Map();
+const adnNotice = 'ADN is disabled until maintenance can be completed.';
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
 async function run(
@@ -54,9 +55,10 @@ async function run(
 		const tokenPath = path.join(directory, 'config', 'cr_token.yml');
 		const oldSession = 'auth_type: web\nrefresh_token: dummy-old-session\n';
 		if (page || exactMessage) fs.writeFileSync(tokenPath, oldSession);
+		const preserveAccounts = allowArchiveReader || exactMessage === adnNotice;
 		const otherAccountFiles = ['hd_token.yml', 'adn_token.yml', 'cr_sess.yml', 'hd_sess.yml', 'adn_sess.yml'];
-		if (allowArchiveReader) for (const file of otherAccountFiles) fs.writeFileSync(path.join(directory, 'config', file), `fixture-${file}\n`);
-		const originalOtherAccounts = allowArchiveReader ? otherAccountFiles.map((file) => fs.readFileSync(path.join(directory, 'config', file), 'utf8')) : [];
+		if (preserveAccounts) for (const file of otherAccountFiles) fs.writeFileSync(path.join(directory, 'config', file), `fixture-${file}\n`);
+		const originalOtherAccounts = preserveAccounts ? otherAccountFiles.map((file) => fs.readFileSync(path.join(directory, 'config', file), 'utf8')) : [];
 		const fakeProcess = Object.create(process);
 		Object.defineProperty(fakeProcess, 'exitCode', { value: undefined, writable: true, enumerable: true, configurable: true });
 		fakeProcess.exit = (code) => {
@@ -90,6 +92,7 @@ async function run(
 				);
 			const localRequire = (id) => {
 				if (id === './log' || id === './modules/log') return { console: logger };
+				if (id === './modules/module.service-instance' && exactMessage === adnNotice) assert.fail('ADN must stop before the service lock');
 				if (id === './modules/module.service-instance')
 					return {
 						claimServiceInstance: () => {
@@ -154,11 +157,11 @@ async function run(
 		assert.equal(fs.existsSync(archivePath) ? fs.readFileSync(archivePath, 'utf8') : undefined, originalArchive, 'CLI notice leaves archive data untouched');
 		if (page || exactMessage) {
 			assert.equal(fs.readFileSync(tokenPath, 'utf8'), oldSession);
-			if (allowArchiveReader)
+			if (preserveAccounts)
 				assert.deepEqual(
 					otherAccountFiles.map((file) => fs.readFileSync(path.join(directory, 'config', file), 'utf8')),
 					originalOtherAccounts,
-					'archive notice leaves all other account files untouched'
+					'CLI notice leaves all other account files untouched'
 				);
 			if (page) assert.match(messages.join('\n'), page);
 			if (exactMessage) assert.equal(messages.join('\n'), exactMessage);
@@ -167,6 +170,11 @@ async function run(
 				if (allowArchiveReader && file === 'modules/module.downloadArchive.ts') continue;
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
+		}
+		if (exactMessage === adnNotice) {
+			for (const file of ['modules/module.cfg-loader.ts', 'modules/module.app-args.ts', 'modules/module.downloadArchive.ts'])
+				assert.equal(cache.has(path.join(root, file)), false, `unexpected import during maintenance: ${file}`);
+			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
 		}
 		if (instanceBusy) {
 			assert.match(messages.join('\n'), /Another AniDL instance/);
@@ -223,16 +231,16 @@ for (const args of [
 	['-help', '--debug']
 ])
 	await run(args, { exitCode: 0, page: /Usage:[\s\S]*AniDL[\s\S]*Node v?[\d.]+[\s\S]*To debug a service command/ });
-const serviceFirstHelpError = /Choose a service first\. Use --service with exactly one name \(crunchy, hidive, adn\)\.[\s\S]*--service crunchy --help/;
-await run(['--auth'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive, adn).' });
+const serviceFirstHelpError = /Choose a service first\. Use --service with exactly one name \(crunchy, hidive\)\.[\s\S]*--service crunchy --help/;
+await run(['--auth'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive).' });
 for (const args of [
 	['--debug', '--auth'],
 	['--debug', '--service', 'crunchy'],
 	['--help', '--auth']
 ])
 	await run(args, { page: serviceFirstHelpError });
-await run(['--device'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive, adn). For example:\n  anidl --service crunchy --device' });
-await run(['--token'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive, adn). For example:\n  anidl --service crunchy --token' });
+await run(['--device'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive). For example:\n  anidl --service crunchy --device' });
+await run(['--token'], { exactMessage: 'Choose a service first. Use --service with exactly one name (crunchy, hidive). For example:\n  anidl --service crunchy --token' });
 for (const args of [
 	['--help', '--token'],
 	['--token', '--help'],
@@ -240,10 +248,10 @@ for (const args of [
 ])
 	await run(args, { page: serviceFirstHelpError });
 
-// The manual check is provider-independent. Simulate a failed lookup and still require the download notice.
+// Keep the standalone update and active service prefixes available. Simulate a failed lookup and still require the download notice.
 const updateNotice = 'Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork';
 await run(['--update'], { manualUpdate: true, exactMessage: updateNotice });
-for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive'], ['--service', 'adn']]) {
+for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive']]) {
 	await run([...prefix, '--debug', '--update', '--skipUpdate'], {
 		manualUpdate: true,
 		homeOverride: true,
@@ -271,20 +279,43 @@ for (const args of [
 ])
 	await run(args, { page: /Choose a service first[\s\S]*--service crunchy/ });
 
+// The pause takes precedence over actions, provider validation and archive lookup.
+for (const args of [
+	['--service', 'adn'],
+	['--service=adn', '--auth'],
+	['-service', 'adn', '--search', 'fixture'],
+	['--service', 'adn', '--help'],
+	['--service', 'adn', '--update', '--debug', '--skipUpdate'],
+	['--service', 'adn', '--tsd'],
+	['--service', 'adn', '--series', '12345'],
+	['--service', 'adn', '-s', '1234', '-e', '1'],
+	['--service=adn', '-s', '1234', '-e', '1', '--dry-run', '--mp4', '--forceMuxer', 'mkvmerge'],
+	['--service', 'adn', '--addArchive', '-s', '1234'],
+	['--service', 'adn', '--downloadArchive']
+]) {
+	await run(args, {
+		exactMessage: adnNotice,
+		homeOverride: true,
+		defaults: 'q: 2\n',
+		archiveData: { adn: { s: [{ id: '1234', already: ['2'] }] } }
+	});
+}
+
+for (const archiveData of [undefined, { hidive: { s: [{ id: 'foreign', already: [] }] } }]) {
+	await run(['--service', 'adn', '--downloadArchive'], { exactMessage: adnNotice, archiveData });
+}
+
 // Explicit provider-only arguments fail at the real CLI boundary before provider imports, requests or writes.
 for (const [args, error] of [
 	[['--service', 'hidive', '--qall'], /--qall is unavailable with --service hidive[\s\S]*Use --service crunchy/],
-	[['--service', 'adn', '--tsd'], /--tsd is unavailable with --service adn[\s\S]*Use --service crunchy/],
-	[['--service', 'crunchy', '--combineLines'], /--combineLines is unavailable with --service crunchy[\s\S]*Use --service hidive/],
-	[['--service', 'adn', '--series', '12345'], /--series is unavailable with --service adn[\s\S]*Use --service crunchy or --service hidive/]
+	[['--service', 'crunchy', '--combineLines'], /--combineLines is unavailable with --service crunchy[\s\S]*Use --service hidive/]
 ]) {
 	await run(args, { page: error });
 }
 
 for (const [service, label, foreignArchive] of [
 	['crunchy', 'Crunchyroll', { hidive: { s: [{ id: 'foreign', already: [] }] } }],
-	['hidive', 'HIDIVE', { crunchy: { s: [{ id: 'foreign', already: [] }], srz: [] } }],
-	['adn', 'ADN', { hidive: { s: [{ id: 'foreign', already: [] }] } }]
+	['hidive', 'HIDIVE', { crunchy: { s: [{ id: 'foreign', already: [] }], srz: [] } }]
 ]) {
 	const notice = new RegExp(`No archived entries for ${label}\\.`);
 	await run(['--service', service, '--downloadArchive'], { exitCode: 0, page: notice, allowArchiveReader: true });
@@ -329,7 +360,7 @@ for (const args of [
 	await run(args, { exitCode: 0, page: /cookies\.txt/ });
 }
 await run(['--service', 'crunchy', '--auth'], {
-	page: /HIDIVE and ADN still use --auth with a username or email and password\.[\s\S]*Run the same command again[\s\S]*--device android/
+	page: /HIDIVE still uses --auth with a username or email and password\.[\s\S]*Run the same command again[\s\S]*--device android/
 });
 await run(['--auth'], { defaults: 'service: crunchy\n', page: /Choose a service first/ });
 await run(['--service', 'crunchy', '--device'], { defaults: 'token: fixture-cookie\n', exitCode: 0, page: /--device androidtv/ });

@@ -190,8 +190,11 @@ for (const { name, runtime, expected } of [
 }
 
 const {
+	adnMaintenanceNotice,
 	args,
+	availableCliServices,
 	buildDefault,
+	cliServices,
 	configCanSet,
 	configGroupName,
 	configuredDefault,
@@ -249,7 +252,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 		'modules/module.app-args.ts',
 		{
 			'node:fs': { existsSync: (file) => ['-cookies.txt', '--debug'].includes(file) },
-			'./module.args': { args, groups, configuredDefault, normalizeLegacyStream, optionAppliesToService },
+			'./module.args': { args, availableCliServices, groups, configuredDefault, normalizeLegacyStream, optionAppliesToService },
 			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 			'./log': { console: { ...output, error: (message) => errors.push(message) } },
 			'./module.langsData': languageData,
@@ -560,7 +563,8 @@ for (const [flag, service] of [
 		(error) => {
 			const reportedFlag = ['-qall', '--no-qall'].includes(flag) ? '--qall' : ['--disctmr', '-disctmr'].includes(flag) ? '--discovery-timmer' : flag;
 			assert.match(error.message, new RegExp(`${reportedFlag} is unavailable with --service ${service}\\.`));
-			assert.match(error.message, /Use --service (crunchy|hidive|adn)/i);
+			assert.match(error.message, /Use --service (crunchy|hidive)/i);
+			assert.doesNotMatch(error.message, /Use .*--service adn/);
 			return true;
 		}
 	);
@@ -630,7 +634,7 @@ assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, {
 const parser = compile(
 	'modules/module.app-args.ts',
 	{
-		'./module.args': { args, groups, configuredDefault, optionAppliesToService },
+		'./module.args': { args, availableCliServices, groups, configuredDefault, optionAppliesToService },
 		'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 		'./log': { console: output },
 		'./module.langsData': languageData,
@@ -1222,7 +1226,7 @@ function help(argv, config = {}) {
 	const appArgs = compile(
 		'modules/module.app-args.ts',
 		{
-			'./module.args': { args, groups, configuredDefault, optionAppliesToService },
+			'./module.args': { args, availableCliServices, groups, configuredDefault, optionAppliesToService },
 			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 			'./log': { console: output },
 			'./module.langsData': languageData,
@@ -1303,6 +1307,9 @@ assert(!hidiveServiceHelp.includes('--device chrome'));
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device androidtv for TV activation/);
 assert(!crunchyServiceHelp.includes('--device api'));
 assert.match(generalHelp, /Usage: .*--service <service> \[options\] \| --update \[--debug\]/);
+assert.deepEqual(Array.from(availableCliServices), ['crunchy', 'hidive']);
+assert(generalHelp.replace(/\s+/g, ' ').includes(adnMaintenanceNotice));
+// Exercise the retained provider definitions directly, without invoking the disabled CLI route.
 const adnServiceHelp = help(['--service', 'adn', '--help']);
 const helpFlags = (text) => new Set(Array.from(text.matchAll(/(?:^|[^\w-])(--[\w-]+|-[A-Za-z])(?=$|[^\w-])/g), (match) => match[1]));
 const helpsByService = { crunchy: crunchyServiceHelp, hidive: hidiveServiceHelp, adn: adnServiceHelp };
@@ -1317,7 +1324,7 @@ for (const option of args) {
 }
 assert.match(crunchyServiceHelp, /--auth[\s\S]{0,100}Crunchyroll CLI: use --device or --token/);
 for (const text of [generalHelp, hidiveServiceHelp, adnServiceHelp]) {
-	assert.match(text.replace(/\s+/g, ' '), /--auth Sign in with your username or email and password \(HIDIVE and ADN\)/);
+	assert.match(text.replace(/\s+/g, ' '), /--auth Sign in to HIDIVE with your username or email and password/);
 	assert(!text.includes('Crunchyroll CLI: use --device or --token'));
 }
 for (const flag of ['--srz', '--series']) {
@@ -1378,6 +1385,10 @@ const section = (name, service = 'crunchy') => {
 };
 assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`crunchyroll\.discovery-timmer` or `global\.discovery-timmer`/);
 assert.match(section('--service', null), /`For service commands`/);
+assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
+assert(globalReference.includes(adnMaintenanceNotice));
+assert(providerReferences.adn.includes(adnMaintenanceNotice));
+assert(!docs.includes('--service adn --help'));
 assert.match(section('--update', null), /on its own[\s\S]*`--debug`/);
 assert.match(section('--dry-run', null), /`false`[\s\S]*`—`/);
 for (const [name, service] of [
@@ -1432,7 +1443,7 @@ let generated = '';
 try {
 	compile('modules/build-docs.ts', {
 		'../package.json': { name: 'fixture', version: '1', fork: { channel: 'Nightly', revision: 12 } },
-		'./module.args': { args, configCanSet, configGroupName, groups, cliServices: ['crunchy', 'hidive', 'adn'], optionAppliesToService, preferredConfigKey },
+		'./module.args': { adnMaintenanceNotice, args, availableCliServices, configCanSet, configGroupName, groups, cliServices, optionAppliesToService, preferredConfigKey },
 		'./module.fork-display': compile('modules/module.fork-display.ts'),
 		fs: {
 			writeFileSync: (outputPath, text) => {

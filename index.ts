@@ -2,7 +2,7 @@
 import './modules/module.crunchy-phone-runtime';
 import packageJson from './package.json';
 import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
-import { cliServices, groupedDefaultConflicts } from './modules/module.args';
+import { adnMaintenanceNotice, availableCliServices, groupedDefaultConflicts } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
 
 (async () => {
@@ -44,9 +44,10 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	}
 	const selectedService = leadingCliService(raw);
 	const globalUpdate = selectedService === undefined && (raw.includes('--update') || raw.includes('-update'));
-	if (!globalUpdate && (!selectedService || !cliServices.includes(selectedService))) {
-		const message = `Choose a service first. Use --service with exactly one name (${cliServices.join(', ')}).`;
-		if (raw.length === 1 && (first === '--auth' || first === '-auth')) global.console.error(message);
+	if (!globalUpdate && (!selectedService || !availableCliServices.includes(selectedService))) {
+		const message = `Choose a service first. Use --service with exactly one name (${availableCliServices.join(', ')}).`;
+		if (selectedService === 'adn') global.console.error(adnMaintenanceNotice);
+		else if (raw.length === 1 && (first === '--auth' || first === '-auth')) global.console.error(message);
 		else {
 			const example = raw.length === 1 && (first === '--device' || first === '--token' || first === '--check-auth') ? first : '--help';
 			global.console.error(`${message} For example:\n  ${cliInvocation()} --service crunchy ${example}`);

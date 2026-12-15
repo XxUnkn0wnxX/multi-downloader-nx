@@ -1,6 +1,6 @@
 # 🎬 Anime Downloader NX
 
-**AniDL** is a command-line downloader for Crunchyroll, HIDIVE and Animation Digital Network (ADN). You can search for a show, choose episodes, audio and subtitles, and save the result as MKV or MP4. Available titles and tracks depend on the service, region and account.
+**AniDL** is a command-line downloader for Crunchyroll and HIDIVE. You can search for a show, choose episodes, audio and subtitles, and save the result as MKV or MP4. Available titles and tracks depend on the service, region and account.
 
 **[🚀 Get started with the CLI](GET-STARTED.md)** · [🔑 Sign in to a service](AUTHENTICATION.md)
 
@@ -63,13 +63,13 @@ Use `--service hidive --auth` to sign in at the terminal. In Rev10, you can also
 
 ### AnimationDigitalNetwork (ADN)
 
-Use `--service adn --auth` and enter your username or email and password when prompted. Search the French catalog by default, or choose German (`--locale de`) or Polish (`--locale pl`). Select episodes by show ID. [ADN sign-in](AUTHENTICATION.md#hidive-and-adn)
+ADN is disabled until maintenance can be completed.
 
 ## Find and download an episode
 
 Search by title and use a season ID to select episodes. On HIDIVE, copy the number from an `[S.…]` result into `-s`. Use `--checklangs` on Crunchyroll or HIDIVE to inspect the available languages before choosing a dub or subtitle. [Crunchyroll walkthrough](GET-STARTED.md#find-and-download-one-episode) · [HIDIVE walkthrough](GET-STARTED.md#hidive-streaming) · [Check languages](GET-STARTED.md#check-audio-and-subtitle-languages)
 
-The optional `--dry-run` flag shows the stream selection on all three services. It can contact the service for metadata and refresh your login. It stops before downloading media, subtitles or fonts, muxing the output or marking an episode as downloaded.
+The optional `--dry-run` flag shows the stream selection on Crunchyroll and HIDIVE. It can contact the service for metadata and refresh your login. It stops before downloading media, subtitles or fonts, muxing the output or marking an episode as downloaded.
 
 ## CLI defaults
 

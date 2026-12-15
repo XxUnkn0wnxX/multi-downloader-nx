@@ -18,9 +18,13 @@ Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDA
 
 When a binary path is not configured, search `PATH`, the active data root's `bin/`, then beside the executable. Recognize both `shaka-packager` and `packager` (with `.exe` on Windows), preferring the existing `shaka-packager` name within each location. Explicit paths and empty-string disable settings retain their precedence. [Download tools](GET-STARTED.md#download-tools)
 
+### ADN CLI maintenance
+
+ADN is disabled until maintenance can be completed. Stop `--service adn` at [CLI startup](../index.ts) before opening the data root, taking a service lock or starting an action. Keep saved settings, archive entries and the provider available to internal regression fixtures.
+
 ### Manual fork update checks
 
-Run `anidl --update` with no service or select `crunchy`, `hidive` or `adn` first. Allow the [diagnostic modifiers](ARGUMENTS.md#--update) and reject other actions, download options and positional arguments before making a request. A manual check calls the existing fork notifier with `force=true`, bypassing the 24-hour cache and the automatic check preference. It runs before provider, authentication, archive or download work.
+Run `anidl --update` with no service or select `crunchy` or `hidive` first. Allow the [diagnostic modifiers](ARGUMENTS.md#--update) and reject other actions, download options and positional arguments before making a request. A manual check calls the existing fork notifier with `force=true`, bypassing the 24-hour cache and the automatic check preference. It runs before provider, authentication, archive or download work.
 
 After the check, print the following notice even if the lookup failed. Keep exit status 1 because the fork disables installation.
 
@@ -147,7 +151,7 @@ Each dub requires a separate acquisition. Confirm compatible video paths and seg
 
 ### Accept Crunchyroll cookies exports for `--token`
 
-The CLI opens global help with no arguments or with `--help` alone. Use `--debug` alone or with global `--help` to show the local version and platform. For service commands, put `--service crunchy`, `--service hidive` or `--service adn` first and specify the service only once. Global help lists options common to all three services. Service help adds the options available on the selected service, including options shared with one other service. Unsupported explicit options fail before dispatch. Shared configuration files and previously accepted compatibility options retain their existing handling. Crunchyroll device and cookie sign-in appear in `--service crunchy --help`. Once Crunchyroll is selected, its sign-in notices show which options to replace in the current command. Complete examples use `anidl` for source runs and from outside the executable’s folder. On HIDIVE and ADN, `--auth` still prompts for a username or email and password.
+The CLI opens global help with no arguments or with `--help` alone. Use `--debug` alone or with global `--help` to show the local version and platform. For service commands, put `--service crunchy` or `--service hidive` first and specify the service only once. Global help lists options common to all three services. Service help adds the options available on the selected service, including options shared with one other service. Unsupported explicit options fail before dispatch. Shared configuration files and previously accepted compatibility options retain their existing handling. Crunchyroll device and cookie sign-in appear in `--service crunchy --help`. Once Crunchyroll is selected, its sign-in notices show which options to replace in the current command. Complete examples use `anidl` for source runs and from outside the executable’s folder. On HIDIVE, `--auth` still prompts for a username or email and password.
 
 On Crunchyroll, `--auth` redirects the user to device or cookie sign-in. Bare `--device` and `--token` **(Crunchyroll only)** after the service show their own help. Keep these notices ahead of provider startup and session writes. A second service marker or an invalid token setting must fail before an archive or download action. An explicitly selected login method takes precedence over a saved token default. [User sign-in guide](AUTHENTICATION.md#crunchyroll)
 

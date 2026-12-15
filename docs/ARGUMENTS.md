@@ -2,9 +2,9 @@
 
 [🚀 Getting started](GET-STARTED.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [Report an issue](https://github.com/XxUnkn0wnxX/multi-downloader-nx/issues)
 
-Run a service command as `aniDL --service <name> <options>`, using `crunchy`, `hidive` or `adn`. The global list covers all three services. Open a service section for its additional options.
+Run a service command as `aniDL --service <name> <options>`, using `crunchy` or `hidive`. ADN is disabled until maintenance can be completed.
 
-For general help, run `aniDL --help`. For service-specific help, use `aniDL --service crunchy --help`, `aniDL --service hidive --help` or `aniDL --service adn --help`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
+For general help, run `aniDL --help`. For service-specific help, use `aniDL --service crunchy --help` or `aniDL --service hidive --help`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
 
 ## Legal Warning
 
@@ -40,7 +40,7 @@ Print the application version. Put the service selector first, for example `aniD
 | --- | --- | --- | --- | --- | --- |
 | All services | `--auth` | `boolean` | `No` | `—` | `—` |
 
-Use `--service hidive --auth` or `--service adn --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both replace the API sign-in only. Only Crunchyroll disables sign-in through `--auth`. On Crunchyroll the command shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
+Use `--service hidive --auth` to sign in with a username or email and password. On HIDIVE, `--auth` prompts in the terminal. Use `--device api` for the same API login in a window. Both replace the API sign-in only. On Crunchyroll, `--auth` shows a reminder. Use `--device android` for phone sign-in, `--device androidtv` for TV activation, `--device web [firefox|chrome]` for browser sign-in, or `--token` to import a cookie. [Service sign-in guide](AUTHENTICATION.md).
 
 ### Fonts
 #### `--fontName`
@@ -301,16 +301,16 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`, `adn`] | `` | `global.service` |
+| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`] | `` | `global.service` |
 
-For service commands, start with --service followed by crunchy, hidive, or adn. Specify one service per command. Add --help to see its commands. A standalone --update needs no service.
+Start with --service followed by crunchy or hidive. Specify one service per command. Add --help to see its commands. A standalone --update needs no service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- |
 | All services | `--update` | `boolean` | `No` | `—` | `—` |
 
-Use `--update` on its own or put `--service crunchy`, `--service hidive` or `--service adn` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are `--debug`, `--nosess`, `--skipUpdate`, `--home`, `--proxy` and `--proxyAll`. AniDL prints the [Nightly download link](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) and exits with status 1 because installation is disabled.
+Use `--update` on its own or put `--service crunchy` or `--service hidive` first. AniDL checks for a new Nightly release immediately, even if it checked recently or you turned off automatic checks. Do not combine it with another action or download options. Optional modifiers are `--debug`, `--nosess`, `--skipUpdate`, `--home`, `--proxy` and `--proxyAll`. AniDL prints the [Nightly download link](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork) and exits with status 1 because installation is disabled.
 #### `--home`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
@@ -892,7 +892,7 @@ Standalone CLI action. Select Crunchyroll or HIDIVE with `--service`; optional m
 <details>
 <summary>Show options for <code>--service adn</code> (ADN)</summary>
 
-Use `--service adn` before these options. For the full help on your computer, run `aniDL --service adn --help`.
+ADN is disabled until maintenance can be completed.
 
 
 

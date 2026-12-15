@@ -74,7 +74,7 @@ export function crunchyCliAuthDecision(argv: CrunchyCliAuth): CrunchyCliAuthDeci
 		return { kind: 'error', message: 'Invalid --device value. Choose androidtv, android, or web.' };
 	if (!argv.service && (present(argv.device) || present(argv.token))) return { kind: 'error', message: 'Select Crunchyroll with --service crunchy.' };
 	if (argv.service !== 'crunchy') {
-		if (!argv.service && argv.auth) return { kind: 'error', message: 'Choose a service with --service: crunchy, hidive, or adn.' };
+		if (!argv.service && argv.auth) return { kind: 'error', message: 'Choose a service with --service crunchy or --service hidive.' };
 		return { kind: 'continue' };
 	}
 	if (argv.silentAuth || argv.username !== undefined || argv.password !== undefined)
@@ -86,7 +86,7 @@ export function crunchyCliAuthDecision(argv: CrunchyCliAuth): CrunchyCliAuthDeci
 		return {
 			kind: 'error',
 			message: `Crunchyroll now uses --device or --token to sign in.
-HIDIVE and ADN still use --auth with a username or email and password.
+HIDIVE still uses --auth with a username or email and password.
 
 Run the same command again, replacing --auth with one of the options below.
 

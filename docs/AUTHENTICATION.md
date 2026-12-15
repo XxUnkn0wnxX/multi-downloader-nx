@@ -6,7 +6,7 @@ Open a terminal in your extracted AniDL folder. Windows examples use PowerShell;
 
 ## Crunchyroll
 
-🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** Use `--service crunchy --device android`. HIDIVE and ADN use `--auth`.
+🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** Use `--service crunchy --device android`. HIDIVE uses `--auth`.
 
 With the default settings, complete [Android TV sign-in](#android-tv) for video and [Android phone sign-in](#android-phone-or-tablet) for audio. Use the **same Crunchyroll account** both times. Both commands run on your computer.
 
@@ -184,7 +184,9 @@ Exit status 0 means all three sessions passed. Status 1 means at least one is mi
 
 ## HIDIVE and ADN
 
-Use `--auth` to sign in to HIDIVE or ADN from the terminal. On HIDIVE, this saves the API sign-in used for both streaming tracks by default. Rev10 also lets you enter the same credentials in an AniDL window with `--service hidive --device api`, or save a separate Web, Android phone or Android TV sign-in. [Web](#hidive-web-sign-in) · [Android phone](#hidive-android-phone-sign-in) · [Android TV](#hidive-android-tv-activation)
+ADN is disabled until maintenance can be completed.
+
+Use `--auth` to sign in to HIDIVE from the terminal. This saves the API sign-in used for both streaming tracks by default. Rev10 also lets you enter the same credentials in an AniDL window with `--service hidive --device api`, or save a separate Web, Android phone or Android TV sign-in. [Web](#hidive-web-sign-in) · [Android phone](#hidive-android-phone-sign-in) · [Android TV](#hidive-android-tv-activation)
 
 <details>
 <summary>🪟 Windows — PowerShell</summary>
@@ -193,12 +195,6 @@ Use `--auth` to sign in to HIDIVE or ADN from the terminal. On HIDIVE, this save
 
 ```powershell
 .\aniDL.exe --service hidive --auth
-```
-
-**ADN**
-
-```powershell
-.\aniDL.exe --service adn --auth
 ```
 
 </details>
@@ -210,12 +206,6 @@ Use `--auth` to sign in to HIDIVE or ADN from the terminal. On HIDIVE, this save
 
 ```sh
 ./aniDL --service hidive --auth
-```
-
-**ADN**
-
-```sh
-./aniDL --service adn --auth
 ```
 
 </details>

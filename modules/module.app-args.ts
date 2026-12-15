@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { Command, Help } from 'commander';
-import { args, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService } from './module.args';
+import { args, availableCliServices, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService } from './module.args';
 import { isWebBrowser, leadingCliService, WEB_BROWSER_INVALID, type WebBrowser } from './module.crunchy-cli-auth';
 import { LanguageItem } from './module.langsData';
 import { DownloadInfo } from '../@types/messageHandler';
@@ -394,7 +394,10 @@ const validateServiceOptions = (program: Command, service: ArgvType['service']) 
 		if (acceptsServiceOption(item, service)) continue;
 		const option = declaredOption(program, item.name);
 		if (!option || program.getOptionValueSource(option.attributeName()) !== 'cli') continue;
-		const allowed = item.service.map((name) => `--service ${name}`).join(' or ');
+		const allowed = item.service
+			.filter((name) => availableCliServices.includes(name))
+			.map((name) => `--service ${name}`)
+			.join(' or ');
 		console.error(`${flagName(item.name)} is unavailable with --service ${service}.${allowed ? ` Use ${allowed}.` : ' This option has no effect in this CLI version.'}`);
 		process.exit(1);
 	}
@@ -511,7 +514,7 @@ const rejectDevicePositionals = (program: Command) => {
 const diagnosticModifiers = 'with optional --debug, --nosess, --skipUpdate, --home <path>, --proxy <url> or --proxyAll.';
 export const checkStatusUsage = `Use --service crunchy --check-status or --service hidive --check-status ${diagnosticModifiers}`;
 export const checkAuthUsage = `Use --service crunchy --check-auth or --service hidive --check-auth ${diagnosticModifiers}`;
-export const updateUsage = `Use --update on its own or after --service <crunchy|hidive|adn> ${diagnosticModifiers}`;
+export const updateUsage = `Use --update on its own or after --service <crunchy|hidive> ${diagnosticModifiers}`;
 
 /** Validate raw diagnostic arguments before Commander can exit for help or version. */
 export function statusInvocation(argv: string[], flag: '--check-status' | '--check-auth' | '--update' = '--check-status'): 'none' | 'valid' | 'invalid' {
