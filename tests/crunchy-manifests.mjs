@@ -836,7 +836,7 @@ const deps = {
 			timeline.push({ kind: 'archive' });
 		}
 	},
-	'./modules/module.filename': { default: () => ['test'], __esModule: true },
+	'./modules/module.filename': { default: () => ['test'], episodeFileName: () => ({ base: 'test', media: 'test', track: () => 'test' }), __esModule: true },
 	'./modules/module.helper': {
 		default: {
 			exec: (binary, executable, command) => {

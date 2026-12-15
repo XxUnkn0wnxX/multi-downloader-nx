@@ -41,7 +41,7 @@ import {
 	EpisodeVersion
 } from './@types/crunchyTypes';
 import { ObjectInfo } from './@types/objectInfo';
-import parseFileName, { Variable } from './modules/module.filename';
+import parseFileName, { episodeFileName, Variable } from './modules/module.filename';
 import { CrunchyStreams, PlaybackData } from './@types/playbackData';
 import { downloaded } from './modules/module.downloadArchive';
 import parseSelect from './modules/module.parseSelect';
@@ -585,7 +585,12 @@ function usableMediaFile(file: string) {
 	}
 }
 
+function filenameCaptionTag(options: CrunchyDownloadOptions) {
+	return options.CC !== false && !options.nosubs && !options.skipsubs && options.hslang === 'none' && !options.dlsubs?.includes('none') ? options.ccTag : undefined;
+}
+
 type PlaybackRouting = {
+	output?: { id: string; ccTag?: string; dubs: CrunchyEpMeta['data']; names?: ReturnType<typeof episodeFileName> };
 	episode?: EpisodeVideo;
 	video: PlaybackAuth;
 	audio: PlaybackAuth;
@@ -3743,7 +3748,9 @@ export default class Crunchy implements ServiceClass {
 		}
 		const resolved = await this.resolveDownloadRouting(options, offlineUnavailable);
 		if (!resolved) return false;
-		const routing: PlaybackRouting = { ...resolved };
+		// Share one episode identity and the selected quality across video, audio and mixed-manifest passes.
+		const outputId = episode?.versions?.find((item) => item.original)?.guid || episode?.mediaId.split(':').pop() || data.e;
+		const routing: PlaybackRouting = { ...resolved, output: { id: outputId, ccTag: filenameCaptionTag(options), dubs: data.data } };
 		if (!routing.offline && !options.novids && !(options as CrunchyMuxOptions).keepAllVideos && options.hslang === 'none') {
 			const selected = new Map<string, VideoSource>();
 			if (!options.noaudio) {
@@ -4800,6 +4807,18 @@ export default class Crunchy implements ServiceClass {
 				]
 			: [];
 
+		const output = routing.output ?? { id: medias.data[0]?.mediaId.split(':').pop() || medias.e, ccTag: filenameCaptionTag(options), dubs: medias.data };
+		const names = () =>
+			(output.names ??= episodeFileName(options.fileName, variables, options.numbers, options.override, {
+				id: output.id,
+				dryRun: options.dryRun,
+				ccTag: output.ccTag
+			}));
+		const trackName = (language: langsData.LanguageItem, name = language.name) => {
+			const duplicate = output.dubs.filter((item) => item.lang?.name === name).length > 1;
+			return names().track(name, duplicate ? language.cr_locale || language.locale : undefined);
+		};
+
 		const files: EpisodeMedia[] = [];
 		const episode = routing.episode;
 		let subtitleUserAgent: string | undefined;
@@ -5808,7 +5827,7 @@ export default class Crunchy implements ServiceClass {
 							const owner = role === 'video' ? videoAuth : audioManifestOwner;
 							const single = { ...medias, data: [mMeta] };
 							const separateOptions = { ...options, novids: role === 'audio', noaudio: role === 'video', skipsubs: true, chapters: false, q: role === 'audio' ? 0 : options.q };
-							const separate = await this.downloadMediaList(single, separateOptions, undefined, undefined, { ...routing, video: owner, audio: owner });
+							const separate = await this.downloadMediaList(single, separateOptions, undefined, undefined, { ...routing, output, video: owner, audio: owner });
 							if (!separate || separate.error || !separate.data.some((item) => item.type === (role === 'video' ? 'Video' : 'Audio'))) return false;
 							files.push(...separate.data);
 							if (role === 'video') selectedDashFileName = separate.fileName;
@@ -5819,8 +5838,8 @@ export default class Crunchy implements ServiceClass {
 							guid: sourceGuid, format: 'HLS', family: 'Current', identity: hlsVideoIdentity(videoVariant), owner: playbackOwnerIdentity(videoAuth),
 							height: videoVariant.RESOLUTION?.height ?? 0, bandwidth: videoVariant.bandwidth
 						})) return undefined;
-						fileName = selectedDashFileName ?? parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-						const outFile = parseFileName(options.fileName + '.' + language.name, variables, options.numbers, options.override).join(path.sep);
+						fileName = selectedDashFileName ?? names().base;
+						const outFile = trackName(language);
 						tsFile = path.isAbsolute(outFile) ? outFile : path.join(this.cfg.dir.content, outFile);
 						if (!fs.existsSync(path.dirname(tsFile))) fs.mkdirSync(path.dirname(tsFile), { recursive: true });
 						for (const { track, playlist } of hlsPlaylists) {
@@ -6035,6 +6054,7 @@ export default class Crunchy implements ServiceClass {
 						}
 						if (videoCheck) console.info(`Selected video: ${formatVideoCandidate(videoCheck.selected)}\n\tVideo Server: ${chosenVideoSegments.server}`);
 						else if (globalPass?.kind !== 'audio') console.info(`Selected quality: \n\tVideo: ${chosenVideoSegments.resolutionText}\n\tVideo Server: ${chosenVideoSegments.server}`);
+						fileName = names().base;
 						if (options.dryRun) {
 							const video = needVideo ? chosenVideoSegments.segments : undefined;
 							const audio = needAudio ? chosenAudioSegments.segments : undefined;
@@ -6043,9 +6063,7 @@ export default class Crunchy implements ServiceClass {
 							break mediaSelection;
 						}
 						if (globalPass?.kind !== 'audio' && !options.novids) console.info('Stream URL:', chosenVideoSegments.segments[0].uri.split(',.urlset')[0]);
-						// TODO check filename
-						fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-						const outFile = parseFileName(options.fileName + '.' + (globalPass?.kind === 'video' ? globalPass.requestedName || lang.name : mMeta.lang?.name || lang.name), variables, options.numbers, options.override).join(path.sep);
+						const outFile = globalPass?.kind === 'video' ? trackName(lang, globalPass.requestedName || lang.name) : trackName(mMeta.lang ?? lang);
 						const tempFile = parseFileName(`temp-${currentVersion ? currentVersion.guid : currentMediaId}`, variables, options.numbers, options.override).join(
 							path.sep
 						);
@@ -6368,7 +6386,7 @@ export default class Crunchy implements ServiceClass {
 						}
 
 						if (selectedQuality && selPlUrl) {
-							variables.push(
+							if (needHlsVideo) variables.push(
 								{
 									name: 'height',
 									type: 'number',
@@ -6431,11 +6449,10 @@ export default class Crunchy implements ServiceClass {
 						return undefined;
 					}
 				}
-			} else if (options.novids && options.noaudio && !options.dryRun) {
-				fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 			}
 
 			if (offlineSignal?.aborted || (episode && dlFailed)) return undefined;
+			if (!dlFailed && (options.dryRun || (options.novids && options.noaudio))) fileName = names().base;
 			if (!options.dryRun && globalPass && !(await releaseGlobalSessions())) return undefined;
 			const sidecars: Sidecars = { mMeta, compiledChapters, chapterLanguage: vcurStream?.audio_lang, meta: pbData.meta, subtitleOwner: audioStream ? audioAuth : videoAuth };
 			if (mediaOrder !== medias.data && mediaIndex === 0) {
@@ -6468,8 +6485,8 @@ export default class Crunchy implements ServiceClass {
 
 			if (compiledChapters.length > 0) {
 				try {
-					fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-					const outFile = parseFileName(options.fileName + '.' + mMeta.lang?.name, variables, options.numbers, options.override).join(path.sep);
+					fileName ??= names().base;
+					const outFile = mMeta.lang ? trackName(mMeta.lang) : names().track(String(mMeta.lang));
 					tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 					const dirName = path.dirname(tsFile);
 					if (!fs.existsSync(dirName)) {

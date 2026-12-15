@@ -409,7 +409,9 @@ class hlsDownload {
 
 	private async saveCheckpoint(completed: number, bytes: number): Promise<void> {
 		const resume = `${this.data.outputFile}.resume`;
-		const temporary = `${resume}.${crypto.randomUUID()}.tmp`;
+		const suffix = `.${crypto.randomUUID()}.tmp`;
+		// Only shorten the staging file. Keep the same directory, exclusive creation and per-track .resume path.
+		const temporary = Buffer.byteLength(path.basename(resume) + suffix) <= 255 ? resume + suffix : path.join(path.dirname(resume), `.anidl${suffix}`);
 		try {
 			await fs.writeFile(temporary, JSON.stringify({ completed, total: this.data.parts.total, bytes, playlist: this.playlistIdentity }), {
 				flag: 'wx',
@@ -417,8 +419,9 @@ class hlsDownload {
 				flush: true
 			});
 			await fs.rename(temporary, resume);
-		} finally {
-			await fs.rm(temporary, { force: true }).catch(() => {});
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await fs.rm(temporary, { force: true }).catch(() => {});
+			throw error;
 		}
 	}
 

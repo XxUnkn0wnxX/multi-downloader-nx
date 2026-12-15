@@ -199,6 +199,14 @@ For each offline license, try the `www.crunchyroll.com` Widevine gateway over HT
 
 Crunchyroll and HIDIVE use a compatible `aria2c` from `bin-path.yml` or `PATH` for eligible media tracks. aria2c uses its own HTTP/1.1 client. Keep one backend per track and use the built-in downloader for byte ranges, HLS keys, local files and proxy-all traffic. `--partsize` sets the number of parallel segment downloads. `--threads` sets aria2c’s per-segment connection limit from 1 to 16 and defaults to 4. Stage aria2c batches beside the output. After a partial write, both backends restore the last committed byte count before retrying. A later run resumes the same rendition from that checkpoint. Choose overwrite to restart a track with an incompatible or older checkpoint. [CLI options](ARGUMENTS.md#--threads)
 
+### Long episode filenames
+
+Crunchyroll, HIDIVE and ADN check the final component of the [filename template](ARGUMENTS.md#--filename) after quality selection and before writing files. This applies to the default, saved settings and `--fileName`. AniDL budgets 255 UTF-8 bytes, including 48 bytes for track, subtitle and checkpoint suffixes and any extra space a longer caption tag needs. Folder names, the saved template and episode metadata stay unchanged.
+
+If the name exceeds that budget, AniDL first omits `${title}` and its separator. It keeps the episode number and the remaining template fields. If the remaining template omits the show or series name, omits the episode number or still needs too much space, AniDL uses the service, episode ID and available resolution. A warning shows the chosen name once per episode. Previews prefix it with `[Dry-Run]`.
+
+Keep existing ID-based transfer paths. When omitting a title, add the service and episode ID to intermediate media names so separate downloads can keep their own `.resume` files. Distinguish duplicate dub names by locale. Muxed files and external subtitles keep the display name, so include the season in the template when different seasons share episode numbers. If a checkpoint's temporary filename alone exceeds 255 bytes, use a short, unique name in the same folder for the atomic save. Preserve the saved checkpoint path, playlist validation and retry rules.
+
 ### Crunchyroll subtitle roles and subtitle-only output
 
 Fetch soft subtitles and captions from the URLs supplied by the selected playback or offline download session. Use the saved web profile's User-Agent for those file requests, with Firefox as the default. Subtitle GETs carry no account bearer token or cookie. The profile choice affects only the file request header.

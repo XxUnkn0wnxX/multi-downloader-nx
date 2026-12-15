@@ -1728,10 +1728,10 @@ const mediaDeps = {
 		}
 	},
 	'./modules/module.merger': { default: MergerFixture, __esModule: true },
-	'./modules/module.filename': {
-		default: (name, variables) => [name.replace('${height}', String(variables.find((item) => item.name === 'height')?.replaceWith))],
-		__esModule: true
-	},
+	'./modules/module.filename': compile('modules/module.filename.ts', {
+		'./log': { console: mediaLogger },
+		'./module.helper': compile('modules/module.helper.ts', { './log': { console: mediaLogger } })
+	}),
 	'./modules/module.helper': {
 		default: {
 			exec: (binary, executable, command) => {
@@ -2205,6 +2205,53 @@ function resetGlobal(overrides = {}) {
 		},
 		overrides
 	);
+}
+// An oversized title formerly failed when copying the first decrypted track. Keep the requested title in metadata.
+{
+	const fileName = '[${service}] ${showTitle} - ${episode} - ${title} [WEB-DL ${height}p]';
+	const episodeTitle = 'A long title with punctuation? '.repeat(10);
+	const data = { ...mediaData, episodeTitle, seriesTitle: 'Fixture show', episodeNumber: '11' };
+	const expected = '[CR] Fixture show - 11 [WEB-DL 1080p]';
+	for (const dryRun of [true, false]) {
+		resetGlobal();
+		const args = { ...mediaOptions, fileName, dryRun };
+		const dir = statusFixtureDir('episode-names-');
+		const copy = mediaDeps.fs.copyFileSync;
+		try {
+			mediaDeps.fs.copyFileSync = (from, to) => {
+				const source = path.join(dir, path.basename(from));
+				fs.writeFileSync(source, 'synthetic track');
+				fs.copyFileSync(source, path.join(dir, path.basename(to)));
+			};
+			assert.equal(await service.downloadEpisode(data, args), true);
+			if (dryRun) assert.deepEqual(fs.readdirSync(dir), []);
+			else for (const item of muxCalls[0].data) assert.equal(fs.readFileSync(path.join(dir, path.basename(item.path)), 'utf8'), 'synthetic track');
+		} finally {
+			mediaDeps.fs.copyFileSync = copy;
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+		assert.equal(data.episodeTitle, episodeTitle);
+		assert.equal(args.fileName, fileName);
+		assert.deepEqual(
+			mediaLogs.map(([line]) => String(line)).filter((line) => line.includes('Filename too long')),
+			[`${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "${expected}".`]
+		);
+		if (dryRun) {
+			assert.equal(licenseCalls.length + downloads.length + decrypterCalls.length + fileWrites.size + muxCalls.length + archiveWrites.length, 0);
+		} else {
+			assert.deepEqual(
+				downloads.map(({ output }) => path.basename(output)),
+				['temp-JA.video.enc.m4s', 'temp-EN.audio.enc.m4s']
+			);
+			assert.equal(path.basename(muxCalls[0].options.output), expected);
+			assert.deepEqual(
+				Array.from(muxCalls[0].data, (item) => path.basename(item.path)),
+				[expected + '.CR-JA.English.video.m4s', expected + '.CR-JA.English.audio.m4s']
+			);
+			assert.equal(archiveWrites.length, 1);
+		}
+	}
+	resetGlobal();
 }
 // Standalone episode and movie IDs reach the same download pipeline from the bearer catalog.
 {
@@ -2943,7 +2990,10 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 						ok: true,
 						res: Response.json({
 							token: own('token-' + audioId + '-audio'),
-							url: 'https://example.test/' + audioId + '/master.m3u8?audio',
+							url:
+								independentAudio === 'DASH'
+									? `https://example.test/v2/manifest/${audioId}/static/majin/${audioId}/clean/cenc/dash/manifest.mpd?sig=opaque`
+									: 'https://example.test/' + audioId + '/master.m3u8?audio',
 							hardSubs: {},
 							audioLocale: mediaLocale(audioId)
 						})
@@ -3001,6 +3051,60 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 			}
 		};
 		const hlsNotices = () => mediaLogs.filter(([line]) => String(line).includes('audio is embedded.'));
+		for (const dryRun of [true, false]) {
+			const flags = {
+				novids: true,
+				skipmux: true,
+				fileName: '${showTitle} - ${episode} - ${title} [${height}p]',
+				override: [`title='${'日'.repeat(90)}'`],
+				nosubs: true,
+				dlsubs: ['none']
+			};
+			const audioOnly = await runHlsDubs({ order: ['eng'], dryRun, flags, layouts: { EN: 'both' } });
+			assert.equal(audioOnly.result, true, JSON.stringify(audioOnly.logs.slice(-8)));
+			assert.deepEqual(
+				audioOnly.logs.filter((line) => line.includes('Filename too long')),
+				[`${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "Test - 1 [0p]".`]
+			);
+			if (!dryRun) assert(path.basename(downloads[0].output).startsWith('Test - 1 [0p].CR-JA.English.audio.'));
+		}
+		{
+			const fileName = 'x'.repeat(189);
+			const disabled = await runHlsDubs({ order: ['eng'], dryRun: false, flags: { fileName, CC: false, ccTag: 'x'.repeat(24) } });
+			assert.equal(disabled.result, true);
+			assert(!disabled.logs.some((line) => line.includes('Filename too long')));
+			assert(path.basename(downloads[0].output).startsWith(fileName + '.English.'));
+		}
+		// Two selected locales can share a display name. Only shortened tracks gain a locale in this case.
+		{
+			const previous = languageItems[1].name;
+			try {
+				languageItems[1].name = languageItems[0].name;
+				const flags = { fileName: '${showTitle} - ${episode} - ${title}', override: [`title='${'x'.repeat(260)}'`], nosubs: true, dlsubs: ['none'] };
+				const result = await runHlsDubs({ dryRun: false, flags });
+				assert.equal(result.result, true, JSON.stringify(result.logs.slice(-8)));
+				assert.deepEqual(
+					downloads.map(({ output }) => path.basename(output)),
+					['Test - 1.CR-JA.English.en-US.video.ts', 'Test - 1.CR-JA.English.ja-JP.audio.ts']
+				);
+				const mixed = await runHlsDubs({
+					dryRun: false,
+					independentAudio: 'DASH',
+					useHls: (_id, play) => play === 1,
+					flags: { ...flags, keepAllVideos: true, astream: 'legacyAudio' }
+				});
+				assert.equal(mixed.result, true, JSON.stringify(mixed.logs.slice(-10)));
+				assert.deepEqual(
+					Array.from(
+						muxCalls[0].data.filter((track) => track.type === 'Audio'),
+						(track) => path.basename(track.path)
+					),
+					['Test - 1.CR-JA.English.en-US.audio.m4s', 'Test - 1.CR-JA.English.ja-JP.audio.m4s']
+				);
+			} finally {
+				languageItems[1].name = previous;
+			}
+		}
 		const childPlaylists = (requests) => requests.filter((item) => !item.endsWith('/master'));
 		const labels = { JA: 'Japanese (jpn)', EN: 'English (eng)', FR: 'French (fra)' };
 		for (const scenario of [
@@ -3199,7 +3303,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 				const result = await runHlsDubs({
 					dryRun,
 					settings: { nativeDownload: cancel ? InterruptibleDownload : nativeDownload },
-					flags: { fileName: name, partsize: 1, force, nosubs: true, dlsubs: ['none'] },
+					flags: { fileName: name, override: [`title='${'長'.repeat(90)}'`], partsize: 1, force, nosubs: true, dlsubs: ['none'] },
 					playlist(id, role, text) {
 						if (role !== 'high') return;
 						if (id === 'JA') text = text.replace('#EXTINF:2,', '#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="identity",URI="keys/synthetic"\n#EXTINF:2,');
@@ -3416,7 +3520,8 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 					assert.equal(waits.length + muxCalls.length + archiveWrites.length, 0);
 					assert.equal(hlsNotices().length, id === 'EN' ? 0 : 1);
 					assert.equal(fs.readFileSync(downloads.at(-1).output, 'utf8'), id + '1');
-					const name = 'resume-' + id;
+					// Keep a legacy fitting name and an oversized, title-bearing template under the same retry assertions.
+					const name = id === 'EN' ? 'resume-EN' : '${showTitle}-${episode} - ${title} [${height}p]';
 					assert.equal((await run(name, { stop: id })).result, false);
 					assert.equal(downloads.length, id === 'EN' ? 1 : 2);
 					assert.equal(hlsNotices().length, id === 'EN' ? 0 : 1);
@@ -3424,6 +3529,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 					assert.deepEqual(paths().slice(-10), Array(10).fill(id + '/high-2.ts'));
 					assert.equal(muxCalls.length + archiveWrites.length, 0);
 					const partial = downloads.at(-1).output;
+					assert(path.basename(partial).startsWith(id === 'EN' ? 'resume-EN.' : 'Test-1 [720p].CR-JA.'), path.basename(partial));
 					assert.equal(fs.readFileSync(partial, 'utf8'), id + '1');
 					const { completed: parts, bytes, total, playlist } = JSON.parse(fs.readFileSync(partial + '.resume', 'utf8'));
 					assert.deepEqual([parts, bytes, total], [1, 3, 2]);

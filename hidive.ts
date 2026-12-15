@@ -34,7 +34,7 @@ import Helper from './modules/module.helper';
 import { api } from './modules/module.api-urls';
 import * as reqModule from './modules/module.fetch';
 import { DownloadedMedia } from './@types/hidiveTypes';
-import parseFileName, { Variable } from './modules/module.filename';
+import parseFileName, { episodeFileName, Variable } from './modules/module.filename';
 import { downloaded } from './modules/module.downloadArchive';
 import parseSelect from './modules/module.parseSelect';
 import { AvailableFilenameVars } from './modules/module.args';
@@ -77,7 +77,7 @@ type HidiveApiResult = Awaited<ReturnType<reqModule.Req['getData']>> & { appKeyI
 type HidiveAuthType = 'refresh' | 'auth' | 'both' | 'other' | 'none';
 type RenewalScope = 'refresh' | 'recovery';
 type MediaSessions = { primary: Hidive; primaryOwner: HidiveClient; audio: Hidive; audioOwner: HidiveClient };
-type MediaPass = { role: 'video' | 'audio'; fileName?: string; skipSubtitles?: boolean };
+type MediaPass = { role: 'video' | 'audio'; names?: ReturnType<typeof episodeFileName>; skipSubtitles?: boolean };
 type HidiveClient = Readonly<{ userAgent?: string }>;
 type PlaybackEpisode = { episode: NewHidiveEpisode; inline?: Pick<NewHidivePlayback, 'dash' | 'hls'> };
 type PlaybackManifest = { dash: Format; body: string; v5: boolean; owner: HidiveClient; episode: NewHidiveEpisode };
@@ -2199,9 +2199,9 @@ export default class Hidive implements ServiceClass {
 			}
 		}
 		const media: DownloadedMedia[] = [];
-		let output: string | undefined;
+		let first: Awaited<ReturnType<Hidive['downloadMPD']>>;
 		for (const [index, source] of sources.entries()) {
-			const pass = index === 0 ? undefined : { role: 'audio' as const, fileName: output, skipSubtitles: true };
+			const pass = index === 0 ? undefined : { role: 'audio' as const, names: first?.names, skipSubtitles: true };
 			const result = await this.downloadMPD(
 				source.streams,
 				source.subtitles,
@@ -2220,9 +2220,10 @@ export default class Hidive implements ServiceClass {
 				console.error(`HIDIVE offline transfer failed for ${source.dub}. The unfinished acquisition was left pending.`);
 				return { isOk: false };
 			}
-			output ??= result.fileName;
+			first ??= result;
 			media.push(...result.data);
 		}
+		const output = first?.fileName;
 		if (!options.skipmux) {
 			if (!(await this.muxStreams(media, { ...options, output }, false))) return { isOk: false, reason: new Error('Muxing failed') };
 		} else console.info('Skipping mux');
@@ -2291,7 +2292,7 @@ export default class Hidive implements ServiceClass {
 			}
 			const second = await audioService.downloadMPD(audio.streams, audio.subtitles, { ...selected, jwtToken: audio.ticket }, options, audio.owner, {
 				role: 'audio',
-				fileName: result.fileName
+				names: result.names
 			});
 			if (!second || second.error) {
 				console.error('Failed to download audio media list');
@@ -2308,7 +2309,7 @@ export default class Hidive implements ServiceClass {
 			if (!(await this.muxStreams(media, { ...options, output: result.fileName }, false))) return { isOk: false, reason: new Error('Muxing failed') };
 		} else console.info('Skipping mux');
 		await recordArchivedEpisode(selected);
-		return { isOk: { ...result, data: media }, value: undefined };
+		return { isOk: { error: result.error, data: media, fileName: result.fileName }, value: undefined };
 	}
 
 	public async downloadMPD(
@@ -2446,6 +2447,13 @@ export default class Hidive implements ServiceClass {
 		const requestedSubs = (options.dlsubs ?? []) as string[];
 		const allSubs = requestedSubs.includes('all');
 		const wantsSubtitle = (locale: string) => allSubs || (!requestedSubs.includes('none') && requestedSubs.includes(locale));
+		const names =
+			pass?.names ??
+			episodeFileName(options.fileName, variables, options.numbers, options.override, {
+				id: selectedEpisode.id,
+				dryRun: options.dryRun
+			});
+		const fileName = names.base;
 		if (options.dryRun) {
 			if (videoEnabled) {
 				const first = chosenVideoSegments.segments[0];
@@ -2477,11 +2485,9 @@ export default class Hidive implements ServiceClass {
 				}
 				if (selectedVtt && !options.noASSConv && options.fontName) console.info('Selected subtitle font:', options.fontName);
 			}
-			return { dryRun: true, error: false, data: [], fileName: '' };
+			return { dryRun: true, error: false, data: [], fileName: '', names };
 		}
 		if (videoEnabled && !offline) console.info('Stream URL:', chosenVideoSegments.segments[0].map.uri.split('/init.mp4')[0]);
-
-		const fileName = pass?.fileName || parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 
 		const hasProtection = (track: PlaylistItem) => track.protected || track.pssh_wvd || track.pssh_prd;
 		const trackInit = (track: PlaylistItem) => (offline || cdm === 'widevine' ? track.pssh_wvd : track.pssh_prd);
@@ -2527,7 +2533,7 @@ export default class Hidive implements ServiceClass {
 		if (videoEnabled) {
 			//Download Video
 			logStreamParts('video', chosenVideoSegments.segments.length, options.partsize);
-			const tsFile = path.isAbsolute(fileName) ? fileName : path.join(this.cfg.dir.content, fileName);
+			const tsFile = path.isAbsolute(names.media) ? names.media : path.join(this.cfg.dir.content, names.media);
 			const tempFile = parseFileName(`temp-${selectedEpisode.id}`, variables, options.numbers, options.override).join(path.sep);
 			const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
 			const dirName = path.dirname(tsFile);
@@ -2629,9 +2635,7 @@ export default class Hidive implements ServiceClass {
 				logStreamParts('audio', chosenAudioSegments.segments.length, options.partsize);
 				const tempFile = parseFileName(`temp-${selectedEpisode.id}.${audioName}`, variables, options.numbers, options.override).join(path.sep);
 				const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
-				const outFile = pass?.fileName
-					? fileName + '.' + audioName
-					: parseFileName(options.fileName + '.' + audioName, variables, options.numbers, options.override).join(path.sep);
+				const outFile = pass?.names ? names.media + '.' + audioName : names.track(audioName);
 				const tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 				const dirName = path.dirname(tsFile);
 				if (!fs.existsSync(dirName)) {
@@ -2795,6 +2799,7 @@ export default class Hidive implements ServiceClass {
 		return {
 			error: dlFailed,
 			data: files,
+			names,
 			fileName: fileName ? (path.isAbsolute(fileName) ? fileName : path.join(this.cfg.dir.content, fileName)) || './unknown' : './unknown'
 		};
 	}

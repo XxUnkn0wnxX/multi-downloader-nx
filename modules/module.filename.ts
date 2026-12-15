@@ -17,15 +17,55 @@ export type Variable<T extends string = AvailableFilenameVars> = (
 	sanitize?: boolean;
 };
 
-const parseFileName = (input: string, variables: Variable[], numbers: number, override: string[]): string[] => {
+const parseFileName = (input: string, variables: Variable[], numbers: number, override: string[]): string[] => render(input, parseOverride(variables, override), numbers);
+
+type EpisodeName = { id: string | number; dryRun?: boolean; ccTag?: string };
+
+export const episodeFileName = (input: string, variables: Variable[], numbers: number, override: string[], { id, dryRun, ccTag }: EpisodeName) => {
+	const values = parseOverride(variables, override);
+	const base = render(input, values, numbers).join(path.sep);
+	// Cover the longest language, track, saved checkpoint or subtitle suffix, including custom CC labels.
+	const budget = 255 - 48 - Math.max(0, Buffer.byteLength(ccTag ?? '') - 2);
+	const fits = (name: string) => Buffer.byteLength(name) <= budget;
+	const leaf = path.basename(base);
+	if (fits(leaf)) {
+		// Preserve legacy checkpoint paths. A trailing dot or space is only cleaned when it ends the complete name.
+		return { base, media: base, track: (language: string) => render(input + '.' + language, values, numbers).join(path.sep) };
+	}
+
+	// Only edit the last template component. Never remove matching text from metadata or a parent directory.
+	const template = path.basename(input);
+	const withoutTitle = template
+		.replace(/\[\${title}\]|\(\${title}\)/g, '${title}')
+		.replace(/^\${title}[\s._–—-]*/, '')
+		.replace(/[\s._–—-]*\${title}/g, '');
+	const service = variables.find((item) => item.name === 'service')?.replaceWith;
+	const episodeID = Helper.cleanupFilename(String(id));
+	const directory = base.slice(0, -leaf.length);
+	const retains = (key: string) => input.includes('${' + key + '}') && String(values.find((item) => item.name === key)?.replaceWith ?? '').trim().length > 0;
+	const identified = retains('episode') && (retains('showTitle') || retains('seriesTitle'));
+	let name = withoutTitle !== template && identified ? render(withoutTitle, values, numbers)[0] : '';
+	// Direct transfers and their .resume files need distinct names even when two titles collapse to the same display name.
+	let media = `${name}.${service}-${episodeID}`;
+	if (!name || !fits(media)) {
+		const height = values.find((item) => item.name === 'height')?.replaceWith;
+		const quality = height ? ` [${template.includes('WEB-DL') ? 'WEB-DL ' : ''}${height}p]` : '';
+		name = media = `[${service}] ${episodeID}${quality}`;
+	}
+	if (!fits(name)) throw new Error('The episode ID and filename suffixes exceed the filesystem limit. Check the CC tag.');
+	console.warn(`${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "${name}".`);
+	media = directory + media;
+	return { base: directory + name, media, track: (language: string, locale?: string) => media + '.' + language + (locale ? '.' + locale : '') };
+};
+
+const render = (input: string, values: Variable<string>[], numbers: number): string[] => {
 	const varRegex = /\${[A-Za-z1-9]+}/g;
 	const vars = input.match(varRegex);
-	const overridenVars = parseOverride(variables, override);
 	if (!vars) return [input];
 	for (let i = 0; i < vars.length; i++) {
 		const type = vars[i];
 		const varName = type.slice(2, -1);
-		let use = overridenVars.find((a) => a.name === varName);
+		let use = values.find((a) => a.name === varName);
 		if (use === undefined && type === '${height}') {
 			use = { type: 'number', replaceWith: 0 } as Variable<string>;
 		}
@@ -39,15 +79,14 @@ const parseFileName = (input: string, variables: Variable[], numbers: number, ov
 			const replaceStr = len < numbers ? '0'.repeat(numbers - len) + use.replaceWith : use.replaceWith + '';
 			input = input.replace(type, replaceStr);
 		} else {
-			if (use.sanitize) use.replaceWith = Helper.cleanupFilename(use.replaceWith);
-			input = input.replace(type, use.replaceWith);
+			input = input.replace(type, use.sanitize ? Helper.cleanupFilename(use.replaceWith) : use.replaceWith);
 		}
 	}
 	return input.split(path.sep).map((a) => Helper.cleanupFilename(a));
 };
 
 const parseOverride = (variables: Variable[], override: string[]): Variable<string>[] => {
-	const vars: Variable<string>[] = variables;
+	const vars: Variable<string>[] = variables.map((variable) => ({ ...variable }));
 	override.forEach((item) => {
 		const index = item.indexOf('=');
 		if (index === -1) return logError(item, 'invalid');
@@ -72,7 +111,7 @@ const parseOverride = (variables: Variable[], override: string[]): Variable<stri
 		}
 	});
 
-	return variables;
+	return vars;
 };
 
 const logError = (override: string, reason: 'invalid' | 'wrongType') => {

@@ -830,9 +830,11 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'fileName',
 		group: 'fileName',
-		describe: `Set the filename template. Use \${variable_name} to insert variables.\nYou can also create folders by inserting a path seperator in the filename\nYou may use ${availableFilenameVars
+		describe: `Set the filename template. Insert variables with \${variable_name} and use path separators to create folders.\nAvailable variables include ${availableFilenameVars
 			.map((a) => `'${a}'`)
-			.join(', ')} as variables.`,
+			.join(
+				', '
+			)}.\nIf the filename is too long, AniDL first omits \${title} and its separator. If needed, it uses the service, episode ID and available resolution. The template and metadata stay unchanged.`,
 		docDescribe: true,
 		service: ['all'],
 		type: 'string',

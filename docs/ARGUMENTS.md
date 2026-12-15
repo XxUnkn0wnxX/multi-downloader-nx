@@ -266,9 +266,9 @@ Set the options given to ffmpeg
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--fileName ${fileName}` | `string` | `No` | `—` | `[${service}] ${showTitle} - S${season}E${episode} [${height}p]` | `global.fileName` |
 
-Set the filename template. Use ${variable_name} to insert variables.
-You can also create folders by inserting a path seperator in the filename
-You may use 'title', 'episode', 'showTitle', 'seriesTitle', 'season', 'width', 'height', 'service' as variables.
+Set the filename template. Insert variables with ${variable_name} and use path separators to create folders.
+Available variables include 'title', 'episode', 'showTitle', 'seriesTitle', 'season', 'width', 'height', 'service'.
+If the filename is too long, AniDL first omits ${title} and its separator. If needed, it uses the service, episode ID and available resolution. The template and metadata stay unchanged.
 #### `--numbers`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |

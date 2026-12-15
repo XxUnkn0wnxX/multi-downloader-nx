@@ -94,6 +94,14 @@ const downloadLog = compile(path.join(root, 'modules/module.download-log.ts'), (
 	throw new Error(`Unexpected download log import ${id}`);
 });
 
+// Dry runs may render a name in memory. Keep all output path, file and transfer traps active.
+const filenames = compile(path.join(root, 'modules/module.filename.ts'), (id) => {
+	if (id === './log') return { console: fakeConsole };
+	if (id === 'path') return path;
+	if (id === './module.helper') return requireTs(path.join(root, 'modules/module.helper.ts'), import.meta.url);
+	throw new Error(`Unexpected filename dependency ${id}`);
+});
+
 function fakeFs() {
 	return {
 		existsSync: () => false,
@@ -172,7 +180,11 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 			}
 		},
 		'./modules/module.fetch': { Req: class {} },
-		'./modules/module.filename': { default: () => sideEffect('path')(), __esModule: true },
+		'./modules/module.filename': {
+			...filenames,
+			__esModule: true,
+			episodeFileName: (...args) => (args.at(-1).dryRun ? filenames.episodeFileName(...args) : sideEffect('path')())
+		},
 		'./modules/module.downloadArchive': { downloaded: archive },
 		'./modules/module.parseSelect': { default: () => [], __esModule: true },
 		'./modules/module.transform-mpd': { parse: async () => mpd },
@@ -251,6 +263,7 @@ const hidiveManifest = {
 };
 
 const adnManifests = {
+	selected: { segments: [{ uri: 'part.ts' }] },
 	masterEmpty: { playlists: [] },
 	masterFra: {
 		playlists: [
@@ -266,7 +279,7 @@ const adnManifests = {
 	}
 };
 
-function loadAdn(allowOutputPath = false, archive = sideEffect('archive')) {
+function loadAdn(allowOutputPath = false, archive = sideEffect('archive'), overrides = {}) {
 	const stubs = {
 		'./package.json': { version: 'test' },
 		'./modules/module.account-display': accountDisplay,
@@ -298,10 +311,12 @@ function loadAdn(allowOutputPath = false, archive = sideEffect('archive')) {
 		},
 		'./modules/module.parseSelect': { default: () => [], __esModule: true },
 		'./modules/module.filename': {
-			default: () => {
-				effects.path++;
-				if (allowOutputPath) return ['normal-output'];
-				throw new Error('unexpected output path construction');
+			episodeFileName: (...args) => {
+				if (!args.at(-1).dryRun) {
+					effects.path++;
+					if (!allowOutputPath) throw new Error('unexpected output path construction');
+				}
+				return filenames.episodeFileName(...args);
 			},
 			__esModule: true
 		},
@@ -319,7 +334,8 @@ function loadAdn(allowOutputPath = false, archive = sideEffect('archive')) {
 		},
 		crypto: { constants: { RSA_PKCS1_PADDING: 1 }, publicEncrypt: () => Buffer.from('test') },
 		path,
-		fs: fakeFs()
+		fs: fakeFs(),
+		...overrides
 	};
 	const Constructor = compile(path.join(root, 'adn.ts'), (id) => {
 		if (Object.hasOwn(stubs, id)) return stubs[id];
@@ -939,7 +955,7 @@ try {
 					}
 				},
 				'./modules/module.helper': { __esModule: true, default: { exec: () => ({ isOk: true }) } },
-				'./modules/module.filename': { __esModule: true, default: (name) => [name] },
+				'./modules/module.filename': filenames,
 				fs: { ...fakeFs(), existsSync: () => true, unlinkSync() {}, copyFileSync() {} }
 			});
 			service.req = {
@@ -1053,7 +1069,7 @@ try {
 			const manifest = globalThis.structuredClone(hidiveManifest);
 			manifest.cdn.video[1].pssh_wvd = 'synthetic-init-data';
 			const service = loadHidive(manifest, true, {}, undefined, {
-				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.filename': filenames,
 				'./modules/cdm': {
 					canDecrypt: true,
 					cdm: 'widevine',
@@ -1261,7 +1277,7 @@ try {
 						}
 					}
 				},
-				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.filename': filenames,
 				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, renameSync() {} }
 			});
 			service.cfg.bin = { ffmpeg: 'fixture', mp4decrypt: 'fixture' };
@@ -1277,7 +1293,7 @@ try {
 			const written = [];
 			const service = loadHidive(hidiveManifest, false, {}, undefined, {
 				'./modules/module.langsData': langs,
-				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.filename': filenames,
 				'./modules/module.vtt2ass': { default: () => '[Script Info]', __esModule: true },
 				fs: { ...fakeFs(), existsSync: () => true, writeFileSync: (file, body) => written.push([file, body]) }
 			});
@@ -1439,7 +1455,7 @@ try {
 		}
 		const service = loadHidive(hidiveManifest, true, {}, undefined, {
 			'./modules/hls-download': { default: Downloader, __esModule: true },
-			'./modules/module.filename': { default: (name) => [name], __esModule: true },
+			'./modules/module.filename': filenames,
 			fs: { ...fakeFs(), existsSync: () => true, renameSync() {} }
 		});
 		service.cfg.bin = { ffmpeg: '/ffmpeg', mp4decrypt: '/decrypt' };
@@ -1510,7 +1526,7 @@ try {
 						}
 					}
 				},
-				'./modules/module.filename': { default: (name) => [name], __esModule: true },
+				'./modules/module.filename': filenames,
 				'./modules/module.langsData': { languages, dubLanguageCodes: ['fra'], subsFile: () => 'fixture.vtt' },
 				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, writeFileSync() {} }
 			});
@@ -1744,11 +1760,18 @@ try {
 						}
 					}
 				},
-				'./modules/module.filename': { __esModule: true, default: (name) => [name] },
+				'./modules/module.filename': filenames,
 				'./modules/module.langsData': { languages, subsFile: () => 'fixture.vtt' },
 				fs: { ...fakeFs(), existsSync: () => true, copyFileSync() {}, unlinkSync() {}, writeFileSync() {} }
 			});
-			service.constructor.prototype.muxStreams = async (files) => {
+			const oversized = !fault && vstream === 'web' && astream === 'api';
+			const expected = '[HD] Series - 1 [720p]';
+			service.constructor.prototype.muxStreams = async (files, options) => {
+				if (oversized) {
+					assert.equal(path.basename(options.output), expected);
+					assert.equal(path.basename(files[0].path), expected + '.HD-55.video.m4s');
+					assert.equal(path.basename(files[1].path), expected + '.HD-55.French.audio.m4s');
+				}
 				assert.deepEqual(
 					Array.from(files, (f) => f.type),
 					['Video', 'Audio', 'Subtitle']
@@ -1757,7 +1780,17 @@ try {
 				return true;
 			};
 			const options = hidiveOptions({ vstream, astream, dryRun, dubLang: ['fra'], dlsubs: ['fr'], noASSConv: true });
+			if (oversized) {
+				options.fileName = '[${service}] ${showTitle} - ${episode} - ${title} [${height}p]';
+				options.override = [`title='${'界'.repeat(100)}'`];
+			}
+			const firstLog = logs.length;
 			const result = vstream === 'web' ? await service.downloadEpisode(episode, options) : await service.downloadSingleEpisode(55, options);
+			if (oversized)
+				assert.deepEqual(
+					logs.slice(firstLog).filter(([, line]) => line.includes('Filename too long')),
+					[['warn', `${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "${expected}".`]]
+				);
 			assert.equal(!!result.isOk, !fault);
 			if (fault === 'missing slot') {
 				const [role, slot] = vstream === 'api' ? ['Audio', astream] : ['Video', vstream];
@@ -2056,7 +2089,7 @@ try {
 		assert.deepEqual(effects, { bin: 0, cdm: 0, download: 0, mux: 0, archive: 0, path: 0, files: 0 });
 	});
 
-	await test('ADN subtitle-only preview stops before filename and subtitle or chapter writes', async () => {
+	await test('ADN subtitle-only preview stops before output paths and subtitle or chapter writes', async () => {
 		const service = loadAdn();
 		const req = adnRequests();
 		service.req = req;
@@ -2069,6 +2102,49 @@ try {
 		);
 		assert.equal(effects.path, 0);
 		assert.equal(effects.files, 0);
+	});
+
+	await test('ADN uses one shortened name through two dubs, mux and archive, and only previews it in dry runs', async () => {
+		const expected = '[ADN] 91 [720p]';
+		for (const dryRun of [true, false]) {
+			const events = [];
+			const service = loadAdn(!dryRun, async () => events.push('archive'), {
+				'./modules/hls-download': {
+					__esModule: true,
+					default: class {
+						constructor({ output }) {
+							events.push(path.basename(output));
+						}
+						async download() {
+							return { ok: true };
+						}
+					}
+				},
+				fs: { ...fakeFs(), existsSync: () => true }
+			});
+			service.cfg.bin = { ffmpeg: 'fixture' };
+			const req = adnRequests();
+			service.req = { getData: (url, ...args) => (url.includes('.m3u8') ? textResponse('selected') : req.getData(url, ...args)) };
+			service.muxStreams = async (files, { output }) => {
+				assert.deepEqual(
+					Array.from(files, (file) => path.basename(file.path)),
+					events
+				);
+				events.push('mux ' + path.basename(output));
+				return true;
+			};
+			const data = adnVideo();
+			data.show.id = 8;
+			data.show.title = 'Long series name '.repeat(20);
+			const firstLog = logs.length;
+			const result = await service.getEpisode(data, adnOptions({ dryRun, dlVideoOnce: true, fileName: '${showTitle} - ${episode} - ${title}', skipsubs: true }));
+			assert(result.isOk);
+			assert.deepEqual(
+				logs.slice(firstLog).filter(([, line]) => line.includes('Filename too long')),
+				[['warn', `${dryRun ? '[Dry-Run] ' : ''}Filename too long. Using "${expected}".`]]
+			);
+			assert.deepEqual(events, dryRun ? [] : [expected + '.French.ts', expected + '.German.ts', 'mux ' + expected, 'archive']);
+		}
 	});
 
 	await test('ADN discovery failure cannot yield a successful preview', async () => {

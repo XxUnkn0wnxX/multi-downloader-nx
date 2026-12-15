@@ -21,7 +21,7 @@ import streamdl from './modules/hls-download';
 import { console } from './modules/log';
 import { downloaded } from './modules/module.downloadArchive';
 import parseSelect from './modules/module.parseSelect';
-import parseFileName, { Variable } from './modules/module.filename';
+import { episodeFileName, Variable } from './modules/module.filename';
 import { AvailableFilenameVars } from './modules/module.args';
 import Helper from './modules/module.helper';
 
@@ -502,8 +502,14 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 		if (!options.dryRun && !this.cfg.bin.ffmpeg) this.cfg.bin = await yamlCfg.loadBinCfg();
 
 		let mediaName = '...';
-		let fileName;
+		let fileName: string | undefined;
 		const variables: Variable[] = [];
+		let names: ReturnType<typeof episodeFileName> | undefined;
+		const outputNames = () =>
+			(names ??= episodeFileName(options.fileName, variables, options.numbers, options.override, {
+				id: data.id,
+				dryRun: options.dryRun
+			}));
 		if (data.show.title && data.shortNumber && data.title) {
 			mediaName = `${data.show.shortTitle ?? data.show.title} - ${data.shortNumber} - ${data.title}`;
 		}
@@ -766,14 +772,13 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 
 						console.info(`Selected quality: ${Object.keys(plSelectedList).find((a) => plSelectedList[a] === selPlUrl)} @ ${plSelectedServer}`);
 						console.info('Stream URL:', selPlUrl);
+						fileName = outputNames().base;
 						if (options.dryRun) {
 							previewSelected = true;
 							dlVideoOnce = true;
 							continue;
 						}
-						// TODO check filename
-						fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-						const outFile = parseFileName(options.fileName + '.' + audDub.name, variables, options.numbers, options.override).join(path.sep);
+						const outFile = outputNames().track(audDub.name);
 						console.info(`Output filename: ${outFile}`);
 						const chunkPage = await this.req.getData(selPlUrl);
 						if (!chunkPage.ok || !chunkPage.res) {
@@ -840,7 +845,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 				}
 			} else if (options.novids) {
 				console.info('Downloading skipped!');
-				if (!options.dryRun) fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
+				fileName = outputNames().base;
 			}
 			await this.sleep(options.waittime);
 		}
@@ -876,8 +881,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 
 			if (compiledChapters.length > 0) {
 				try {
-					fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-					const outFile = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
+					const outFile = outputNames().base;
 					const tsFile = path.isAbsolute(outFile as string) ? outFile : path.join(this.cfg.dir.content, outFile);
 					const dirName = path.dirname(tsFile);
 					if (!fs.existsSync(dirName)) {

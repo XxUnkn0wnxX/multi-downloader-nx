@@ -27,6 +27,7 @@ let failPartWrite = 0;
 let shortWrites = 0;
 let failRollback = false;
 let failUnlink = false;
+let fixedUUID;
 const fsWaits = [];
 const encrypted = new Map();
 
@@ -86,6 +87,7 @@ const { parseHlsTransferPlaylist } = compile('module.crunchy-manifests.ts', {
 const { default: Download } = compile(
 	'hls-download.ts',
 	{
+		crypto: { ...require('node:crypto'), randomUUID: () => fixedUUID ?? require('node:crypto').randomUUID() },
 		'fs/promises': {
 			...fileSystem,
 			async open(file, flags) {
@@ -533,6 +535,100 @@ try {
 	assert.equal((await download(shortened)).ok, false);
 	assert.equal(fs.readFileSync(shortened, 'utf8'), 'short');
 	assert.equal(jobs.length, started);
+	// Exercise the real filesystem at the filename boundary, including the atomic staging file.
+	const logger = { console: { warn: (line) => logs.push(line) } };
+	const { episodeFileName } = compile('module.filename.ts', {
+		'./log': logger,
+		'./module.helper': compile('module.helper.ts', { './log': logger })
+	});
+	const { languages, subsFile } = compile('module.langsData.ts', {});
+	const variables = [
+		{ name: 'service', type: 'string', replaceWith: 'CR' },
+		{ name: 'title', type: 'string', replaceWith: '日'.repeat(90), sanitize: true },
+		{ name: 'showTitle', type: 'string', replaceWith: 'Series', sanitize: true },
+		{ name: 'season', type: 'number', replaceWith: 2 },
+		{ name: 'episode', type: 'number', replaceWith: 11 },
+		{ name: 'height', type: 'number', replaceWith: 1080 }
+	];
+	const names = (template, id = 'EP1', override = [], ccTag = 'CC') => episodeFileName(template, variables, 2, override, { id, ccTag });
+	const normal = '[${service}] ${showTitle} - S${season}E${episode} [${height}p]';
+	const template = '[${service}] ${showTitle} - S${season}E${episode} - ${title} [WEB-DL ${height}p]';
+	const folder = path.join(work, 'folder-'.repeat(9));
+	const before = logs.length;
+	assert.equal(names(normal).base, '[CR] Series - S02E11 [1080p]');
+	assert.equal(names('日'.repeat(69)).base, '日'.repeat(69));
+	assert.equal(names(path.join(folder, 'x'.repeat(207))).base, path.join(folder, 'x'.repeat(207)));
+	assert.equal(logs.length, before);
+	assert.equal(names('日'.repeat(69) + 'x').base, '[CR] EP1 [1080p]');
+	assert.equal(names(template, 'EP2', [`showTitle='${'x'.repeat(220)}'`]).base, '[CR] EP2 [WEB-DL 1080p]');
+	assert.equal(names('${title}', 'EP3').base, '[CR] EP3 [1080p]');
+	assert.equal(names('${episode} - ${title}', 'EP3').base, '[CR] EP3 [1080p]');
+	assert.equal(names(template, 'EP4', ["showTitle=''"]).base, '[CR] EP4 [WEB-DL 1080p]');
+	assert.equal(names(path.join('${showTitle}', '${episode} - ${title}')).base, path.join('Series', '11'));
+	assert.equal(names(path.join(folder, template)).base, path.join(folder, '[CR] Series - S02E11 [WEB-DL 1080p]'));
+	assert.equal(names('${title} - ${showTitle} - ${episode}').base, 'Series - 11');
+	assert.equal(names('${showTitle}.${episode}.[${title}]').base, 'Series.11');
+	assert.equal(names(template, 'EP1', ["title='Short?'"]).base, '[CR] Series - S02E11 - Short？ [WEB-DL 1080p]');
+	assert.equal(variables[1].replaceWith, '日'.repeat(90));
+	const boundary = names('a'.repeat(207)).base;
+	for (const lang of languages) {
+		for (const suffix of [`.${lang.name}.audio.m4s.resume`, `.${lang.name}.${lang.cr_locale}.audio.enc.m4s`, subsFile('', '98', lang, true, 'CC', true)]) {
+			assert(Buffer.byteLength(boundary + suffix) <= 255, suffix);
+		}
+	}
+	assert.equal(names(boundary, 'EP1', [], 'Captions').base, '[CR] EP1 [1080p]');
+	const first = names(template, 'EP1');
+	const second = names(template, 'EP2');
+	assert.equal(first.base, second.base);
+	assert.notEqual(first.media, second.media);
+	assert.notEqual(first.track('Spanish', 'es-LA'), first.track('Spanish', 'es-419'));
+	assert.equal(names(normal).track('Spanish', 'es-LA'), names(normal).base + '.Spanish');
+	const outputs = [
+		first.media + '.English.video.ts',
+		first.media + '.Japanese.audio.m4s',
+		second.media + '.English.video.ts',
+		names(template, 'EP3', ["showTitle='Another'"]).media + '.English.video.ts'
+	];
+	const saved = outputs.map((file) => path.join(work, file));
+	proxyAll = false;
+	failOn = '/4';
+	for (const file of saved) {
+		assert.equal((await download(file)).ok, false);
+		assert.equal(receipt(file).completed, 4);
+	}
+	const pending = saved.map((file) => fs.readFileSync(file + '.resume'));
+	failOn = undefined;
+	for (const [index, file] of saved.entries()) {
+		const previous = jobs.length;
+		assert.equal((await download(file)).ok, true);
+		assert.equal(jobs.length, previous + 1);
+		assert.deepEqual(jobs.at(-1).urls, [uri(4)]);
+		assert.equal(fs.existsSync(file + '.resume'), false);
+		for (let next = index + 1; next < saved.length; next++) {
+			assert.deepEqual(fs.readFileSync(saved[next] + '.resume'), pending[next]);
+			assert.equal(fs.readFileSync(saved[next], 'utf8'), 'init|0|1|2|3|');
+		}
+	}
+	// A checkpoint in the original format remains usable. No temp file owned by another write can be replaced or removed.
+	const prior = path.join(work, 'Series - 11..English.video.ts');
+	assert.equal(names('${showTitle} - ${episode} ').track('English'), 'Series - 11 .English');
+	fs.writeFileSync(prior, 'init|0|1|2|3|');
+	fs.writeFileSync(prior + '.resume', JSON.stringify({ ...checkpoint, playlist: identity }));
+	assert.equal((await download(path.join(work, names('${showTitle} - ${episode}.').track('English') + '.video.ts'))).ok, true);
+	assert.deepEqual(jobs.at(-1).urls, [uri(4)]);
+	const longTrack = path.join(work, boundary + '.English.video.m4s');
+	fixedUUID = '00000000-0000-4000-8000-000000000001';
+	const occupied = path.join(work, '.anidl.' + fixedUUID + '.tmp');
+	fs.writeFileSync(occupied, 'other write');
+	assert.equal((await download(longTrack)).ok, false);
+	assert.equal(fs.readFileSync(occupied, 'utf8'), 'other write');
+	fixedUUID = undefined;
+	assert.equal((await download(longTrack)).ok, true);
+	assert.equal(fs.readFileSync(longTrack, 'utf8'), 'init|0|1|2|3|4|');
+	assert.deepEqual(
+		fs.readdirSync(work).filter((name) => name.startsWith('.anidl.') && name.endsWith('.tmp')),
+		[path.basename(occupied)]
+	);
 	output.log('aria2c selection, ordering, concurrency, resume and native fallback passed');
 } finally {
 	fs.rmSync(work, { recursive: true, force: true });
