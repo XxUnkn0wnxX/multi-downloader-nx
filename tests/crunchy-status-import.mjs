@@ -342,7 +342,7 @@ await run(['--service', 'crunchy', '-e', 'FIXTURE01'], {
 for (const [args, defaults, page] of [
 	[['--service', 'crunchy', '-e', 'FIXTURE01', '--help'], 'crunchyroll:\n  qall: [fixture-invalid]\n  offline-lic:\n', /Usage:[\s\S]*--qall/],
 	[['--service', 'hidive', '--checklangs', '-e', '123456789', '--help'], 'global:\n  offline-lic:\n', /Usage:[\s\S]*--checklangs/],
-	[['--service', 'crunchy', '--help', '-s', 'FIXTURE01', '--all'], 'global:\n  threads: 20\n  q: 7\n', /Usage:[\s\S]*default: 7/],
+	[['--service', 'crunchy', '--help', '-s', 'FIXTURE01', '--all'], 'global:\n  threads: 20\n  q: 7\n', /Usage:[\s\S]*-q <value>[^\n]*(?:\n {4,}[^\n]*)*\(Config: 7\)/],
 	[['--service', 'crunchy', '--downloadArchive', '-h'], 'global:\n  qall: [fixture-invalid]\n  offline-lic: "bad"\n', /Usage:[\s\S]*--downloadArchive/]
 ]) {
 	await run(args, { exitCode: 0, page, defaults });

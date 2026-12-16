@@ -119,7 +119,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'search-type',
 		describe: 'Search by type',
-		sharedHelp: 'Filter HIDIVE search (all, series, video, playlist or live_event). Defaults to all.',
+		sharedHelp: 'Filter HIDIVE search (all, series, video, playlist or live_event).',
 		docDescribe: 'Search only the selected Crunchyroll category. Set the default in the crunchyroll block of the CLI config.',
 		group: 'search',
 		service: ['crunchy', 'hidive'],
@@ -277,8 +277,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		docType: 'boolean or language list',
 		describe:
-			'Scan all Crunchyroll languages and show all video qualities (slower; may cause rate limits). Optional comma- or space-separated tags add video languages to selected dubs: ' +
-			crunchyDubLanguageCodes.join(', '),
+			'Show all eligible video qualities. --qall alone scans all languages in streaming mode (slower, may trigger rate limits). To add video languages to the selected dubs, use the same codes as --dubLang, e.g. --qall jpn,deu or --qall jpn deu.',
 		docDescribe:
 			'With no language list, scan all languages and show every eligible Crunchyroll video quality in streaming mode. Optional Crunchyroll language tags (the same as the Crunchyroll `--dubLang` choices, separated by commas or spaces) limit the video catalogue to the episode’s selected dubs plus those tags. For example, `--dubLang eng,jpn --qall deu` compares English, Japanese and German video while retaining English and Japanese audio. Under `global:` or `crunchyroll:`, set `qall: false` (default), `qall: true` or a list such as `qall: [deu, jpn]`. Only Crunchyroll uses this preference; its provider setting overrides the global value. HIDIVE and ADN ignore it. A comma- or space-separated string of tags also works. A CLI flag replaces the saved scope; `--qall=false` disables it for one run. In the CLI, saved `qall` is applied and validated only for downloads, previews with selected episodes and archive replay, not searching, listing-only commands, `--checklangs` or standalone diagnostics. Previews and downloads use the same selection. Extra video sources never add audio, change subtitle choices or increase the dub count in timing results. Unavailable extra language tags are skipped with a notice. Experimental `--offline-lic` supports explicit language lists within its existing discovery and timing limits, but ignores bare `--qall` or configured `qall: true` with a notice. Offline HLS remains limited to one selected dub without extra video locales. Default pacing samples 700–1100 ms before each discovery request; an explicit discovery timer replaces it. Active discovery work is limited to 180 seconds, with an extra-time message on the existing status row after 90 seconds. Scanning additional languages sends more requests and may trigger rate limits affecting normal viewing. Quality numbers remain stable within the active catalogue; changing its language scope can change them.',
 		default: { default: false },
@@ -390,7 +389,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'vs',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE video sign-in (api, android, androidtv or web). Defaults to api.',
+		sharedHelp: 'Select the HIDIVE video sign-in (api, android, androidtv or web).',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
@@ -417,7 +416,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		group: 'dl',
 		alias: 'as',
 		service: ['crunchy', 'hidive'],
-		sharedHelp: 'Select the HIDIVE audio sign-in (api, android, androidtv or web). Defaults to api.',
+		sharedHelp: 'Select the HIDIVE audio sign-in (api, android, androidtv or web).',
 		serviceDocs: {
 			hidive: {
 				usage: '${type}',
@@ -1357,20 +1356,23 @@ export const groupedDefaultConflicts = (cfg: Record<string, unknown>) =>
 			.map(([, group]) => `${group}.${preferredConfigKey(option)}`)
 	);
 
-const configuredDefault = (option: TAppArg<boolean | number | string | unknown[]>, cfg: Record<string, unknown>, service?: string): unknown => {
+// Keep the source alongside the value for help, even if a saved setting matches the built-in default.
+export const resolveOptionDefault = (option: (typeof args)[number], cfg: Record<string, unknown>, service?: string) => {
 	const defaults = typeof option.default === 'object' && !Array.isArray(option.default) ? option.default : undefined;
-	if (!configCanSet(option)) return option.default;
+	if (!configCanSet(option)) return { value: option.default, fromConfig: false };
 	const provider = service ?? (option.providerConfig ? 'crunchy' : undefined);
 	const group = provider && configGroupName(provider);
 	if (group && provider && acceptsConfigOption(option, provider)) {
 		const nested = configuredGroupValue(cfg[group], option);
-		if (nested !== undefined) return normalizeLegacyStream(option.name, nested);
+		if (nested !== undefined) return { value: normalizeLegacyStream(option.name, nested), fromConfig: true };
 	}
 	const globalValue = applicableGlobalDefault(option, cfg, provider);
-	if (globalValue !== undefined) return globalValue;
-	if (option.providerConfig && provider === 'hidive') return option.serviceDocs?.hidive?.default;
-	return defaults?.default;
+	if (globalValue !== undefined) return { value: globalValue, fromConfig: true };
+	const value = option.providerConfig && provider === 'hidive' ? option.serviceDocs?.hidive?.default : defaults?.default;
+	return { value, fromConfig: false };
 };
+
+const configuredDefault = (option: (typeof args)[number], cfg: Record<string, unknown>, service?: string): unknown => resolveOptionDefault(option, cfg, service).value;
 
 export const normalizeLegacyStream = (name: string, value: unknown): unknown =>
 	['cstream', 'vstream', 'astream'].includes(name) && (value === 'chrome' || value === 'firefox') ? 'web' : value;

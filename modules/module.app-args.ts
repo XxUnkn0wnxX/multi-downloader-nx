@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { Command, Help } from 'commander';
-import { args, availableCliServices, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService } from './module.args';
+import { Command, Help, type Option } from 'commander';
+import { args, availableCliServices, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService, resolveOptionDefault } from './module.args';
 import { isWebBrowser, leadingCliService, WEB_BROWSER_INVALID, type WebBrowser } from './module.crunchy-cli-auth';
 import { LanguageItem } from './module.langsData';
 import { DownloadInfo } from '../@types/messageHandler';
@@ -675,17 +675,20 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');
 		const scoped = provider && provider !== 'all' ? a.serviceDocs?.[provider] : undefined;
+		const resolved = resolveOptionDefault(a, cfg, service);
 		return {
 			...a,
 			demandOption: !isGUI && a.demandOption,
 			group: groups[a.group],
-			default: configuredDefault(a, cfg, service),
+			default: resolved.value,
+			fromConfig: resolved.fromConfig,
 			choices: scoped?.choices ?? a.choices,
 			// A setting for another service can be present in the same YAML file.
 			transformer: !service || acceptsServiceOption(a, service) ? a.transformer : undefined
 		};
 	});
 
+	const helpMetadata = new Map<Option, (typeof data)[number]>();
 	for (const item of data) {
 		const option = program.createOption(
 			(item.alias
@@ -758,6 +761,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			return value;
 		});
 
+		helpMetadata.set(option, item);
 		program.addOption(option);
 	}
 
@@ -768,15 +772,22 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 		visibleOptions(command) {
 			const selected = command.opts().service as string | undefined;
 			return Help.prototype.visibleOptions.call(this, command).filter((option) => {
-				const metadata = args.find((item) => option.long === `--${item.name}` || (item.name.length === 1 && option.short === `-${item.name}`));
+				const metadata = helpMetadata.get(option);
 				return !metadata || optionAppliesToService(metadata, selected);
 			});
 		},
 		optionDescription(option) {
-			const full = Help.prototype.optionDescription.call(this, option);
-			if (program.opts().service === 'crunchy') return full;
-			const shared = args.find((item) => option.long === `--${item.name}`)?.sharedHelp;
-			return shared ? full.replace(option.description, () => shared) : full;
+			const selected = program.opts().service;
+			const item = helpMetadata.get(option);
+			const description = selected === 'crunchy' ? option.description : (item?.sharedHelp ?? option.description);
+			if (!selected || item?.default === undefined) return description;
+
+			// Use the setting before runtime transforms turn language codes into objects.
+			// Commander would also hide string and list defaults on boolean flags such as --qall.
+			const value = item.default;
+			const privateProxy = item.name === 'proxy' && value && (typeof value !== 'string' || !/^https?:\/\/[^/?#@\s]+\/?$/i.test(value));
+			const label = privateProxy ? 'configured' : (option.defaultValueDescription ?? JSON.stringify(value));
+			return `${description} (${item.fromConfig ? 'Config' : 'Default'}: ${label})`;
 		}
 	});
 

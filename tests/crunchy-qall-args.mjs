@@ -198,6 +198,7 @@ const {
 	configCanSet,
 	configGroupName,
 	configuredDefault,
+	resolveOptionDefault,
 	getDefault,
 	legacyConfigDestination,
 	groupedDefaultConflicts,
@@ -252,7 +253,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 		'modules/module.app-args.ts',
 		{
 			'node:fs': { existsSync: (file) => ['-cookies.txt', '--debug'].includes(file) },
-			'./module.args': { args, availableCliServices, groups, configuredDefault, normalizeLegacyStream, optionAppliesToService },
+			'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, normalizeLegacyStream, optionAppliesToService },
 			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 			'./log': { console: { ...output, error: (message) => errors.push(message) } },
 			'./module.langsData': languageData,
@@ -634,7 +635,7 @@ assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, {
 const parser = compile(
 	'modules/module.app-args.ts',
 	{
-		'./module.args': { args, availableCliServices, groups, configuredDefault, optionAppliesToService },
+		'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, optionAppliesToService },
 		'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 		'./log': { console: output },
 		'./module.langsData': languageData,
@@ -1216,6 +1217,7 @@ assert.throws(() => parse(['--checklangs'], {}, undefined, false, false, 'adn'),
 for (const count of ['0', '17', '1.5', 'invalid']) assert.throws(() => parse(['--threads', count]), /--threads requires an integer from 1 to 16/);
 assert.throws(() => parse(['--threads', '4'], {}, undefined, false, false, 'adn'), /--threads.*adn/i);
 function help(argv, config = {}) {
+	const auth = compile('modules/module.crunchy-cli-auth.ts');
 	const mockProcess = {
 		argv: ['node', 'aniDL', ...argv],
 		platform: 'darwin',
@@ -1226,8 +1228,8 @@ function help(argv, config = {}) {
 	const appArgs = compile(
 		'modules/module.app-args.ts',
 		{
-			'./module.args': { args, availableCliServices, groups, configuredDefault, optionAppliesToService },
-			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
+			'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, optionAppliesToService },
+			'./module.crunchy-cli-auth': auth,
 			'./log': { console: output },
 			'./module.langsData': languageData,
 			'../@types/enums': enums,
@@ -1238,7 +1240,7 @@ function help(argv, config = {}) {
 	);
 	let captured = '';
 	const command = appArgs
-		.getCommander(config, false)
+		.getCommander(config, false, false, auth.leadingCliService(argv))
 		.configureOutput({
 			writeOut: (s) => {
 				captured += s;
@@ -1281,11 +1283,16 @@ for (const [argv, cfg, crunchy] of [
 	if (!crunchy) assert(!text.includes('Crunchyroll CLI:'));
 }
 const generalHelp = help(['--help']);
+assert.doesNotMatch(generalHelp, /\((?:default|config):/i);
 const crunchyServiceHelp = help(['--service', 'crunchy', '--help']);
-assert.match(
-	crunchyServiceHelp.replace(/\s+/g, ' '),
-	/--qall .*Optional comma- or space-separated tags add video languages to selected dubs: eng, hin, zho, chi, deu, jpn(?:\s|$)/
-);
+const helpRow = (text, flag) =>
+	text
+		.replace(/\n {4,}/g, ' ')
+		.split('\n')
+		.find((line) => line.trimStart().startsWith(flag + ' '));
+const qallHelp = helpRow(crunchyServiceHelp, '--qall');
+assert.match(qallHelp, /all languages in streaming mode.*rate limits.*same codes as --dubLang.*--qall jpn,deu or --qall jpn deu.*\(Default: false\)$/);
+assert(!qallHelp.includes(qallOption.choices.join(', ')));
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--dubLang .*Crunchy Only: eng, hin, zho, chi, deu, jpn Separate language tags/);
 assert.deepEqual(Array.from(qallOption.choices), [...new Set(languages.filter((language) => language.cr_locale).map((language) => language.code))]);
 assert.deepEqual(Array.from(args.find((arg) => arg.name === 'dubLang').choices), languageData.dubLanguageCodes);
@@ -1298,7 +1305,38 @@ for (const name of ['defaultAudio', 'defaultSub']) {
 }
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
-assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /all, series, video, playlist or live_event.*Defaults to all/);
+assert.match(helpRow(hidiveServiceHelp, '--search-type'), /all, series, video, playlist or live_event.*\(Default: "all"\)$/);
+for (const flag of ['--vs,', '--as,']) assert.match(helpRow(hidiveServiceHelp, flag), /\(Default: "api"\)$/);
+assert.match(helpRow(crunchyServiceHelp, '--vs,'), /\(Default: "androidtv"\)$/);
+assert.match(helpRow(crunchyServiceHelp, '--as,'), /\(Default: "android"\)$/);
+for (const flag of ['--cs,', '--disctmr,', '--forceMuxer', '-f,']) assert.doesNotMatch(helpRow(crunchyServiceHelp, flag), /\((?:default|config):/i);
+const explicitDefaults = help(['--service', 'crunchy', '--help'], { global: { q: 0, qall: false, vstream: 'api', cstream: 'web', 'discovery-timmer': 0 } });
+assert.match(helpRow(explicitDefaults, '-q'), /\(Config: 0\)$/);
+assert.match(helpRow(explicitDefaults, '--qall'), /\(Config: false\)$/);
+assert.match(helpRow(explicitDefaults, '--vs,'), /\(Default: "androidtv"\)$/);
+assert.match(helpRow(explicitDefaults, '--cs,'), /\(Config: "web"\)$/);
+assert.match(helpRow(explicitDefaults, '--disctmr,'), /\(Config: 0\)$/);
+assert.match(helpRow(help(['--service', 'crunchy', '--help'], yamlConfig), '--qall'), /\(Config: false\)$/);
+const helpConfig = {
+	global: { q: 3, qall: ['jpn', 'deu'], vstream: 'web', astream: 'androidtv', 'search-type': 'series' },
+	crunchyroll: { q: 7, vs: 'android', qall: 'jpn' },
+	hidive: { as: 'android', defaultAudio: 'jpn', defaultSub: 'deu', proxy: 'https://fixture-user:fixture-password@proxy.invalid' }
+};
+const crHelp = help(['--service', 'crunchy', '--help'], helpConfig);
+const hdHelp = help(['--service', 'hidive', '--help'], helpConfig);
+assert.match(helpRow(crHelp, '-q'), /\(Config: 7\)$/);
+assert.match(helpRow(hdHelp, '-q'), /\(Config: 3\)$/);
+assert.match(helpRow(crHelp, '--qall'), /\(Config: "jpn"\)$/);
+assert.match(helpRow(help(['--service=crunchy', '--help'], { global: helpConfig.global }), '--qall'), /\(Config: \["jpn","deu"\]\)$/);
+assert.match(helpRow(crHelp, '--vs,'), /\(Config: "android"\)$/);
+assert.match(helpRow(crHelp, '--as,'), /\(Config: "androidtv"\)$/);
+assert.match(helpRow(hdHelp, '--vs,'), /\(Config: "web"\)$/);
+assert.match(helpRow(hdHelp, '--as,'), /\(Config: "android"\)$/);
+assert.match(helpRow(hdHelp, '--search-type'), /\(Config: "series"\)$/);
+assert.doesNotMatch(hdHelp, /Defaults to (?:all|api)\.|fixture-user|fixture-password/);
+assert.match(helpRow(hdHelp, '--proxy'), /\(Config: configured\)$/);
+assert.match(helpRow(hdHelp, '--defaultAudio'), /\(Config: "jpn"\)$/);
+assert.match(helpRow(hdHelp, '--defaultSub'), /\(Config: "deu"\)$/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device api opens a window for the same API login as --auth/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /HIDIVE --auth prompts in the terminal/);
 assert.match(hidiveServiceHelp.replace(/\s+/g, ' '), /--device web for website sign-in/);
@@ -1347,8 +1385,12 @@ for (const text of [generalHelp, hidiveServiceHelp, adnServiceHelp]) {
 	assert(!helpFlags(text).has('--extid'));
 }
 for (const hint of ['--srz', '--allDubs', '--extid']) assert(helpFlags(crunchyServiceHelp).has(hint));
-const configuredHelp = help(['--help', '--service', 'crunchy'], { crunchyroll: { token: 'private-cookie', username: 'private-user', password: 'private-password' } });
-for (const value of ['private-cookie', 'private-user', 'private-password']) assert(!configuredHelp.includes(value));
+const privateConfig = { crunchyroll: { token: 'private-cookie' }, hidive: { username: 'private-user', password: 'private-password' } };
+const tokenHelp = help(['--service', 'crunchy', '--help'], privateConfig);
+const loginHelp = help(['--service', 'hidive', '--help'], privateConfig);
+assert.match(helpRow(tokenHelp, '--token'), /\(Config: configured\)$/);
+for (const flag of ['--username', '--password']) assert.match(helpRow(loginHelp, flag), /\(Config: configured\)$/);
+for (const value of ['private-cookie', 'private-user', 'private-password']) assert(!tokenHelp.includes(value) && !loginHelp.includes(value));
 output.log('ok - discovery timer, aliases, config precedence and service-aware help');
 
 const referencePath = path.join(root, 'docs/ARGUMENTS.md');
