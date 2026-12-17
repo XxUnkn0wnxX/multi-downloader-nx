@@ -154,6 +154,7 @@ export async function getKeysWVD(
 	const licReq = await (request ?? getReq()).getData(licenseServer, {
 		method: 'POST',
 		body: session.generateChallenge(),
+		traceHttp: true,
 		headers: authData
 	});
 
@@ -308,6 +309,7 @@ export async function getKeysPRD(
 	const licReq = await (request ?? getReq()).getData(licenseServer, {
 		method: 'POST',
 		body: session,
+		traceHttp: true,
 		headers: authData
 	});
 

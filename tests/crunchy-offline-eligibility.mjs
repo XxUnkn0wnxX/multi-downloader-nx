@@ -197,6 +197,7 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	let closeFailure = false;
 	service.refreshPlaybackOwner = async () => true;
 	service.req = {
+		argv: { dryRun: true },
 		async getData(url, options) {
 			requests.push({ url, method: options.method, authorization: options.headers.Authorization, requireHttp2: options.requireHttp2 });
 			if (options.method === 'DELETE') return { ok: !closeFailure, res: new Response(null, { status: closeFailure ? 503 : 204 }) };
@@ -222,9 +223,12 @@ assert.equal(calls.length, before, 'unsupported routes do not query entitlement'
 	assert.equal(requests.filter((item) => item.method === 'DELETE').length, 1, 'a lease is closed at most once');
 	assert.equal(requests[1].url, 'https://www.example.test/playback/v1/token/synthetic-content/synthetic-lease-token');
 	assert.equal(requests[1].requireHttp2, true);
-	assert(debugMessages.some((message) => message.includes('synthetic-content 1080p offline session cleanup: HTTP 204')));
+	assert(debugMessages.some((message) => message === `[Dry-Run] Offline acquisition GET ${requests[0].url}`));
+	assert.equal(debugMessages.filter((message) => message === '[Dry-Run] synthetic-content 1080p offline session cleanup: DELETE').length, 1);
+	assert(debugMessages.some((message) => message.startsWith('[Dry-Run] synthetic-content 1080p offline session cleanup: HTTP 204')));
 	assert(debugMessages.every((message) => !message.includes('synthetic-lease-token') && !message.includes('synthetic-phone-token')));
 	service.debug = false;
+	service.req.argv.dryRun = false;
 	response = { token: 'synthetic-hls-token', url: 'https://www.example.test/manifest/download/synthetic.m3u8?sig=synthetic' };
 	const hlsLease = await eligible.acquire('synthetic-content', 720);
 	assert.equal(hlsLease.manifestUrl, response.url);

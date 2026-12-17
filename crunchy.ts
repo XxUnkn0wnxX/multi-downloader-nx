@@ -2117,7 +2117,9 @@ export default class Crunchy implements ServiceClass {
 		const url = new URL(`/playback/v2/${encodeURIComponent(contentId)}/android/phone/download`, domain.cr_www);
 		url.searchParams.set('resolution', String(resolution));
 		const debug = this.debug || this.req.argv?.debug;
-		if (debug) console.debug(`[DEBUG] Offline acquisition GET ${url}`);
+		const dryRun = this.req.argv?.dryRun;
+		const acquisitionLabel = `${dryRun ? '[Dry-Run]' : '[DEBUG]'} Offline acquisition`;
+		if (debug) console.debug(`${acquisitionLabel} GET ${url}`);
 		const lease = await boundedRequest(
 			async (requestSignal) => {
 				const result = await this.req.getData(url.toString(), {
@@ -2128,7 +2130,7 @@ export default class Crunchy implements ServiceClass {
 					onResponse: (response) => {
 						if (debug) {
 							console.debug(
-								`[DEBUG] Offline acquisition HTTP ${response.status} ${response.statusText}, ` +
+								`${acquisitionLabel} HTTP ${response.status} ${response.statusText}, ` +
 									`Content-Type: ${response.headers.get('content-type') ?? 'absent'}, Retry-After: ${response.headers.get('retry-after') ?? 'absent'}`
 							);
 						}
@@ -2136,7 +2138,7 @@ export default class Crunchy implements ServiceClass {
 					}
 				});
 				if (!result.ok || !result.res) {
-					if (debug && result.error) console.debug(`[DEBUG] Offline acquisition transport: ${result.error.name}: ${result.error.message}`);
+					if (debug && result.error) console.debug(`${acquisitionLabel} transport: ${result.error.name}: ${result.error.message}`);
 					const response = result.res ?? result.error?.res;
 					throw new OfflineAcquisitionError(response?.status, await playbackCredentialsRejected(response, debug));
 				}
@@ -2150,30 +2152,30 @@ export default class Crunchy implements ServiceClass {
 					throw new OfflineAcquisitionError(undefined, false, 'Offline acquisition returned an unknown session');
 				const token = stream.token;
 				let closure: Promise<boolean> | undefined;
+				const cleanupLabel = `${dryRun ? '[Dry-Run] ' : ''}${contentId} ${resolution}p offline session cleanup`;
 				const close = () =>
 					(closure ??= (async () => {
 						try {
 							if (owner.session.account_id !== accountId || owner.session.device_id !== deviceId) return false;
 							if (!(await this.refreshPlaybackOwner(owner)) || owner.session.account_id !== accountId || owner.session.device_id !== deviceId) return false;
-							if (debug) console.debug(`${contentId} ${resolution}p offline session cleanup: DELETE`);
+							if (debug) console.debug(`${cleanupLabel}: DELETE`);
 							const closed = await boundedRequest((cleanupSignal) =>
 								this.req.getData(this.playbackTokenURL(owner, encodeURIComponent(contentId), token), {
 									...this.playbackHeaders(owner),
 									signal: cleanupSignal,
 									method: 'DELETE',
+									debugMethodAndHeaders: true,
 									requireHttp2: true,
 									quietErrors: true
 								})
 							);
 							if (debug) {
 								const response = closed.res ?? closed.error?.res;
-								console.debug(
-									`${contentId} ${resolution}p offline session cleanup: ${response ? `HTTP ${response.status} ${response.statusText}` : (closed.error?.name ?? 'no response')}`
-								);
+								console.debug(`${cleanupLabel}: ${response ? `HTTP ${response.status} ${response.statusText}` : (closed.error?.name ?? 'no response')}`);
 							}
 							return closed.ok && (closed.res?.status === 200 || closed.res?.status === 204);
 						} catch (error) {
-							if (debug) console.debug(`${contentId} ${resolution}p offline session cleanup: ${String(error)}`);
+							if (debug) console.debug(`${cleanupLabel}: ${String(error)}`);
 							return false;
 						}
 					})());
@@ -3996,6 +3998,7 @@ export default class Crunchy implements ServiceClass {
 								}
 								const response = await this.req.getData(this.playbackURL(route.video, source.guid), {
 									...this.playbackHeaders(route.video),
+									traceHttp: true,
 									signal,
 									onResponse: observePlayback,
 									...(options.queueRecovery ? { quietErrors: true, deferErrorBody: true } : {})
@@ -4020,7 +4023,13 @@ export default class Crunchy implements ServiceClass {
 									? async (source, signal) => {
 											const response = await this.req.getData(
 												`https://cr-play-service.prd.crunchyrollsvc.com/v3/${source.guid}/${CrunchyVideoPlayStreams[options.vstream]}/download`,
-												{ ...headers, signal, onResponse: observePlayback, ...(options.queueRecovery ? { quietErrors: true, deferErrorBody: true } : {}) }
+												{
+													...headers,
+													signal,
+													traceHttp: true,
+													onResponse: observePlayback,
+													...(options.queueRecovery ? { quietErrors: true, deferErrorBody: true } : {})
+												}
 											);
 											const status = response.res?.status ?? response.error?.res?.status;
 											if (!response.ok || !response.res) {
@@ -4050,6 +4059,7 @@ export default class Crunchy implements ServiceClass {
 								const response = await this.req.getData(this.playbackTokenURL(route.video, source.guid, token), {
 									...this.playbackHeaders(route.video),
 									signal,
+									debugMethodAndHeaders: true,
 									method: 'DELETE'
 								});
 								return response.ok && (response.res?.status === 200 || response.res?.status === 204);
@@ -5055,7 +5065,7 @@ export default class Crunchy implements ServiceClass {
 				if (!(await this.refreshPlaybackOwner(auth))) return false;
 				if (recoveryBudget) await acquisitionScheduler!.dispatch(true);
 				const url = this.playbackTokenURL(auth, currentVersion?.guid ?? currentMediaId, token);
-				const result = await boundedRequest((signal) => this.req.getData(url, { ...this.playbackHeaders(auth), signal, method: 'DELETE' }));
+				const result = await boundedRequest((signal) => this.req.getData(url, { ...this.playbackHeaders(auth), signal, method: 'DELETE', debugMethodAndHeaders: true }));
 				const closed = result.ok && (result.res?.status === 200 || result.res?.status === 204);
 				attemptedCloses.set(key, closed);
 				return closed;
@@ -5152,7 +5162,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			const fetchPlayback = async (url: string, track: 'video' | 'audio' = 'video'): Promise<{ ok: boolean; status?: number; authRejected?: boolean; transportError?: boolean; res?: { json: () => Promise<any> } }> => {
 				const auth = track === 'audio' ? audioAuth : videoAuth;
-				const headers = this.playbackHeaders(auth);
+				const headers = { ...this.playbackHeaders(auth), traceHttp: true };
 				if (!globalPass && !recoveryBudget) {
 					const response = await this.req.getData(url, { ...headers, onResponse: observePlayback });
 					return { ...response, status: response.res?.status ?? response.error?.res?.status, authRejected: !response.ok && await playbackCredentialsRejected(response.res) };
@@ -6119,7 +6129,7 @@ export default class Crunchy implements ServiceClass {
 										: await (cdm === 'widevine' ? getKeysWVD : getKeysPRD)(pssh, streamingLicense, headers, recordFailure, this.req);
 									const usable = keys.filter((key) => key?.kid && key.key);
 									if (usable.length) {
-										console.info(`${backend} ${track} license accepted.`);
+										console.info(`${backend} ${track} license accepted (${cdm}).`);
 										return usable;
 									}
 								} catch (error) {

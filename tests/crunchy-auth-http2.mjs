@@ -12,6 +12,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, URL } from 'node:url';
+import { format } from 'node:util';
 import vm from 'node:vm';
 import ts from 'typescript';
 
@@ -98,7 +99,7 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 	const stubs = {
 		'./module.cfg-loader': { loadCfg: () => ({ cli: {} }) },
 		'./module.app-args': { appArgv: () => argv },
-		'./log': { console: { ...output, debug: (message) => debugMessages.push(`[DEBUG] ${message}`) } }
+		'./log': { console: { ...output, debug: (message) => debugMessages.push(`[DEBUG] ${format(message)}`) } }
 	};
 	vm.runInThisContext(`(function(exports, module, require) { ${code}\n})`, { filename: 'module.fetch.ts' })(exports, module, (id) => stubs[id] ?? require(id));
 	const { Req } = module.exports;
@@ -314,6 +315,39 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		}
 		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
 		assert.equal(debugMessages.length, 0, 'the experimental trace requires both flags');
+		const playback = `https://localhost:${h2Port}/v3/fixture/video/play?queue=0`;
+		const cleanup = `https://localhost:${h2Port}/v1/token/fixture/temporary-token`;
+		const closeOptions = { method: 'DELETE', headers: { 'User-Agent': 'FixturePhone/1' }, redirect: 'manual', quietDebug: true, debugMethodAndHeaders: true };
+		for (const dryRun of [false, true]) {
+			argv.dryRun = dryRun;
+			argv.offlineLic = false;
+			const res = await traceReq.getData(playback, { quietDebug: true, traceHttp: true });
+			assert.equal(await res.res.text(), 'h2-ok');
+			assert.equal(debugMessages.length, 2);
+			assert(debugMessages[0].includes(`→ GET ${playback} `));
+			assert.match(debugMessages[1], /← HTTP 200.*\(\d+ ms\)/);
+			assert(debugMessages.every((line) => line.includes('[Dry-Run]') === dryRun));
+			debugMessages.length = 0;
+			for (const offlineLic of [false, true]) {
+				argv.offlineLic = offlineLic;
+				const closed = await traceReq.getData(cleanup, closeOptions);
+				assert.equal(await closed.res.text(), 'h2-ok');
+				const marker = debugMessages.findIndex((line) => line.includes('FETCH OPTIONS:'));
+				assert(marker >= 0);
+				assert.equal(debugMessages.length, offlineLic ? 4 : 2, 'one options dump plus the existing offline request and response');
+				assert.equal(debugMessages[marker].includes('[Dry-Run]'), dryRun);
+				assert.match(debugMessages[marker + 1], /method: 'DELETE'/);
+				assert.match(debugMessages[marker + 1], /FixturePhone\/1/);
+				assert.doesNotMatch(debugMessages[marker + 1], /redirect|signal/);
+				assert(!debugMessages.some((line) => line.includes('temporary-token')));
+				debugMessages.length = 0;
+			}
+		}
+		argv.debug = false;
+		const quiet = new Req();
+		await (await quiet.getData(cleanup, closeOptions)).res.text();
+		await (await quiet.getData(playback, { traceHttp: true })).res.text();
+		assert.equal(debugMessages.length, 0, 'request diagnostics require debug even in previews');
 		output.log('ok - strict HTTP/2 auth and HTTP/1.1 media transport, direct and CONNECT');
 	} finally {
 		for (const session of sessions) session.destroy();

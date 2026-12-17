@@ -566,7 +566,8 @@ const parseFixtureLicense = (body) => {
 	assert.equal(payload, 'fixture-license-response');
 	return [{ kid: 'fixture-kid', key: 'fixture-key' }];
 };
-const fixtureLicenseRequest = async (url, { method, body, headers }) => {
+const fixtureLicenseRequest = async (url, { method, body, headers, traceHttp }) => {
+	assert.equal(traceHttp, true, 'streaming license POSTs opt into full debug traces');
 	const backend = body.toString() === 'fixture-widevine-challenge' ? 'widevine' : 'playready';
 	assert.equal(body.toString(), `fixture-${backend}-challenge`);
 	assert.equal(method, 'POST');
@@ -608,9 +609,7 @@ const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture
 			'node-playready': { initPRD: () => ({ generateChallenge: () => 'fixture-playready-challenge', parseLicense: parseFixtureLicense }) },
 			'./module.fetch': {
 				Req: class {
-					async getData(url, { method, body, headers }) {
-						return fixtureLicenseRequest(url, { method, body, headers });
-					}
+					getData = fixtureLicenseRequest;
 				}
 			}
 		},
@@ -1145,14 +1144,19 @@ assert.deepEqual(skippedTransfers(plainPreview.logs), ['Total parts in video str
 assert(!plainPreview.requests.some(([target]) => target.includes('/sessions')));
 const chromeAudioPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/web\/chrome\/play\?queue=0$/.test(target));
 assert(chromeAudioPlay, 'DASH audio uses the selected Chrome web route');
+assert.equal(chromeAudioPlay[2].traceHttp, true);
+assert(!plainPreview.logs.some(([line]) => String(line).includes('license accepted')));
 assert.equal(chromeAudioPlay[2].headers.Authorization, 'Bearer synthetic-web-access-token');
 assert.equal(chromeAudioPlay[2].headers['User-Agent'], chromeUserAgent);
 const genericVideoPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=0$/.test(target));
 assert(genericVideoPlay, 'video playback keeps using the original generic fixture session');
+assert.equal(genericVideoPlay[2].traceHttp, true);
 assert.equal(genericVideoPlay[2].headers.Authorization, 'Bearer test');
 assertPublicManifestUserAgent(plainPreview, (target) => target.includes('/v2/manifest/ID0/static/'), undefined);
 const chromeAudioDelete = plainPreview.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));
 assert(chromeAudioDelete, 'the audio playback token is deleted through its owning Chrome session');
+assert.equal(chromeAudioDelete[2].debugMethodAndHeaders, true);
+assert.equal(chromeAudioDelete[2].traceHttp, undefined, 'cleanup does not opt into full URL traces');
 assert.equal(chromeAudioDelete[2].headers.Authorization, 'Bearer synthetic-web-access-token');
 assert.equal(chromeAudioDelete[2].headers['User-Agent'], chromeUserAgent);
 const chromeAudioManifest = plainPreview.requests.find(([target]) => target === 'https://audio.example.test/audio.mpd');
@@ -1961,12 +1965,14 @@ assert.deepEqual(playReadyMix.keyInputs, ['synthetic-playready-audio']);
 const playReadyLicense = playReadyMix.timeline.find(({ kind }) => kind === 'license');
 assert.equal(playReadyLicense?.backend, 'playready');
 assert.equal(playReadyLicense?.url, 'https://license.example.test/playready');
+assert(playReadyMix.logs.some(([line]) => line === 'Streaming audio license accepted (playready).'));
 assertMixedMuxHandoff(playReadyMix, 'audio-token', firefoxUserAgent);
 
 for (const testPlayReady of [false, true]) {
 	const rejected = await preview(1, false, false, 1, { ...hlsVideoDashAudioOptions, dryRun: false, testPlayReady, testLicenseStatus: 403 });
 	assert.equal(rejected.result, false);
 	assert.equal(rejected.timeline.filter(({ kind }) => kind === 'license').length, 1);
+	assert(!rejected.logs.some(([line]) => String(line).includes('license accepted')));
 	assert(!rejected.downloaderInputs.some(({ output }) => /\.audio\./.test(output)));
 	assert.equal(rejected.subtitleWrites.size, 0);
 	assert.equal(rejected.muxInputs.length, 0);

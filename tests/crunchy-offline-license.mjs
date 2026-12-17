@@ -182,6 +182,7 @@ assert.equal(ownedOffline[0], syntheticKey);
 assert.equal(ownedStreaming[0], syntheticKey);
 assert.deepEqual(ownedRequests.map(({ provider }) => provider).sort(), ['crunchy', 'hidive']);
 assert(ownedRequests.find(({ provider }) => provider === 'crunchy').options.requireHttp2);
+assert.equal(ownedRequests.find(({ provider }) => provider === 'hidive').options.traceHttp, true);
 assert(!events.some(({ kind }) => kind === 'request'), 'licenses use their owning provider requests');
 status = 403;
 assert.equal((await getKeysWVD(pssh, 'https://license.example.test/streaming', headers, recordFailure)).length, 0);

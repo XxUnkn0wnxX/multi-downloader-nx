@@ -49,8 +49,8 @@ function traceDestination(address: string): string {
 	return `${url.origin}${pathname}${resolution && /^\d{1,4}$/.test(resolution) ? `?resolution=${resolution}` : ''}${url.search ? ' [query values omitted]' : ''}`;
 }
 
-export function startHttpTrace(method: string, address: string, transport: string, options?: RequestInit, fullUrl = false): (result: string) => void {
-	const tag = `[HTTP #${++traceSequence}]`;
+export function startHttpTrace(method: string, address: string, transport: string, options?: RequestInit, fullUrl = false, dryRun = false): (result: string) => void {
+	const tag = `${dryRun ? '[Dry-Run] ' : ''}[HTTP #${++traceSequence}]`;
 	const started = performance.now();
 	let fields = '';
 	if (options?.headers) {
@@ -93,6 +93,8 @@ type CustomParams = {
 	skipErrorBody?: boolean;
 	deferErrorBody?: boolean;
 	quietDebug?: boolean;
+	// Allow the options dump without changing quietDebug's suppression of provider errors.
+	debugMethodAndHeaders?: boolean;
 	traceHttp?: boolean;
 };
 
@@ -143,7 +145,7 @@ export class Req {
 		}
 		if (params.requireHttp2) {
 			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') {
-				if (traceHttp) startHttpTrace(method, durl, 'HTTP/2 required', options, params.traceHttp)('blocked before dispatch: HTTPS required');
+				if (traceHttp) startHttpTrace(method, durl, 'HTTP/2 required', options, params.traceHttp, this.argv.dryRun)('blocked before dispatch: HTTPS required');
 				return { ok: false, error: new AuthHttp2RequiredError() };
 			}
 			options.redirect = params.redirect === 'error' ? 'error' : 'manual';
@@ -177,12 +179,13 @@ export class Req {
 					durl,
 					`${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`,
 					options,
-					params.traceHttp
+					params.traceHttp,
+					this.argv.dryRun
 				)
 			: undefined;
-		if (this.debug && !params.quietDebug) {
-			console.debug('[DEBUG] FETCH OPTIONS:');
-			console.debug(options);
+		if (this.debug && (!params.quietDebug || params.debugMethodAndHeaders)) {
+			console.debug(this.argv.dryRun ? '[Dry-Run] FETCH OPTIONS:' : '[DEBUG] FETCH OPTIONS:');
+			console.debug(params.debugMethodAndHeaders ? { method, headers: options.headers } : options);
 		}
 
 		let receivedResponse: Awaited<ReturnType<typeof fetch>> | undefined;

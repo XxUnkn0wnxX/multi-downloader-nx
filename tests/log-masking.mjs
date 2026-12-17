@@ -24,6 +24,7 @@ const cfg = require(${JSON.stringify(path.join(root, 'modules/module.cfg-loader.
 const { console: log } = require(${JSON.stringify(path.join(root, 'modules/log.ts'))});
 const log4js = require(${JSON.stringify(path.join(root, 'node_modules/log4js'))});
 cfg.loadCRSessions(); cfg.loadNewHDToken(); cfg.loadHDToken();
+log.debug({ method: 'DELETE', headers: { Authorization: 'Bearer fixture-phone-access', 'User-Agent': 'FixturePhone/1' } });
 const { registerLogCredentials } = require(${JSON.stringify(path.join(root, 'modules/module.log-mask.ts'))});
 registerLogCredentials('test:short', { access_token: 'a', refresh_token: '1234' }, ['access_token', 'refresh_token']);
 registerLogCredentials('test:unicode', { access_token: '\\ud800' }, ['access_token']);
@@ -101,6 +102,7 @@ Promise.all([
 			'fixture-tv-access',
 			'fixture-tv-access-rotated',
 			'fixture-phone-refresh',
+			'fixture-phone-access',
 			'fixture-web-refresh',
 			'fixture-hd-access',
 			'fixture-hd-new-refresh',
@@ -115,6 +117,8 @@ Promise.all([
 		])
 			assert(!output.includes(token), token);
 		assert.match(output, /rotated: '\*\*\*\*ated'/);
+		assert.match(output, /Authorization: 'Bearer \*\*\*\*cess'/);
+		assert.match(output, /'User-Agent': 'FixturePhone\/1'/);
 		assert.match(output, /HIDIVE API access=\*\*\*\*cess refresh=\*\*\*\*resh/);
 		assert.match(output, /HIDIVE web access=\*\*\*\*1111 refresh=\*\*\*\*2222 agent=fixture-firefox/);
 		assert(!output.includes('fixture-hd-web-'));

@@ -2058,6 +2058,10 @@ function selectedVideoRows() {
 		);
 }
 assert.equal(await service.downloadEpisode(mediaData, mediaOptions), true);
+assert.deepEqual(
+	mediaLogs.map(([line]) => line).filter((line) => String(line).includes('license accepted')),
+	['Streaming video license accepted (widevine).', 'Streaming audio license accepted (widevine).']
+);
 assert(!mediaLogs.some(([message]) => /^Skipping (?:audio|video) download/.test(message)), 'internal passes do not report an episode-level track skip');
 assertEpisodeHeading();
 assert(!mediaLogs.some(([message]) => message === 'Skipping subtitles during the video-only pass.'));
@@ -7860,6 +7864,10 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 				);
 				assert.notEqual(trackLeases[0].token, trackLeases[1].token);
 				assert.equal(licenseCalls.length, 2);
+				assert.deepEqual(
+					mediaLogs.map(([line]) => line).filter((line) => String(line).includes('license accepted')),
+					['Offline video license accepted (widevine).', 'Offline audio license accepted (widevine).']
+				);
 				const mediaIndices = offlineEvents.flatMap((event, i) => (event.kind === 'media' ? [i] : []));
 				for (const [i, call] of licenseCalls.entries()) {
 					const lease = trackLeases[i];
@@ -8119,6 +8127,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					}
 					if (url.pathname.endsWith('/play') || url.pathname.endsWith('/android/phone/download')) {
 						const download = url.pathname.endsWith('/download');
+						if (!download) assert.equal(options.traceHttp, true, 'trace playback during discovery and execution');
 						assert.equal(download, offlineLic);
 						assert(url.pathname.includes('/JA/'));
 						const owner = bearer === `Bearer ${phone.access_token}` ? phone : videoOwner;
@@ -8152,6 +8161,8 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						};
 					}
 					if (options.method === 'DELETE' || options.method === 'PATCH') {
+						assert.equal(!!options.debugMethodAndHeaders, options.method === 'DELETE', 'only cleanup restores the fetch options dump');
+						assert.equal(options.traceHttp, undefined, 'keep token URLs out of full playback traces');
 						const token = url.pathname.split('/').at(options.method === 'PATCH' ? -2 : -1);
 						const lease = leases.get(token);
 						assert(lease && !closed.includes(token));
