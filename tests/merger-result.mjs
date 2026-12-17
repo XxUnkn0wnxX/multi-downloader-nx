@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { findMuxTools } from '../.github/scripts/fixture-media-tools.mjs';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-merger-result-'));
@@ -541,6 +542,6 @@ try {
 	if (missing.length) consoleOutput.log('# SKIP actual mux verification requires ' + missing.join(', '));
 	else await verifyMuxedTiming(tools);
 } finally {
-	fs.rmSync(tmp, { recursive: true, force: true });
+	removeFixture(tmp);
 }
 consoleOutput.log('Mux result handling tests passed');

@@ -15,6 +15,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { format } from 'node:util';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { removeFixture } from './fixture-files.mjs';
 
 const { AbortSignal } = globalThis;
 
@@ -85,7 +86,7 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		if (child.error) throw child.error;
 		assert.equal(child.status, 0, `fixture child exited with ${child.status} (${child.signal ?? 'no signal'})`);
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 } else {
 	dns.setDefaultResultOrder('ipv4first');

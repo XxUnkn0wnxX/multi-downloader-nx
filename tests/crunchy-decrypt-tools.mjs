@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { findMediaTool } from '../.github/scripts/fixture-media-tools.mjs';
+import { removeFixture } from './fixture-files.mjs';
 
 function run(tool, ...args) {
 	return execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
@@ -17,7 +18,7 @@ test('Shaka Packager and Bento4 decrypt synthetic video and audio segments', asy
 	if (!packager || !ffmpegPath) return t.skip('Generating the local CENC fixture requires FFmpeg and Shaka Packager on PATH');
 	const mp4decrypt = findMediaTool('mp4decrypt');
 	const dir = mkdtempSync(path.join(os.tmpdir(), 'anidl-cenc-'));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	t.after(() => removeFixture(dir));
 	const source = path.join(dir, 'source.mp4');
 	const ffmpeg = (...args) => run(ffmpegPath, '-hide_banner', '-loglevel', 'error', '-nostdin', ...args);
 	ffmpeg(

@@ -12,6 +12,7 @@ import process from 'node:process';
 import { clearInterval, setInterval } from 'node:timers';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
 import YAML from 'yaml';
+import { removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '..');
@@ -324,7 +325,7 @@ if (home) {
 		assert.equal(rejectedDownload.events, 'androidtv /v2/token/refresh\nandroidtv /v2/token/refresh\n');
 		assert.deepEqual(readStore(dir), revoked);
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 	process.stdout.write('ok - HIDIVE TV PIN UI, approval, expiry, cancellation, atomic slots and renewal\n');
 }

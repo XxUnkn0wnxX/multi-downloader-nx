@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-log-mask-'));
@@ -130,5 +131,5 @@ Promise.all([
 	}
 	process.stdout.write('log masking: console and file passed\n');
 } finally {
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

@@ -13,6 +13,7 @@ import { setImmediate, setTimeout } from 'node:timers';
 import { fileURLToPath, URL } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -631,5 +632,5 @@ try {
 	);
 	output.log('aria2c selection, ordering, concurrency, resume and native fallback passed');
 } finally {
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

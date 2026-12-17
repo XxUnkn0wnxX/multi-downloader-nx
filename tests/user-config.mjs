@@ -9,6 +9,7 @@ import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.dirname(path.dirname(script));
@@ -115,8 +116,7 @@ if (work) {
 		const { bundledFontFiles } = require('../modules/module.archive-fonts.ts');
 		const fontNames = bundledFontFiles.filter((name) => name !== 'README.md');
 		const starterFiles = new Map([
-			...fs
-				.readdirSync(defaults)
+			...fixtureEntries(defaults)
 				.filter((name) => name.endsWith('.yml'))
 				.map((name) => [`config/${name}`, fs.readFileSync(path.join(defaults, name))]),
 			...fontNames.map((name) => [`fonts/${name}`, Buffer.from(name)]),
@@ -143,8 +143,8 @@ if (work) {
 		assert.match(firstRun, /Initializing the AniDL data folder from anidl-data.zip/);
 		assert.match(firstRun, /--home.*AniDL data root/);
 		assert.doesNotMatch(firstRun, /using the system ZIP extractor/);
-		assert.deepEqual(fs.readdirSync(custom).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
-		for (const name of fs.readdirSync(customConfig)) assert.deepEqual(fs.readFileSync(path.join(customConfig, name)), starterFiles.get(`config/${name}`));
+		assert.deepEqual(fixtureEntries(custom).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
+		for (const name of fixtureEntries(customConfig)) assert.deepEqual(fs.readFileSync(path.join(customConfig, name)), starterFiles.get(`config/${name}`));
 		assert.equal(fs.existsSync(profile), false);
 		assert.equal(fs.existsSync(shellProfile), false, 'the CLI option takes precedence over ANIDL_HOME');
 		assert.equal(fs.existsSync(other), false);
@@ -152,9 +152,9 @@ if (work) {
 		assert(fs.existsSync(path.join(shellProfile, 'config', 'cli-defaults.yml')));
 		assert.equal(fs.existsSync(other), false, 'ANIDL_HOME takes precedence over contentDirectory');
 		assert.equal(fs.existsSync(path.join(customConfig, 'cr_token.yml')), false, 'legacy credentials are not copied');
-		assert.deepEqual(fs.readdirSync(path.join(custom, 'widevine')), []);
-		assert.deepEqual(fs.readdirSync(path.join(custom, 'playready')), []);
-		assert.deepEqual(fs.readdirSync(path.join(custom, 'fonts')).sort(), fontNames.sort());
+		assert.deepEqual(fixtureEntries(path.join(custom, 'widevine')), []);
+		assert.deepEqual(fixtureEntries(path.join(custom, 'playready')), []);
+		assert.deepEqual(fixtureEntries(path.join(custom, 'fonts')).sort(), fontNames.sort());
 		assert.deepEqual(fs.readFileSync(path.join(custom, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
 		assert.equal(fs.existsSync(path.join(directory, 'outside.txt')), false);
 
@@ -176,7 +176,7 @@ if (work) {
 		assert.deepEqual(fs.readFileSync(path.join(customConfig, 'bin-path.yml')), starterFiles.get('config/bin-path.yml'));
 		assert.deepEqual(fs.readFileSync(path.join(custom, 'fonts', missingFont)), starterFiles.get(`fonts/${missingFont}`));
 		assert.deepEqual(fs.readFileSync(archive), repairZip);
-		assert.deepEqual(fs.readdirSync(path.join(custom, 'fonts')).sort(), fontNames);
+		assert.deepEqual(fixtureEntries(path.join(custom, 'fonts')).sort(), fontNames);
 		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(customConfig, 'archive.json'), 'utf8')).hidive.s[0], { id: '1234', already: [] });
 		assert.equal(fs.existsSync(profile), false, 'a custom root never creates or pre-populates the default root');
 		assert.equal(fs.existsSync(path.join(shellProfile, 'config', 'archive.json')), false);
@@ -186,12 +186,12 @@ if (work) {
 
 		fs.writeFileSync(archive, starterZip);
 		fs.mkdirSync(profile);
-		assert.deepEqual(fs.readdirSync(profile), []);
+		assert.deepEqual(fixtureEntries(profile), []);
 		run(['--service', 'hidive', '--addArchive', '-s', '8080', '--skipUpdate']);
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'config', 'cli-defaults.yml')), fs.readFileSync(path.join(defaults, 'cli-defaults.yml')));
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), []);
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'playready')), []);
+		assert.deepEqual(fixtureEntries(path.join(profile, 'widevine')), []);
+		assert.deepEqual(fixtureEntries(path.join(profile, 'playready')), []);
 		assert.equal(fs.readFileSync(path.join(legacy, 'cr_token.yml'), 'utf8'), 'refresh_token: synthetic-legacy-token\n');
 		assert.equal(fs.existsSync(path.join(profile, 'config', 'cr_token.yml')), false);
 		const linked = path.join(directory, 'linked-profile');
@@ -208,16 +208,16 @@ if (work) {
 		const damagedRun = run(['--help']);
 		assert.match(damagedRun, /using the system ZIP extractor/);
 		assert.match(damagedRun, /Could not restore missing AniDL starter files/);
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'widevine')), [], 'an empty device folder is user-managed');
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'fonts')), []);
+		assert.deepEqual(fixtureEntries(path.join(profile, 'widevine')), [], 'an empty device folder is user-managed');
+		assert.deepEqual(fixtureEntries(path.join(profile, 'config')), []);
+		assert.deepEqual(fixtureEntries(path.join(profile, 'fonts')), []);
 		fs.renameSync(profile, path.join(directory, 'device-only-profile'));
 		fs.mkdirSync(profile);
 		fs.writeFileSync(path.join(profile, '.keep'), 'keep my existing data');
 		fs.unlinkSync(archive);
 		assert.match(run(['--home', profile, '--help']), /Could not restore missing AniDL starter files/);
 		assert.equal(fs.readFileSync(path.join(profile, '.keep'), 'utf8'), 'keep my existing data');
-		assert.deepEqual(fs.readdirSync(path.join(profile, 'config')), []);
+		assert.deepEqual(fixtureEntries(path.join(profile, 'config')), []);
 		const uninitialized = path.join(directory, 'needs-from-zip');
 		fs.writeFileSync(archive, 'damaged archive');
 		assert.match(run(['--home', uninitialized, '--help'], 1), /Could not prepare the AniDL data folder/);
@@ -227,7 +227,7 @@ if (work) {
 		assert.equal(recoveredRun.match(/\[WARN\] AniDL is using the system ZIP extractor/g)?.length, 1);
 		assert.match(recoveredRun, /Initializing the AniDL data folder from anidl-data.zip/);
 		assert.deepEqual(fs.readFileSync(path.join(uninitialized, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
-		assert.deepEqual(fs.readdirSync(path.join(uninitialized, 'fonts')).sort(), fontNames);
+		assert.deepEqual(fixtureEntries(path.join(uninitialized, 'fonts')).sort(), fontNames);
 		assert.equal(fs.existsSync(path.join(directory, 'outside.txt')), false);
 		output.log('Packaged first-run recovery initializes empty profiles and missing homes, including the system ZIP fallback.');
 
@@ -262,14 +262,14 @@ if (work) {
 		fs.renameSync(path.join(interrupted, 'fonts'), path.join(directory, 'saved fonts'));
 		run(['--home', alias, '--help']);
 		assert.equal(fs.readFileSync(path.join(interrupted, 'config', 'cli-defaults.yml'), 'utf8'), local);
-		assert.deepEqual(fs.readdirSync(path.join(interrupted, 'fonts')).sort(), fontNames);
-		assert.deepEqual(fs.readdirSync(interrupted).sort(), fs.readdirSync(custom).sort());
+		assert.deepEqual(fixtureEntries(path.join(interrupted, 'fonts')).sort(), fontNames);
+		assert.deepEqual(fixtureEntries(interrupted).sort(), fixtureEntries(custom).sort());
 		const privateRoot = path.join(directory, 'private-root');
 		const lookalike = '.anidl-initializing-00000000-0000-4000-8000-000000000000';
 		fs.mkdirSync(path.join(privateRoot, lookalike), { recursive: true });
 		seedReleaseUserData(privateRoot, archive);
 		assert(fs.statSync(path.join(privateRoot, lookalike)).isDirectory());
-		assert.deepEqual(fs.readdirSync(path.join(privateRoot, 'config')), []);
+		assert.deepEqual(fixtureEntries(path.join(privateRoot, 'config')), []);
 		fs.writeFileSync(archive, starterZip);
 		const noHardLinks = path.join(directory, 'filesystem without hard links');
 		fs.mkdirSync(path.join(noHardLinks, 'widevine'), { recursive: true });
@@ -309,14 +309,13 @@ if (work) {
 		assert.deepEqual(fs.readFileSync(path.join(noHardLinks, 'config', 'cli-defaults.yml')), starterFiles.get('config/cli-defaults.yml'));
 		assert.equal(fs.readFileSync(racedFile, 'utf8'), 'port: 4444\n');
 		assert.deepEqual(
-			fs.readdirSync(path.join(noHardLinks, 'config')).sort(),
-			fs
-				.readdirSync(defaults)
+			fixtureEntries(path.join(noHardLinks, 'config')).sort(),
+			fixtureEntries(defaults)
 				.filter((name) => name.endsWith('.yml'))
 				.sort()
 		);
 		assert.deepEqual(
-			fs.readdirSync(path.join(noHardLinks, 'fonts')).sort(),
+			fixtureEntries(path.join(noHardLinks, 'fonts')).sort(),
 			fontNames.filter((name) => name !== fontFile && name !== missingFont)
 		);
 		assert.equal(warnings.length, 1);
@@ -325,10 +324,10 @@ if (work) {
 		assert.match(restored[0], /config\/cli-defaults.yml/);
 		assert.doesNotMatch(restored[0], /config\/gui.yml|fonts\/Rubik-(Regular|Italic).ttf/);
 		seedReleaseUserData(noHardLinks, archive);
-		assert.deepEqual(fs.readdirSync(path.join(noHardLinks, 'fonts')).sort(), fontNames);
+		assert.deepEqual(fixtureEntries(path.join(noHardLinks, 'fonts')).sort(), fontNames);
 	} finally {
 		os.userInfo = userInfo;
-		fs.rmSync(directory, { recursive: true, force: true });
+		removeFixture(directory);
 	}
 	output.log('Per-user config paths, initialization, CLI overrides and legacy isolation passed.');
 }

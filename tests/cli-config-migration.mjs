@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import YAML from 'yaml';
+import { removeEmptyFixtureDirectory, removeFixture } from './fixture-files.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,7 +49,7 @@ const acquireLock = (_file, lock) => {
 		throw error;
 	}
 };
-const releaseLock = (lock) => fs.rmdirSync(lock);
+const releaseLock = (lock) => removeEmptyFixtureDirectory(lock);
 const migration = compile('modules/module.cli-config-migration.ts', {});
 const options = { destination, acquireLock, releaseLock };
 if (process.argv[2] === '--child') {
@@ -245,5 +246,5 @@ try {
 	assert(!fs.existsSync(personal + '.legacy.1.bak'));
 	output.log('CLI defaults migration preserves values, backups, modes, symlinks and concurrent starts');
 } finally {
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

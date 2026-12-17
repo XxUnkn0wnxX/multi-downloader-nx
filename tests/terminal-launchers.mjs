@@ -6,6 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { require as requireTs } from 'tsx/cjs/api';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyTerminalLaunchers } = requireTs('../modules/module.archive-launchers.ts', import.meta.url);
@@ -77,5 +78,5 @@ try {
 	}
 	process.stdout.write('Terminal launcher staging and available-platform shell checks passed.\n');
 } finally {
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

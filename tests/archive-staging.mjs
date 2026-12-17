@@ -8,6 +8,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { require as requireTs } from 'tsx/cjs/api';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { copyReleaseDocs } = requireTs('../modules/module.archive-docs.ts', import.meta.url);
@@ -53,7 +54,7 @@ try {
 		.map((entry) => entry.slice('!/fonts/'.length))
 		.sort();
 	copyBundledFonts(path.join(root, 'fonts'), sourceFonts);
-	assert.deepEqual(fs.readdirSync(sourceFonts).sort(), expectedFonts);
+	assert.deepEqual(fixtureEntries(sourceFonts).sort(), expectedFonts);
 	for (const file of ['DejaVuSans.ttf', 'MeeraInimai-Regular.ttf', 'NotoSansThai.ttf', 'Rubik-Regular.ttf', 'OFL.txt', 'DejaVu-LICENSE.txt']) {
 		assert(expectedFonts.includes(file), file);
 	}
@@ -156,19 +157,18 @@ try {
 
 	const stagedFonts = path.join(fixture, 'lib', 'config-defaults', 'fonts');
 	for (const folder of ['bin', 'instances', 'logs', 'playready', 'videos', 'widevine']) {
-		assert.deepEqual(fs.readdirSync(path.join(fixture, 'lib', 'config-defaults', folder)), ['.keep']);
+		assert.deepEqual(fixtureEntries(path.join(fixture, 'lib', 'config-defaults', folder)), ['.keep']);
 	}
 	const binaryTemplate = fs.readFileSync(path.join(fixture, 'lib', 'config-defaults', 'config', 'bin-path.yml'), 'utf8');
 	assert.match(binaryTemplate, /^# ffmpeg:/m);
 	assert.doesNotMatch(binaryTemplate, /^[^#\s]/m);
 	assert.deepEqual(
-		fs
-			.readdirSync(stagedFonts)
+		fixtureEntries(stagedFonts)
 			.filter((name) => name !== '.keep')
 			.sort(),
 		expectedFonts
 	);
-	assert.deepEqual(fs.readdirSync(path.join(fixture, 'lib', 'fonts')).sort(), ['DejaVu-LICENSE.txt', 'OFL.txt', 'README.md']);
+	assert.deepEqual(fixtureEntries(path.join(fixture, 'lib', 'fonts')).sort(), ['DejaVu-LICENSE.txt', 'OFL.txt', 'README.md']);
 	for (const name of launchers) {
 		const target = path.join(fixture, 'lib', name);
 		assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(root, 'modules', name)));
@@ -191,14 +191,14 @@ try {
 	const templates = path.join(fixture, 'lib', 'config-defaults');
 	stageReleaseUserData(payload, templates);
 	const packagedFonts = path.join(payload, 'fonts');
-	assert.deepEqual(fs.readdirSync(packagedFonts).sort(), expectedFonts);
+	assert.deepEqual(fixtureEntries(packagedFonts).sort(), expectedFonts);
 	for (const filename of expectedFonts) assert.deepEqual(fs.readFileSync(path.join(packagedFonts, filename)), fs.readFileSync(path.join(sourceFonts, filename)));
 	fs.truncateSync(path.join(stagedFonts, 'Rubik-Regular.ttf'), 0);
 	assert.throws(() => stageReleaseUserData(payload, templates), /invalid bundled font asset: Rubik-Regular\.ttf/);
 	fs.unlinkSync(path.join(stagedFonts, 'Rubik-Regular.ttf'));
 	assert.throws(() => stageReleaseUserData(payload, templates), /invalid bundled font asset: Rubik-Regular\.ttf/);
 	for (const relative of publicFiles) assert.deepEqual(fs.readFileSync(path.join(bundle, relative)), files.get(relative), relative);
-	assert.deepEqual(fs.readdirSync(path.join(bundle, 'widevine')).sort(), ['README.md', 'guide.md']);
+	assert.deepEqual(fixtureEntries(path.join(bundle, 'widevine')).sort(), ['README.md', 'guide.md']);
 	assert.equal(fs.readFileSync(path.join(bundle, 'docs', 'LICENSE.md'), 'utf8'), 'Fixture license');
 	for (const relative of [...links, ...Array.from(files.keys()).filter((file) => /\.(?:wvd|cert|pem)$/i.test(file))]) {
 		assert.equal(fs.lstatSync(path.join(bundle, relative), { throwIfNoEntry: false }), undefined, relative);
@@ -212,8 +212,7 @@ try {
 	const lib = path.join(fixture, 'lib');
 	const inputs = [
 		'check-home.ts',
-		...fs
-			.readdirSync(path.join(fixture, 'modules'))
+		...fixtureEntries(path.join(fixture, 'modules'))
 			.filter((name) => name.endsWith('.ts'))
 			.map((name) => path.join('modules', name))
 	];
@@ -229,10 +228,10 @@ try {
 	assert.equal(runHome(lib), developerProfile);
 	assert(fs.lstatSync(developerProfile).isDirectory());
 	assert(!fs.lstatSync(oldLink, { throwIfNoEntry: false })?.isSymbolicLink());
-	assert.deepEqual(fs.readdirSync(profile), ['keep']);
-	assert.deepEqual(fs.readdirSync(developerProfile).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
-	assert.deepEqual(fs.readdirSync(path.join(developerProfile, 'widevine')), []);
-	assert.deepEqual(fs.readdirSync(path.join(developerProfile, 'playready')), []);
+	assert.deepEqual(fixtureEntries(profile), ['keep']);
+	assert.deepEqual(fixtureEntries(developerProfile).sort(), ['bin', 'config', 'fonts', 'instances', 'logs', 'playready', 'videos', 'widevine']);
+	assert.deepEqual(fixtureEntries(path.join(developerProfile, 'widevine')), []);
+	assert.deepEqual(fixtureEntries(path.join(developerProfile, 'playready')), []);
 	assert(fs.existsSync(path.join(fixture, 'lib', 'electron-fixture.zip')));
 	assert.equal(fs.existsSync(path.join(developerProfile, 'electron-fixture.zip')), false);
 	assert.equal(fs.existsSync(path.join(developerProfile, 'config', 'private-state.json')), false);
@@ -260,8 +259,8 @@ try {
 	}
 } finally {
 	// A filesystem metadata writer can briefly repopulate a directory during removal.
-	fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-	fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+	removeFixture(fixture);
+	removeFixture(home);
 }
 
 process.stdout.write('Archive staging fixtures passed.\n');

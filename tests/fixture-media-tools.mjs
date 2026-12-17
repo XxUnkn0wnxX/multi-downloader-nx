@@ -5,10 +5,11 @@ import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { findMediaTool, findMuxTools } from '../.github/scripts/fixture-media-tools.mjs';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 test('media fixture prerequisites are checked without starting any tools', (t) => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-tools-'));
-	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	t.after(() => removeFixture(root));
 	const bin = path.join(root, 'second directory');
 	fs.mkdirSync(bin);
 	const searchPath = [root, bin].join(path.delimiter);
@@ -33,7 +34,7 @@ test('media fixture prerequisites are checked without starting any tools', (t) =
 	assert.equal(findMediaTool('packager', searchPath), file(bin, 'packager'));
 	assert.equal(findMediaTool('mp4decrypt', searchPath), undefined);
 	assert.deepEqual(
-		fs.readdirSync(bin).filter((name) => name.endsWith('.started')),
+		fixtureEntries(bin).filter((name) => name.endsWith('.started')),
 		[]
 	);
 });

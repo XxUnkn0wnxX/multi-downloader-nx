@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const [directory, service, sharedData, ...cliArgs] = process.argv.slice(2);
@@ -81,14 +82,14 @@ if (directory) {
 			claims.find((value) => value !== 'claimed'),
 			/Another AniDL instance/
 		);
-		assert.match(fs.readdirSync(lock)[0], new RegExp('^' + winner.pid + '-'));
+		assert.match(fixtureEntries(lock)[0], new RegExp('^' + winner.pid + '-'));
 		assert.equal(await claim(await start('hidive')), 'claimed');
 		assert.equal(await claim(await start('crunchy', path.join(home, 'other-root'))), 'claimed');
 
 		await stop(winner, 'SIGKILL');
 		assert.equal(fs.existsSync(lock), true, 'forced exit leaves the owner marker');
 		assert.equal(await claim(other), 'claimed', 'the next command recovers from a dead owner');
-		assert.match(fs.readdirSync(lock)[0], new RegExp('^' + other.pid + '-'));
+		assert.match(fixtureEntries(lock)[0], new RegExp('^' + other.pid + '-'));
 		await stop(other);
 		assert.equal(fs.existsSync(lock), false, 'normal exit releases the lock');
 
@@ -115,7 +116,7 @@ if (directory) {
 		]);
 		assert.equal(fs.readFileSync(path.join(logs, 'latest.log'), 'utf8'), 'previous shared log\n');
 		for (const provider of ['crunchy', 'hidive']) {
-			const files = fs.readdirSync(path.join(logs, provider)).filter((name) => name !== 'latest.log');
+			const files = fixtureEntries(path.join(logs, provider)).filter((name) => name !== 'latest.log');
 			assert.equal(files.length, 1);
 			assert.equal(fs.readFileSync(path.join(logs, provider, files[0]), 'utf8'), `previous ${provider}\n`);
 			assert.match(fs.readFileSync(path.join(logs, provider, 'latest.log'), 'utf8'), /Added 1234/);
@@ -141,6 +142,6 @@ if (directory) {
 		output.log('Service instance cross-process checks passed');
 	} finally {
 		await Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => stop(child, 'SIGKILL')));
-		fs.rmSync(home, { recursive: true, force: true });
+		removeFixture(home);
 	}
 }

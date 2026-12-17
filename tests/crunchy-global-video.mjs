@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import ts from 'typescript';
 import { findMuxTools } from '../.github/scripts/fixture-media-tools.mjs';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const { AbortController, AbortSignal, Response, Headers, queueMicrotask, structuredClone } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2228,11 +2229,11 @@ function resetGlobal(overrides = {}) {
 				fs.copyFileSync(source, path.join(dir, path.basename(to)));
 			};
 			assert.equal(await service.downloadEpisode(data, args), true);
-			if (dryRun) assert.deepEqual(fs.readdirSync(dir), []);
+			if (dryRun) assert.deepEqual(fixtureEntries(dir), []);
 			else for (const item of muxCalls[0].data) assert.equal(fs.readFileSync(path.join(dir, path.basename(item.path)), 'utf8'), 'synthetic track');
 		} finally {
 			mediaDeps.fs.copyFileSync = copy;
-			fs.rmSync(dir, { recursive: true, force: true });
+			removeFixture(dir);
 		}
 		assert.equal(data.episodeTitle, episodeTitle);
 		assert.equal(args.fileName, fileName);
@@ -2470,7 +2471,7 @@ function resetGlobal(overrides = {}) {
 			Array.from(observedMerger.fonts, (font) => font.name),
 			['cached.ttf', 'needed.ttf']
 		);
-		assert.deepEqual(fs.readdirSync(fontDir).sort(), ['cached.ttf', 'needed.ttf']);
+		assert.deepEqual(fixtureEntries(fontDir).sort(), ['cached.ttf', 'needed.ttf']);
 		assert.deepEqual(fs.readFileSync(path.join(fontDir, 'needed.ttf')), fontFile);
 		assert(mediaLogs.some(([message]) => message === 'Could not fetch 3 subtitle fonts (Unreachable, Invalid, constructor). The MKV will omit them.'));
 		items[1].fonts = ['Needed', 'Cached'];
@@ -2486,7 +2487,7 @@ function resetGlobal(overrides = {}) {
 		Object.assign(mediaDeps.fs, originalFs);
 		mediaDeps.fs.statSync = () => ({ isFile: () => true, size: 512 });
 		delete mediaDeps.fs.renameSync;
-		fs.rmSync(path.dirname(fontDir), { recursive: true, force: true });
+		removeFixture(path.dirname(fontDir));
 	}
 }
 // A failed mux leaves downloaded tracks recoverable and never records the episode as complete.
@@ -3510,7 +3511,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 				const preview = await run('retry', { dryRun: true });
 				assert.equal(preview.result, true);
 				assert.deepEqual(paths(), []);
-				assert.deepEqual(fs.readdirSync(dir), []);
+				assert.deepEqual(fixtureEntries(dir), []);
 				assert.equal(hlsNotices().length, 1);
 				const retried = await run('retry', { retry: true });
 				assert.equal(retried.result, true, JSON.stringify(retried.logs.slice(-12)));
@@ -3557,7 +3558,7 @@ assert.equal(mediaLogs.filter((entry) => String(entry[0]).startsWith('Available 
 				service.req.getData = original.getData;
 				service.cfg.dir.content = original.content;
 				mediaDeps.fs.statSync = original.statSync;
-				fs.rmSync(dir, { recursive: true, force: true });
+				removeFixture(dir);
 			}
 		}
 		for (const dryRun of [true, false]) {
@@ -6859,7 +6860,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 	} finally {
 		delete service.token.account_id;
 		mediaDeps['./modules/module.cfg-loader'].cfgDir = undefined;
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 }
 {
@@ -7105,7 +7106,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 		statusNow = originalStatusNow;
 		cliArgs = originalArgs;
 		mediaDeps['./modules/module.cfg-loader'].cfgDir = undefined;
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 }
 {
@@ -8321,7 +8322,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 			await run({ keepAllVideos: true, rateLimited: true, staticPlay: true, dryRun: true });
 		} finally {
 			loader.cfgDir = original.config;
-			fs.rmSync(retryDir, { recursive: true, force: true });
+			removeFixture(retryDir);
 		}
 		endpoints.api.crunchyDefHeader = { ...original.defaultHeaders, Cookie: 'fixture-unrelated-cookie' };
 		const untypedPreview = await run({ untypedLegacy: true, dryRun: true });

@@ -12,6 +12,7 @@ import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL, URL, URLSearchParams } from 'node:url';
 import YAML from 'yaml';
+import { removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '..');
@@ -390,7 +391,7 @@ if (dir) {
 		assert.match(unsupported.output, /HIDIVE Android V4 playback did not return a DASH manifest/);
 		assert(!unsupported.events.includes('/master'));
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 	process.stdout.write('ok - HIDIVE Android sign-in, profile selection, independent sessions, restart and renewal\n');
 }

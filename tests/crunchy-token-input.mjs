@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { EventEmitter, once } from 'node:events';
 import { setImmediate } from 'node:timers';
 import ts from 'typescript';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const { AbortController, AbortSignal, Response, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, atob } = globalThis;
 const require = createRequire(import.meta.url);
@@ -2389,7 +2390,7 @@ try {
 		);
 		assert.equal(cfg.saveCRTokenAtomic({ access_token: 'new' }), false);
 		assert.equal(fs.readFileSync(target, 'utf8'), original);
-		same(fs.readdirSync(path.dirname(target)), ['cr_token.yml']);
+		same(fixtureEntries(path.dirname(target)), ['cr_token.yml']);
 		collide = true;
 		assert.equal(cfg.saveCRTokenAtomic({ access_token: 'new' }), false);
 		assert.equal(fs.readFileSync(collisionPath, 'utf8'), 'other owner');
@@ -2398,7 +2399,7 @@ try {
 		failRename = false;
 		assert.equal(cfg.saveCRTokenAtomic({ access_token: 'new' }), true);
 		assert.equal(cfg.loadCRToken().access_token, 'new');
-		same(fs.readdirSync(path.dirname(target)), ['cr_token.yml']);
+		same(fixtureEntries(path.dirname(target)), ['cr_token.yml']);
 	});
 	await test('legacy token migration keeps separate TV, phone and web blocks during refresh', async () => {
 		const target = path.join(work, 'multi-session', 'cr_token.yml');
@@ -2803,7 +2804,7 @@ try {
 		assert.equal(downloads, 1);
 		assert.equal(extractions, 0);
 		assert(!fs.existsSync(path.join(home, 'Library', 'Caches', 'AniDL', 'phone-signin')));
-		assert.deepEqual(fs.readdirSync(path.dirname(helper)), ['crunchyroll-phone-signin.cjs']);
+		assert.deepEqual(fixtureEntries(path.dirname(helper)), ['crunchyroll-phone-signin.cjs']);
 		const bundled = path.join(path.dirname(helper), `electron-v${key}.zip`);
 		fs.mkdirSync(path.dirname(bundled), { recursive: true });
 		fs.writeFileSync(bundled, 'corrupt bundled fixture');
@@ -3044,7 +3045,7 @@ try {
 				assert(!fs.existsSync(directory));
 				return;
 			}
-			assert.deepEqual(fs.readdirSync(directory).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
+			assert.deepEqual(fixtureEntries(directory).sort(), keys.map((key) => `electron-v${key}.zip`).sort());
 			for (const key of keys) assert.equal(fs.readFileSync(path.join(directory, `electron-v${key}.zip`), 'utf8'), key);
 		};
 		await verify('mac-intel-package', [macIntel], 'macos-x64');
@@ -3174,7 +3175,7 @@ try {
 			assert.equal(record.retryAt - record.observed, seconds * 1000, slot);
 			assert.equal(observations.readRateLimit(dir, 'other-account', scope), undefined);
 		}
-		assert.equal(fs.readdirSync(dir).length, 4);
+		assert.equal(fixtureEntries(dir).length, 4);
 		const refused = () => ({ ok: false, res: new Response('', { status: 429, headers: { 'Retry-After': '85' } }) });
 		const { service } = makeService({ profile: refused(), cms: refused() });
 		service.cfg.dir = { config: dir };
@@ -4987,5 +4988,5 @@ try {
 
 	output.log(`1..${passed}`);
 } finally {
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

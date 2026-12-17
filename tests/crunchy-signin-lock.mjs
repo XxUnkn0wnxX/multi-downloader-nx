@@ -11,6 +11,7 @@ import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { removeEmptyFixtureDirectory, removeFixture } from './fixture-files.mjs';
 
 const { AbortSignal } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -269,7 +270,7 @@ try {
 			} catch (error) {
 				if (renameAttempts === 2) {
 					fs.unlinkSync(collisionOwner);
-					fs.rmdirSync(collisionLock);
+					removeEmptyFixtureDirectory(collisionLock);
 				}
 				throw error;
 			}
@@ -338,7 +339,7 @@ try {
 			assert.equal(fs.existsSync(liveOwner), true);
 			assert.equal(store.loadCrunchySessions(fixtureFile).sessions.web.refresh_token, 'original');
 			fs.unlinkSync(liveOwner);
-			fs.rmdirSync(fixtureLock);
+			removeEmptyFixtureDirectory(fixtureLock);
 		}
 		const specialFile = path.join(work, 'spaces %PATH% & ^ (x)!', 'cr_token.yml');
 		const specialLock = `${specialFile}.lock`;
@@ -378,7 +379,7 @@ try {
 		fs.mkdtempSync = (prefix, ...args) => {
 			// Model a concurrent writer removing the shared empty staging directory immediately before mkdtemp on macOS.
 			if (path.dirname(prefix) === `${tokenFile}.staging.lock`) {
-				fs.rmdirSync(path.dirname(prefix));
+				removeEmptyFixtureDirectory(path.dirname(prefix));
 				throw Object.assign(new Error('staging directory disappeared'), { code: 'EINVAL' });
 			}
 			return mkdtemp(prefix, ...args);
@@ -406,5 +407,5 @@ try {
 	output.log('Crunchyroll sign-in and refresh exclusion passed.');
 } finally {
 	for (const child of children) child.kill('SIGKILL');
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }

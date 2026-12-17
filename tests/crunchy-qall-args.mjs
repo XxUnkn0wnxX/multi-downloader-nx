@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import YAML from 'yaml';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -1063,7 +1064,7 @@ for (const old of ['--forcevideo', '--forcevid']) {
 		assert.deepEqual(tracks(hd(['--astream', 'web'], loadCliCfg())), ['androidtv', 'web']);
 		assert.deepEqual(tracks(parse([], loadCliCfg())), ['androidtv', 'android']);
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 	assert.deepEqual(tracks(parse([], {})), ['androidtv', 'android']);
 	assert.deepEqual(tracks(parse([], legacy)), ['androidtv', 'android']);

@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const filename = path.join(root, 'modules/module.downloadArchive.ts');
@@ -43,7 +44,7 @@ const withArchive = async (fn) => {
 	try {
 		await fn(loadArchive(directory), path.join(directory, 'config/archive.json'));
 	} finally {
-		fs.rmSync(directory, { recursive: true, force: true });
+		removeFixture(directory);
 	}
 };
 const writeArchive = (archiveFile, data) => fs.writeFileSync(archiveFile, JSON.stringify(data, null, 4));
@@ -193,7 +194,7 @@ await withArchive(async (archive, archiveFile) => {
 	});
 	await assert.rejects(addToArchive({ service: 'hidive', type: 's' }, '2'), /Could not publish archive/);
 	assert.deepEqual(readArchive(archiveFile), before);
-	assert.deepEqual(fs.readdirSync(config), ['archive.json'], 'failed publication clears the lock and temporary file');
+	assert.deepEqual(fixtureEntries(config), ['archive.json'], 'failed publication clears the lock and temporary file');
 	await archive.addToArchive({ service: 'hidive', type: 's' }, '2');
 	assert.deepEqual(readArchive(archiveFile).hidive.s, [{ id: '2', already: [] }]);
 });

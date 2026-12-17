@@ -6,6 +6,7 @@ import process from 'node:process';
 import { require as requireTs } from 'tsx/cjs/api';
 import YAML from 'yaml';
 import log4js from 'log4js';
+import { removeFixture } from './fixture-files.mjs';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-hidive-slots-'));
 const previousDir = process.env.ANIDL_HOME;
@@ -91,6 +92,6 @@ try {
 	await new Promise((resolve) => log4js.shutdown(resolve));
 	if (previousDir === undefined) delete process.env.ANIDL_HOME;
 	else process.env.ANIDL_HOME = previousDir;
-	fs.rmSync(work, { recursive: true, force: true });
+	removeFixture(work);
 }
 process.stdout.write('ok - HIDIVE legacy migration, independent session slots, stale writes and malformed file protection\n');

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL, URL, URLSearchParams } from 'node:url';
+import { removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '..');
@@ -164,7 +165,7 @@ if (home) {
 		assert.match(selectors, /Video endpoint "android" has no saved/);
 		assert.match(selectors, /Audio endpoint "api" has no saved/);
 	} finally {
-		fs.rmSync(directory, { recursive: true, force: true });
+		removeFixture(directory);
 	}
 	process.stdout.write('ok - --nosess diagnostics, anonymous access and temporary sign-in for Crunchyroll and HIDIVE\n');
 }

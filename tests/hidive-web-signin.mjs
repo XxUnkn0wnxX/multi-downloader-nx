@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
 import vm from 'node:vm';
 import YAML from 'yaml';
+import { removeFixture } from './fixture-files.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '..');
@@ -357,6 +358,6 @@ if (data) {
 		assert.equal(run('invalid', 'firefox', null, ['--device', 'web', '--auth'], 1).trace, '');
 		process.stdout.write('ok - HIDIVE Web CLI spellings, home and picker, renewal, cancellation, isolation and atomic slots\n');
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		removeFixture(dir);
 	}
 }

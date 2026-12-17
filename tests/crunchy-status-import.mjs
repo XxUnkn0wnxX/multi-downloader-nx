@@ -11,6 +11,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { removeFixture } from './fixture-files.mjs';
 
 const { URL, URLSearchParams, AbortController, Headers, Response, TextEncoder, TextDecoder } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -197,7 +198,7 @@ async function run(
 		process.exit = originalExit;
 		process.stdout.write = originalStdoutWrite;
 		process.stderr.write = originalStderrWrite;
-		fs.rmSync(directory, { recursive: true, force: true });
+		removeFixture(directory);
 	}
 }
 

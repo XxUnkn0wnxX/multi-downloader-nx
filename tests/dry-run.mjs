@@ -11,6 +11,7 @@ import vm from 'node:vm';
 import { fileURLToPath, URL } from 'node:url';
 import ts from 'typescript';
 import { require as requireTs } from 'tsx/cjs/api';
+import { removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-dry-run-'));
@@ -2174,5 +2175,5 @@ try {
 	output.log(`# ${passed} dry-run provider checks passed`);
 } finally {
 	await new Promise((resolve, reject) => requireTs('log4js', import.meta.url).shutdown((error) => (error ? reject(error) : resolve())));
-	fs.rmSync(tmp, { recursive: true, force: true });
+	removeFixture(tmp);
 }

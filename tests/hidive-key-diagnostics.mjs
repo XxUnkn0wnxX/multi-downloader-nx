@@ -11,6 +11,7 @@ import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { Response } from 'undici';
+import { fixtureEntries, removeFixture } from './fixture-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function compile(file) {
@@ -951,12 +952,12 @@ for (const authenticated of [false, true]) {
 				assert.deepEqual(paths(status), [catalog, location]);
 			}
 		}
-		for (const name of fs.readdirSync(config)) {
+		for (const name of fixtureEntries(config)) {
 			const contents = fs.readFileSync(path.join(config, name), 'utf8');
 			assert(![account.authorisationToken, account.refreshToken, 'fixture-account'].some((secret) => contents.includes(secret)));
 		}
 	} finally {
-		fs.rmSync(workingDir, { recursive: true, force: true });
+		removeFixture(workingDir);
 	}
 }
 output.log('HIDIVE status, API routes, key diagnostics and session recovery passed');
