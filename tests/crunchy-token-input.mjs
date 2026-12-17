@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -40,7 +41,7 @@ try {
 			{
 				exports,
 				module,
-				require: (id) => (id === './module.http-rate-limit' ? rateLimits : requireFn(id)),
+				require: (id) => (id === 'node:async_hooks' ? { AsyncLocalStorage } : id === './module.http-rate-limit' ? rateLimits : requireFn(id)),
 				process,
 				console: output,
 				URL,
@@ -174,6 +175,7 @@ try {
 	let loadBinCalls = 0;
 	let parsedArgv = {};
 	const stubs = {
+		'./modules/module.fetch': { requestPreview: new AsyncLocalStorage() },
 		open: {
 			__esModule: true,
 			default: async (url) => {
@@ -250,7 +252,6 @@ try {
 		'./modules/module.langsData',
 		'./modules/module.merger',
 		'./modules/cdm',
-		'./modules/module.fetch',
 		'./modules/module.filename',
 		'./modules/module.downloadArchive',
 		'./modules/module.parseSelect',

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import output from 'node:console';
 import process from 'node:process';
@@ -692,6 +693,7 @@ function dubFamily(family, bandwidth, server, sourceUrl) {
 const audioMap = { 'audio.example.test': { video: [], audio: [originalAudio] } };
 currentMap['current.example.test'].audio = [originalAudio];
 const deps = {
+	'./modules/module.fetch': { requestPreview: new AsyncLocalStorage() },
 	'./modules/module.account-display': compile('modules/module.account-display.ts', {}),
 	'./modules/module.fork-display': forkDisplay,
 	'./modules/module.crunchy-session-store': compile('modules/module.crunchy-session-store.ts', {}),
@@ -855,7 +857,6 @@ const other = new Set([
 	'./modules/module.fontsData',
 	'./modules/module.app-args',
 	'./modules/module.merger',
-	'./modules/module.fetch',
 	'./modules/module.parseSelect',
 	'./modules/module.args',
 	'./modules/module.vtt2ass',
@@ -969,6 +970,7 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	service.req = {
 		argv: { debug: !!extraOptions.testGuiDebug },
 		async getData(target, opts = {}) {
+			if (target.includes('/play?') || opts.method === 'DELETE') assert.equal(deps['./modules/module.fetch'].requestPreview.getStore(), !!options.dryRun);
 			requests.push([target, opts.method, opts]);
 			timeline.push({ kind: opts.method ?? 'GET', target });
 			if (target.startsWith(`${licenseOrigin}/`)) return fixtureLicenseRequest(target, opts);
@@ -1145,12 +1147,14 @@ assert(!plainPreview.requests.some(([target]) => target.includes('/sessions')));
 const chromeAudioPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/web\/chrome\/play\?queue=0$/.test(target));
 assert(chromeAudioPlay, 'DASH audio uses the selected Chrome web route');
 assert.equal(chromeAudioPlay[2].traceHttp, true);
+assert.equal(chromeAudioPlay[2].debugMethodAndHeaders, true);
 assert(!plainPreview.logs.some(([line]) => String(line).includes('license accepted')));
 assert.equal(chromeAudioPlay[2].headers.Authorization, 'Bearer synthetic-web-access-token');
 assert.equal(chromeAudioPlay[2].headers['User-Agent'], chromeUserAgent);
 const genericVideoPlay = plainPreview.requests.find(([target]) => /\/v3\/ID0\/tv\/android_tv\/play\?queue=0$/.test(target));
 assert(genericVideoPlay, 'video playback keeps using the original generic fixture session');
 assert.equal(genericVideoPlay[2].traceHttp, true);
+assert.equal(genericVideoPlay[2].debugMethodAndHeaders, true);
 assert.equal(genericVideoPlay[2].headers.Authorization, 'Bearer test');
 assertPublicManifestUserAgent(plainPreview, (target) => target.includes('/v2/manifest/ID0/static/'), undefined);
 const chromeAudioDelete = plainPreview.requests.find(([target, method]) => method === 'DELETE' && target.endsWith('/v1/token/ID0/audio-token'));

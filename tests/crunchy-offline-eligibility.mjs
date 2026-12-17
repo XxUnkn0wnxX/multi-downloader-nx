@@ -44,6 +44,7 @@ const languages = [
 	{ code: 'spa', cr_locale: 'es-ES' }
 ];
 const deps = {
+	'./modules/module.fetch': { requestPreview: new AsyncLocalStorage() },
 	path,
 	'node:async_hooks': { AsyncLocalStorage },
 	'./modules/log': {

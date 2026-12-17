@@ -1816,6 +1816,10 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async downloadEpisode(selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions = this.mediaSessions(options)) {
+		return reqModule.requestPreview.run(!!options.dryRun, () => this.runEpisode(selected, options, sessions));
+	}
+
+	private async runEpisode(selected: NewHidiveEpisodeExtra, options: Record<string, any>, sessions: MediaSessions | undefined) {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
@@ -1828,6 +1832,10 @@ export default class Hidive implements ServiceClass {
 	}
 
 	public async downloadSingleEpisode(id: number, options: Record<string, any>, sessions = this.mediaSessions(options)) {
+		return reqModule.requestPreview.run(!!options.dryRun, () => this.runSingleEpisode(id, options, sessions));
+	}
+
+	private async runSingleEpisode(id: number, options: Record<string, any>, sessions: MediaSessions | undefined) {
 		if (!sessions) return { isOk: false };
 		const service = sessions.primary;
 		const owner = sessions.primaryOwner;
@@ -2312,7 +2320,11 @@ export default class Hidive implements ServiceClass {
 		return { isOk: { error: result.error, data: media, fileName: result.fileName }, value: undefined };
 	}
 
-	public async downloadMPD(
+	public downloadMPD(...args: Parameters<Hidive['runMPD']>) {
+		return reqModule.requestPreview.run(!!args[3].dryRun, () => this.runMPD(...args));
+	}
+
+	private async runMPD(
 		streamPlaylists: MPDParsed,
 		subs: Subtitle[],
 		selectedEpisode: NewHidiveEpisodeExtra,

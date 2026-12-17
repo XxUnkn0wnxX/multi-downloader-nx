@@ -103,7 +103,7 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 		'./log': { console: { ...output, debug: (message) => debugMessages.push(`[DEBUG] ${format(message)}`) } }
 	};
 	vm.runInThisContext(`(function(exports, module, require) { ${code}\n})`, { filename: 'module.fetch.ts' })(exports, module, (id) => stubs[id] ?? require(id));
-	const { Req } = module.exports;
+	const { Req, requestPreview } = module.exports;
 	const sockets = new Set();
 	const servers = [];
 	const sessions = new Set();
@@ -344,6 +344,31 @@ if (process.env.ANIDL_HTTP2_FIXTURE_CHILD !== '1') {
 				debugMessages.length = 0;
 			}
 		}
+		// Programmatic previews and downloads can use the same client with conflicting CLI defaults.
+		await Promise.all(
+			[true, false].map((dryRun) =>
+				requestPreview.run(dryRun, async () => {
+					await Promise.resolve();
+					const target = playback + '&preview=' + dryRun;
+					const result = await traceReq.getData(target, { quietDebug: true, traceHttp: true, debugMethodAndHeaders: true, headers: closeOptions.headers });
+					assert.equal(await result.res.text(), 'h2-ok');
+					const index = debugMessages.findIndex((line) => line.includes(target));
+					assert(index >= 0);
+					assert.equal(debugMessages[index].includes('[Dry-Run]'), dryRun);
+					assert.equal(debugMessages[index + 1].includes('[Dry-Run]'), dryRun);
+					assert.match(debugMessages[index + 2], /method: 'GET'/);
+					assert.match(debugMessages[index + 2], /FixturePhone/);
+					const tag = debugMessages[index].match(/\[HTTP #\d+\]/)[0];
+					assert.equal(debugMessages.find((line) => line.includes(tag + ' ←')).includes('[Dry-Run]'), dryRun);
+				})
+			)
+		);
+		assert.equal(requestPreview.getStore(), undefined);
+		debugMessages.length = 0;
+		assert.equal((await traceReq.getData('http://localhost/synthetic', auth)).ok, false);
+		assert.equal(debugMessages.length, 1);
+		assert.match(debugMessages[0], /\[Dry-Run\] Request blocked before dispatch/);
+		debugMessages.length = 0;
 		argv.debug = false;
 		const quiet = new Req();
 		await (await quiet.getData(cleanup, closeOptions)).res.text();

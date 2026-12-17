@@ -2117,7 +2117,7 @@ export default class Crunchy implements ServiceClass {
 		const url = new URL(`/playback/v2/${encodeURIComponent(contentId)}/android/phone/download`, domain.cr_www);
 		url.searchParams.set('resolution', String(resolution));
 		const debug = this.debug || this.req.argv?.debug;
-		const dryRun = this.req.argv?.dryRun;
+		const dryRun = reqModule.requestPreview.getStore() ?? this.req.argv?.dryRun;
 		const acquisitionLabel = `${dryRun ? '[Dry-Run]' : '[DEBUG]'} Offline acquisition`;
 		if (debug) console.debug(`${acquisitionLabel} GET ${url}`);
 		const lease = await boundedRequest(
@@ -3577,6 +3577,10 @@ export default class Crunchy implements ServiceClass {
 	}
 
 	public async downloadEpisode(data: CrunchyEpMeta, options: CrunchyDownloadOptions, isSeries?: boolean): Promise<boolean> {
+		return reqModule.requestPreview.run(!!options.dryRun, () => this.runEpisode(data, options, isSeries));
+	}
+
+	private async runEpisode(data: CrunchyEpMeta, options: CrunchyDownloadOptions, isSeries?: boolean): Promise<boolean> {
 		options = { ...options };
 		const state: PlaybackRecoveryState = {
 			budget: options.queueRecovery ?? this.commandRecovery ?? { used: false },
@@ -3998,6 +4002,7 @@ export default class Crunchy implements ServiceClass {
 								}
 								const response = await this.req.getData(this.playbackURL(route.video, source.guid), {
 									...this.playbackHeaders(route.video),
+									debugMethodAndHeaders: true,
 									traceHttp: true,
 									signal,
 									onResponse: observePlayback,
@@ -4026,6 +4031,7 @@ export default class Crunchy implements ServiceClass {
 												{
 													...headers,
 													signal,
+													debugMethodAndHeaders: true,
 													traceHttp: true,
 													onResponse: observePlayback,
 													...(options.queueRecovery ? { quietErrors: true, deferErrorBody: true } : {})
@@ -4771,7 +4777,11 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
-	public async downloadMediaList(
+	public downloadMediaList(...args: Parameters<Crunchy['runMediaList']>) {
+		return reqModule.requestPreview.run(!!args[1].dryRun, () => this.runMediaList(...args));
+	}
+
+	private async runMediaList(
 		medias: CrunchyEpMeta,
 		options: CrunchyDownloadOptions,
 		globalPass?: GlobalVideoPass,
@@ -5162,7 +5172,7 @@ export default class Crunchy implements ServiceClass {
 			}
 			const fetchPlayback = async (url: string, track: 'video' | 'audio' = 'video'): Promise<{ ok: boolean; status?: number; authRejected?: boolean; transportError?: boolean; res?: { json: () => Promise<any> } }> => {
 				const auth = track === 'audio' ? audioAuth : videoAuth;
-				const headers = { ...this.playbackHeaders(auth), traceHttp: true };
+				const headers = { ...this.playbackHeaders(auth), traceHttp: true, debugMethodAndHeaders: true };
 				if (!globalPass && !recoveryBudget) {
 					const response = await this.req.getData(url, { ...headers, onResponse: observePlayback });
 					return { ...response, status: response.res?.status ?? response.error?.res?.status, authRejected: !response.ok && await playbackCredentialsRejected(response.res) };
@@ -6101,7 +6111,7 @@ export default class Crunchy implements ServiceClass {
 								if (!token || kept.has(releaseKey(token, owner))) continue;
 								kept.add(releaseKey(token, owner));
 								if (owner.slot !== 'legacy' && !this.sessionIsCurrent(owner.session) && !(await verifyOwner(owner, owner === videoAuth ? 'Video' : 'Audio'))) return undefined;
-								if (!routing.offline) await this.req.getData(`${this.playbackTokenURL(owner, contentId, token)}/keepAlive?playhead=1`, { ...this.playbackHeaders(owner), method: 'PATCH' });
+								if (!routing.offline) await this.req.getData(`${this.playbackTokenURL(owner, contentId, token)}/keepAlive?playhead=1`, { ...this.playbackHeaders(owner), method: 'PATCH', debugMethodAndHeaders: true });
 							}
 							if (routing.offline && (videoAuth.session.account_id !== offlineLease!.accountId || videoAuth.session.device_id !== offlineLease!.deviceId)) {
 								console.error('Offline license owner changed'); return undefined;

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as yamlCfg from './module.cfg-loader';
 import * as yargs from './module.app-args';
 import { console } from './log';
@@ -37,6 +38,9 @@ const authPool: NonNullable<Agent.Options['factory']> = (origin, options) => {
 let authAgent: Agent | undefined;
 let mediaHttp1Agent: Agent | undefined;
 let traceSequence = 0;
+
+// A programmatic download can override the CLI mode. Concurrent calls must not change each other's logs.
+export const requestPreview = new AsyncLocalStorage<boolean>();
 
 function traceDestination(address: string): string {
 	const url = URL.parse(address);
@@ -133,6 +137,7 @@ export class Req {
 
 	async getData(durl: string, params: Partial<RequestInit & CustomParams> = {}): Promise<GetDataResponse> {
 		const method = params.method || 'GET';
+		const dryRun = requestPreview.getStore() ?? this.argv.dryRun;
 		// Explicit false keeps routine bulk-transfer requests on the regular debug path.
 		const traceHttp = (this.experimentalHttpTrace && params.traceHttp !== false) || (this.debug && params.traceHttp === true);
 		const options: RequestInit = { method };
@@ -145,7 +150,8 @@ export class Req {
 		}
 		if (params.requireHttp2) {
 			if (!URL.canParse(durl) || new URL(durl).protocol !== 'https:') {
-				if (traceHttp) startHttpTrace(method, durl, 'HTTP/2 required', options, params.traceHttp, this.argv.dryRun)('blocked before dispatch: HTTPS required');
+				if (traceHttp && dryRun) console.debug('[Dry-Run] Request blocked before dispatch: HTTPS required');
+				else if (traceHttp) startHttpTrace(method, durl, 'HTTP/2 required', options, params.traceHttp)('blocked before dispatch: HTTPS required');
 				return { ok: false, error: new AuthHttp2RequiredError() };
 			}
 			options.redirect = params.redirect === 'error' ? 'error' : 'manual';
@@ -180,11 +186,11 @@ export class Req {
 					`${params.requireHttp2 ? 'HTTP/2 required' : mediaHttp1 ? 'HTTP/1.1 media' : 'HTTP/2 preferred'}, ${useProxy ? 'proxy' : 'direct'}`,
 					options,
 					params.traceHttp,
-					this.argv.dryRun
+					dryRun
 				)
 			: undefined;
 		if (this.debug && (!params.quietDebug || params.debugMethodAndHeaders)) {
-			console.debug(this.argv.dryRun ? '[Dry-Run] FETCH OPTIONS:' : '[DEBUG] FETCH OPTIONS:');
+			console.debug(dryRun ? '[Dry-Run] FETCH OPTIONS:' : '[DEBUG] FETCH OPTIONS:');
 			console.debug(params.debugMethodAndHeaders ? { method, headers: options.headers } : options);
 		}
 

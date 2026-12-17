@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-dry-run-'));
 process.env.ANIDL_HOME = tmp; // Real merger and manifest imports initialize the logger.
 const logs = [];
+const requestPreview = new AsyncLocalStorage();
 const fakeConsole = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => logs.push([method, args.map(String).join(' ')])]));
 const jsonResponse = (value) => ({ ok: true, res: { ok: true, json: async () => value, text: async () => JSON.stringify(value) } });
 const textResponse = (value) => ({ ok: true, res: { text: async () => value, json: async () => JSON.parse(value) } });
@@ -180,7 +182,7 @@ function loadHidive(mpd = hidiveManifest, canDecrypt = false, cliArgv = {}, arch
 				hd_androidtv_userAgent: 'fixture-tv'
 			}
 		},
-		'./modules/module.fetch': { Req: class {} },
+		'./modules/module.fetch': { Req: class {}, requestPreview },
 		'./modules/module.filename': {
 			...filenames,
 			__esModule: true,
@@ -1637,8 +1639,10 @@ try {
 					loadNewHDToken: (slot = 'api') => (fault === 'missing slot' && slot !== 'api' ? {} : saved[slot])
 				},
 				'./modules/module.fetch': {
+					requestPreview,
 					Req: class {
 						async getData(url, { method, headers, body, redirect }) {
+							assert.equal(requestPreview.getStore(), dryRun);
 							const slot = ['api', 'web', 'android', 'androidtv'].find((slot) => headers['User-Agent'] === ua(slot));
 							assert(slot);
 							assert.equal(headers['User-Agent'], ua(slot));

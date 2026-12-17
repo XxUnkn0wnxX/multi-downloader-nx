@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import { require as requireTs } from 'tsx/cjs/api';
@@ -69,6 +70,7 @@ function fixture(apiKey, responses, token = { authorisationToken: 'synthetic-aut
 		},
 		'./modules/module.api-urls': { api: { hd_new_api: apiBase, hd_new_apiKey: apiKey, hd_new_version: 'test' } },
 		'./modules/module.fetch': {
+			requestPreview: new AsyncLocalStorage(),
 			Req: class {
 				async getData(url, options) {
 					requests.push({ url, ...options, headers: { ...options.headers } });

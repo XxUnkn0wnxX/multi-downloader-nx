@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createCipheriv } from 'node:crypto';
@@ -1578,6 +1579,7 @@ class MergerFixture {
 }
 let expectGuiArguments = false;
 const mediaDeps = {
+	'./modules/module.fetch': { requestPreview: new AsyncLocalStorage() },
 	'./modules/module.app-args': {
 		appArgv: (_cfg, isGUI, provider) => {
 			if (expectGuiArguments) assert.deepEqual([isGUI, provider], [true, 'crunchy']);
@@ -1751,7 +1753,6 @@ mediaDeps['./modules/module.download-log'] = compile('modules/module.download-lo
 const ignored = new Set([
 	'./modules/module.fontsData',
 	'./modules/module.app-args',
-	'./modules/module.fetch',
 	'./modules/module.parseSelect',
 	'./modules/module.args',
 	'./modules/module.vtt2ass',
@@ -8128,7 +8129,10 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 					}
 					if (url.pathname.endsWith('/play') || url.pathname.endsWith('/android/phone/download')) {
 						const download = url.pathname.endsWith('/download');
-						if (!download) assert.equal(options.traceHttp, true, 'trace playback during discovery and execution');
+						if (!download) {
+							assert.equal(options.traceHttp, true, 'trace playback during discovery and execution');
+							assert.equal(options.debugMethodAndHeaders, true);
+						}
 						assert.equal(download, offlineLic);
 						assert(url.pathname.includes('/JA/'));
 						const owner = bearer === `Bearer ${phone.access_token}` ? phone : videoOwner;
@@ -8162,7 +8166,7 @@ assert.equal(mediaRequests.filter((r) => r.target === 'https://api.example.test/
 						};
 					}
 					if (options.method === 'DELETE' || options.method === 'PATCH') {
-						assert.equal(!!options.debugMethodAndHeaders, options.method === 'DELETE', 'only cleanup restores the fetch options dump');
+						assert.equal(options.debugMethodAndHeaders, true, 'show method and headers for keep-alive and cleanup');
 						assert.equal(options.traceHttp, undefined, 'keep token URLs out of full playback traces');
 						const token = url.pathname.split('/').at(options.method === 'PATCH' ? -2 : -1);
 						const lease = leases.get(token);
