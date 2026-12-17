@@ -209,19 +209,38 @@ const country = (callerCountryCode) => success({ callerCountryCode, countryCodes
 	assert.equal((await invalid.service.doSearch({ search: 'Invalid', 'search-type': 'movie_listing' }, true)).isOk, false);
 	assert.equal(invalid.requests.length, 0);
 
-	const limited = fixture(key, [hitPage(), success(guestToken, 201), page(101, [first], true, 201), failure(429)], {});
-	const partial = await limited.service.doSearch({ search: 'Fixture search' }, true);
-	assert.deepEqual(
-		Array.from(partial.value, (item) => item.id),
-		allHits
-	);
-	assert.deepEqual(
-		limited.requests.slice(1).map(({ url }) => url.slice(apiBase.length)),
-		[guest, '/v4/series/101?rpp=20', '/v4/series/101?rpp=20&lastSeen=201']
-	);
-	assert(limited.logs.includes('  [S.201] First season'));
-	assert(limited.logs.includes('  Season list incomplete.'));
-	assert.equal(limited.saves.length, 0);
+	for (const debug of [false, true]) {
+		const hits = [hit(105, 'Split season', 2), hit(106, 'Empty catalogue', 1), hit(107, 'No seasons', 0)];
+		const complete = fixture(key, [success({ results: [{ hits }] }), success(guestToken, 201), page(105, [first], false, first.id), page(106, []), page(107, [])], {});
+		complete.service.debug = debug;
+		await complete.service.doSearch({ search: 'Fixture search' }, true);
+		assert(complete.logs.includes('[Z.105] Split season (2 Seasons)'));
+		assert(complete.logs.includes('[Z.106] Empty catalogue (1 Season)'));
+		assert.deepEqual(
+			complete.logs.filter((line) => line.startsWith('  ')),
+			['  [S.201] First season', '  HIDIVE returned 1 of 2 advertised seasons.', '  HIDIVE returned 0 of 1 advertised season.', '  No seasons found.']
+		);
+		assert.deepEqual(
+			complete.requests.slice(1).map(({ url }) => url.slice(apiBase.length)),
+			[guest, '/v4/series/105?rpp=20', '/v4/series/106?rpp=20', '/v4/series/107?rpp=20']
+		);
+
+		const limited = fixture(key, [hitPage(), success(guestToken, 201), page(101, [first], true, 201), failure(429)], {});
+		limited.service.debug = debug;
+		const partial = await limited.service.doSearch({ search: 'Fixture search' }, true);
+		assert.deepEqual(
+			Array.from(partial.value, (item) => item.id),
+			allHits
+		);
+		assert.deepEqual(
+			limited.requests.slice(1).map(({ url }) => url.slice(apiBase.length)),
+			[guest, '/v4/series/101?rpp=20', '/v4/series/101?rpp=20&lastSeen=201']
+		);
+		assert(limited.logs.includes('  [S.201] First season'));
+		assert(limited.logs.includes('  Season list incomplete.'));
+		assert(!limited.logs.some((line) => line.includes('advertised seasons')));
+		assert.equal(limited.saves.length, 0);
+	}
 }
 
 {

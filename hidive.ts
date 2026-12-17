@@ -1250,14 +1250,17 @@ export default class Hidive implements ServiceClass {
 		console.info('Search Results:');
 		for (const hit of searchItems) {
 			const fullType = hit.type === 'VOD_SERIES' ? `Z.${hit.id}` : hit.type === 'VOD_VIDEO' ? `E.${hit.id}` : `${hit.type} #${hit.id}`;
-			console.log(`[${fullType}] ${hit.name} ${hit.seasonsCount ? '(' + hit.seasonsCount + ' Seasons)' : ''}`);
+			const seasonLabel = hit.seasonsCount === 1 ? 'Season' : 'Seasons';
+			console.log(`[${fullType}] ${hit.name} ${hit.seasonsCount ? `(${hit.seasonsCount} ${seasonLabel})` : ''}`);
 			if (seasonLists && hit.type === 'VOD_SERIES') {
 				const list = seasonLists.get(hit.id);
 				for (const season of list?.seasons ?? []) {
 					const title = season.title || (Number.isSafeInteger(season.seasonNumber) ? `Season ${season.seasonNumber}` : 'Season');
 					console.log(`  [S.${season.id}] ${title}`);
 				}
-				if (!list?.complete || list.seasons.length < hit.seasonsCount) console.info(`  ${list?.seasons.length ? 'Season list incomplete' : 'Season IDs unavailable'}.`);
+				if (!list?.complete) console.info(`  ${list?.seasons.length ? 'Season list incomplete' : 'Season IDs unavailable'}.`);
+				else if (list.seasons.length < hit.seasonsCount)
+					console.info(`  HIDIVE returned ${list.seasons.length} of ${hit.seasonsCount} advertised ${seasonLabel.toLowerCase()}.`);
 				else if (!list.seasons.length) console.info('  No seasons found.');
 			}
 		}
