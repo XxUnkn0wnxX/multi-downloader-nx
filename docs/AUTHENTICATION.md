@@ -4,6 +4,19 @@
 
 Open a terminal in your extracted AniDL folder. Windows examples use PowerShell; the `.\aniDL.exe` command also works in Command Prompt. Choose **Linux and macOS** for Terminal.
 
+<a id="windows-firewall-prompt"></a>
+
+<details>
+<summary>🪟 Why is Windows Firewall asking about Electron?</summary>
+
+The first time you open a Crunchyroll or HIDIVE sign-in window, AniDL unpacks Electron into the `electron-runtime` folder beside `aniDL.exe`. Windows Firewall may ask whether to allow access.
+
+Select **Show more** and check that the path points to `electron-runtime\electron.exe` inside your AniDL folder. Choose **Allow** only if you started sign-in, trust that copy of Electron and want to grant access on the networks shown. If you're unsure, choose **Cancel**.
+
+<img src="imgs/cli/windows-electron-firewall.png" width="520" alt="Windows Security prompt for Electron with the Allow button outlined in gold at the bottom left.">
+
+</details>
+
 ## Crunchyroll
 
 🔄 **Previously used `--auth` for Crunchyroll phone sign-in?** Use `--service crunchy --device android`. HIDIVE uses `--auth`.

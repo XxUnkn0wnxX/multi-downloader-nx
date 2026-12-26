@@ -265,7 +265,7 @@ The config keys for Bento4 and aria2c are `mp4decrypt` and `aria2c`, respectivel
 
 Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. You run every command on your computer. The [sign-in guide](AUTHENTICATION.md) shows the full steps.
 
-**Windows users** may see a Windows Firewall prompt when the first Crunchyroll or HIDIVE sign-in window opens. AniDL unpacks Electron into `electron-runtime` beside the executable on first use. Check the app name and location in the prompt before deciding whether to allow access.
+If Windows Firewall asks about Electron, see [what to check before choosing Allow](AUTHENTICATION.md#windows-firewall-prompt).
 
 **Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio. On Alpine or headless Linux, choose **Android TV only** or **Web only** below. You can enter a TV activation code on another device or import an existing web cookie.
 
