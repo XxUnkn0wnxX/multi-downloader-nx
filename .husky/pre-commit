@@ -1,1 +1,1 @@
-npx tsc
+pnpm exec tsc

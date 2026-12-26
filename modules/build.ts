@@ -11,7 +11,9 @@ import { copyReleaseDocs } from './module.archive-docs';
 import { copyTerminalLaunchers } from './module.archive-launchers';
 import { stagePhoneRuntimeArchive } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+import { archiveExclusions, removeBuildOutput } from './module.build-files';
+import { resolve7Zip } from './module.build-7zip';
 import esbuild from 'esbuild';
 import path from 'path';
 
@@ -23,7 +25,7 @@ type BuildTypes = `${'windows' | 'macos' | 'linux' | 'linuxstatic' | 'alpine'}-$
 	const buildType = process.argv[2] as BuildTypes;
 	const isGUI = process.argv[3] === 'true';
 
-	buildBinary(buildType, isGUI);
+	await buildBinary(buildType, isGUI);
 })();
 
 // main
@@ -41,6 +43,13 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 		console.error('Unknown build type!');
 		process.exit(1);
 	}
+	const sevenZip = resolve7Zip();
+	if (!sevenZip) {
+		process.exitCode = 1;
+		return;
+	}
+	if (process.platform === 'win32') console.info(`[Build] Using 7-Zip at ${sevenZip}`);
+
 	// A developer installation can link to its persistent data root.
 	await modulesCleanup('./package.json');
 	if (fs.existsSync('./node_modules')) await modulesCleanup('./node_modules');
@@ -50,7 +59,7 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	const buildFull = `${buildStr}-${getFriendlyName(buildType)}-${gui ? 'gui' : 'cli'}`;
 	const buildDir = `${buildsDir}/${buildFull}`;
 	if (fs.existsSync(buildDir)) {
-		fs.rmSync(buildDir, { recursive: true, force: true });
+		removeBuildOutput(buildDir);
 	}
 	fs.mkdirSync(buildDir, { recursive: true });
 	console.info('Running esbuild');
@@ -108,16 +117,16 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 	const dataStaging = fs.mkdtempSync(path.join(buildsDir, '.anidl-data-'));
 	try {
 		stageReleaseUserData(dataStaging, './config-defaults');
-		execFileSync('7z', ['a', '-tzip', '-mx=0', path.resolve(buildDir, dataArchiveName), '.'], { cwd: dataStaging });
+		execFileSync(sevenZip, ['a', '-tzip', '-mx=0', ...archiveExclusions, path.resolve(buildDir, dataArchiveName), '.'], { cwd: dataStaging });
 	} finally {
-		fs.rmSync(dataStaging, { recursive: true, force: true });
+		removeBuildOutput(dataStaging);
 	}
 
 	console.info(`[Build] Build completed`);
 
 	// Zipping
 	console.info(`[Zip] Zipping build...`);
-	execSync(`7z a -t7z "${buildsDir}/${buildFull}.7z" "${buildDir}"`, { stdio: [0, 1, 2] });
+	execFileSync(sevenZip, ['a', '-t7z', ...archiveExclusions, `${buildsDir}/${buildFull}.7z`, buildDir], { stdio: 'inherit' });
 	console.info(`[Zip] Zipping completed`);
 
 	// Checksum

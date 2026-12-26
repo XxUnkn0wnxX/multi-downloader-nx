@@ -1,10 +1,11 @@
 import fs from 'fs';
 import path from 'path';
+import { isDesktopMetadata } from './module.build-files';
 
 export const privateDeviceFile = /\.(?:wvd|cert|pem)$/i;
 
 export function isPublicDocEntry(file: string) {
-	if (privateDeviceFile.test(file)) return false;
+	if (privateDeviceFile.test(file) || isDesktopMetadata(path.basename(file))) return false;
 	const entry = fs.lstatSync(file);
 	return entry.isFile() || entry.isDirectory();
 }

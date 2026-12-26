@@ -16,6 +16,7 @@ import { removeFixture } from './fixture-files.mjs';
 const { URL, URLSearchParams, AbortController, Headers, Response, TextEncoder, TextDecoder } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nativeRequire = createRequire(import.meta.url);
+const version = nativeRequire('../package.json').version;
 const transformed = new Map();
 const adnNotice = 'ADN is disabled until maintenance can be completed.';
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
@@ -172,9 +173,9 @@ async function run(
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
 		}
-		if (exactMessage === adnNotice) {
+		if (exactMessage === adnNotice || (exactMessage === version && args.length === 1)) {
 			for (const file of ['modules/module.cfg-loader.ts', 'modules/module.app-args.ts', 'modules/module.downloadArchive.ts'])
-				assert.equal(cache.has(path.join(root, file)), false, `unexpected import during maintenance: ${file}`);
+				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before configuration: ${file}`);
 			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
 		}
 		if (instanceBusy) {
@@ -263,10 +264,22 @@ for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive']]) {
 await run(['--update', '--auth'], { page: /Use --update on its own/ });
 await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'], { page: /Use --update on its own/ });
 
+// A standalone version query must not depend on a working config or dispatch a service.
+for (const flag of ['--version', '-v']) {
+	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
+}
+for (const service of ['crunchy', 'hidive']) {
+	await run(['--service', service, '--version'], { exitCode: 0, exactMessage: version });
+}
+for (const service of ['crunchy', "'crunchy'", "['crunchy']"]) {
+	await run(['--check-status'], { defaults: 'global:\n  service: ' + service + '\n', page: serviceFirstHelpError });
+}
+
 // Provider actions still need an explicit supported service at the front.
 for (const args of [
-	['--version'],
-	['-v'],
+	['--version', '--auth'],
+	['-v', '--service', 'hidive'],
+	['--dry-run', '--version'],
 	['--dry-run'],
 	['--device'],
 	['--token', '--service', 'crunchy'],

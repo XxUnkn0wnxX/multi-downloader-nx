@@ -77,7 +77,7 @@ CLI flags can override settings saved for a service or shared across services. A
 
 ## Build from source
 
-For developers and advanced users, the [developer guide](DEVELOPMENT.md#build-from-source) explains how to run AniDL from a checkout and build the CLI locally.
+The [developer guide](DEVELOPMENT.md#build-from-source) covers guided builds and rebuilds for Windows, macOS and Linux, manual setup and troubleshooting.
 
 ## Fork builds and releases
 

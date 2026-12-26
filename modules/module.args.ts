@@ -933,7 +933,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'service',
-		describe: `Start with --service followed by ${availableCliServices.join(' or ')}. Specify one service per command. Add --help to see its commands. A standalone --update needs no service. ${adnMaintenanceNotice}`,
+		describe: `For service commands, start with --service followed by ${availableCliServices.join(' or ')}. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version and --update work without a service. ${adnMaintenanceNotice}`,
 		docDescribe: true,
 		group: 'util',
 		service: ['all'],

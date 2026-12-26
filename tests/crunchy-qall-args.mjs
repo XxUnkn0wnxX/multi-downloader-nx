@@ -1319,12 +1319,16 @@ assert.match(helpRow(explicitDefaults, '--cs,'), /\(Config: "web"\)$/);
 assert.match(helpRow(explicitDefaults, '--disctmr,'), /\(Config: 0\)$/);
 assert.match(helpRow(help(['--service', 'crunchy', '--help'], yamlConfig), '--qall'), /\(Config: false\)$/);
 const helpConfig = {
-	global: { q: 3, qall: ['jpn', 'deu'], vstream: 'web', astream: 'androidtv', 'search-type': 'series' },
+	global: { service: 'crunchy', q: 3, qall: ['jpn', 'deu'], vstream: 'web', astream: 'androidtv', 'search-type': 'series' },
 	crunchyroll: { q: 7, vs: 'android', qall: 'jpn' },
 	hidive: { as: 'android', defaultAudio: 'jpn', defaultSub: 'deu', proxy: 'https://fixture-user:fixture-password@proxy.invalid' }
 };
 const crHelp = help(['--service', 'crunchy', '--help'], helpConfig);
 const hdHelp = help(['--service', 'hidive', '--help'], helpConfig);
+for (const text of [crHelp, hdHelp]) {
+	assert.match(helpRow(text, '--service'), /CLI defaults cannot select a service/);
+	assert.doesNotMatch(helpRow(text, '--service'), /\((?:Config|Default):/);
+}
 assert.match(helpRow(crHelp, '-q'), /\(Config: 7\)$/);
 assert.match(helpRow(hdHelp, '-q'), /\(Config: 3\)$/);
 assert.match(helpRow(crHelp, '--qall'), /\(Config: "jpn"\)$/);
@@ -1429,6 +1433,9 @@ const section = (name, service = 'crunchy') => {
 assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`crunchyroll\.discovery-timmer` or `global\.discovery-timmer`/);
 assert.match(section('--service', null), /`For service commands`/);
 assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
+assert.doesNotMatch(section('--service', null), /global\.service|\*\*Default\*\*/);
+assert.match(section('--service', null), /CLI defaults cannot select a service/);
+assert.match(globalReference, /aniDL --version.*aniDL -v/);
 assert(globalReference.includes(adnMaintenanceNotice));
 assert(providerReferences.adn.includes(adnMaintenanceNotice));
 assert(!docs.includes('--service adn --help'));

@@ -8,7 +8,7 @@ Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animat
 
 ## Build from source
 
-Install Node.js 22.19.0 or newer and pnpm 10 or newer. [Node.js](https://nodejs.org/) · [pnpm](https://pnpm.io/)
+Use the [build scripts](#build-or-rebuild-the-cli) for guided setup on Windows, macOS and Linux, or [build manually](#build-manually-without-pulling) with your installed tools.
 
 Choose HTTPS or SSH and clone one repository below. To work on your own fork, replace `YOURNAME` with its GitHub owner. When creating your fork on GitHub, leave **Copy the main branch only** unchecked so it includes `develop`.
 
@@ -47,6 +47,60 @@ git clone --branch develop git@github.com:YOURNAME/multi-downloader-nx.git
 ```
 
 </details>
+
+### Build or rebuild the CLI
+
+Choose the branch yourself or extract a complete source ZIP. Close any programs running from `lib/`. Each run replaces generated files and previous packages in that checkout, keeping `lib/.AniDL/`. Move anything else you want to keep out of `lib/` first.
+
+| System | Build the native package | Compile without 7-Zip |
+| --- | --- | --- |
+| Windows | `.\dev-build-windows.cmd` | `.\dev-build-windows.cmd --local` |
+| macOS | `zsh dev-build-macos.zsh` | `zsh dev-build-macos.zsh --local` |
+| Linux | `sh dev-build-linux.sh` | `sh dev-build-linux.sh --local` |
+
+Run the same command from the source root for a first build or rebuild. On Windows you can also double-click `dev-build-windows.cmd`. It runs in Command Prompt. No PowerShell policy change is needed.
+
+- **Updates.** Both modes try a fast-forward pull from the current branch’s upstream before installing locked dependencies. Local changes, a source ZIP, missing Git, a detached HEAD or no upstream mean the script builds the files on disk. A failed pull stops the build. The scripts never switch branches, reset or stash.
+- **Setup.** Approve each missing tool individually. The scripts can use WinGet, Homebrew or a supported Linux package manager. They can install pnpm with npm under `.tmp/build-tools/`. CI and redirected runs skip prompts. The scripts leave your shell settings alone.
+- **Output.** The default (also `--package`) produces an unpacked folder, a `.7z` and a `.7z.sha256` in `lib/_builds/` for x64 or ARM64. Keep the executable with its companion files. For `--local`, check the result with `node lib/index.js --version`. Use `--help` to see the options without building.
+
+#### Build manually without pulling
+
+Install [Node.js](https://nodejs.org/) 22.19.0 or newer and [pnpm](https://pnpm.io/installation) 10 or newer. From the source root, run the following for Windows x64. Substitute your target, such as `build-windows-arm64-cli`, `build-macos-arm64-cli`, `build-linux-x64-cli` or `build-alpine-x64-cli`. Packaging already runs its own prebuild.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build-windows-x64-cli
+```
+
+<details>
+<summary>Troubleshoot setup, compilation or packaging</summary>
+
+- **No update or failed pull.** Check `git status` and `git branch -vv`. Install [Git](https://git-scm.com/) if needed. Resolve any divergence yourself or use the manual build above.
+- **Missing or old tools.** Check `node --version` and `pnpm --version` in a new terminal. If your package manager provides an older Node.js, install a supported version from the link above. If PowerShell blocks npm or pnpm, try Command Prompt or the `.cmd` shims. For a checkout-only pnpm install in PowerShell, run the commands below.
+
+  ```powershell
+  npm.cmd install --prefix .tmp\build-tools --no-save --no-package-lock --no-fund --no-audit pnpm@12.31.0
+  $env:Path = "$PWD\.tmp\build-tools\node_modules\.bin;$env:Path"
+  pnpm.cmd --version
+  ```
+
+- **`MODULE_NOT_FOUND` for `@typescript\native\bin\tsc`.** Check `pnpm exec tsc --version`. If that fails, reinstall locked dependencies including dev dependencies. If only `npx tsc` fails on an older checkout, update it or change `exec('npx tsc')` in `tsc.ts` to `exec('pnpm exec tsc')`. There is no need to downgrade npm.
+- **Missing 7-Zip or `spawnSync 7z ENOENT`.** The packaging prebuild checks before cleaning `lib/`. On macOS or Linux, put `7z` or `7zz` on PATH. On Windows it also checks standard install folders. Use the [7-Zip installer](https://www.7-zip.org/download.html) or `winget install --id 7zip.7zip --exact --source winget --no-upgrade`. For an older checkout or custom installation, adjust the folder below and retry from the same PowerShell window.
+
+  ```powershell
+  $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
+  7z.exe i
+  pnpm run build-windows-x64-cli
+  ```
+
+- **Files still in use.** Close AniDL and any terminals or file managers using the output folder, then retry. The build already retries cleanup if desktop metadata reappears.
+
+</details>
+
+### Run from source or compile locally
+
+Use this route to run the CLI with Node.js on any supported platform. Neither direct execution nor plain `pnpm run prebuild-cli` requires 7-Zip.
 
 <details>
 <summary>Install dependencies and open CLI help</summary>
@@ -139,7 +193,7 @@ AniDL data root/                # Launch-specific default or override
 
 </details>
 
-At startup, all three launch modes restore missing starter settings and bundled fonts while preserving existing files. The packaged executable reads the adjacent `anidl-data.zip`. A compiled checkout uses `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
+Standalone `--version` and `-v` return before data setup. At normal startup, all three launch modes restore missing starter settings and bundled fonts while preserving existing files. The packaged executable reads the adjacent `anidl-data.zip`. A compiled checkout uses `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
 The packager stores starter ZIP entries without compression. AniDL reads those directly and validates each requested file’s size and CRC before publishing starter files. For compressed starter entries it warns and calls Windows PowerShell or system `unzip` on macOS and Linux.
 
@@ -152,6 +206,8 @@ Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `
 ## Check a change
 
 The fork’s release target is the CLI. When a shared change touches GUI code, run focused compatibility fixtures for the affected call paths. Full desktop GUI testing is outside this fork’s release scope.
+
+For build changes, run `node tests/archive-staging.mjs` and `node tests/build-tools.mjs`. Exercise the launchers with `node tests/windows-build.mjs` on Windows or `node tests/unix-build.mjs` on macOS and Linux. These tests simulate Git and pnpm commands.
 
 Run the test that covers the behavior you changed. The Crunchyroll maintenance notes cover the Android callback, TV approval, web sign-in window and cookie imports. For aria2c selection, segment ordering and resume checks, run `node tests/aria2-download.mjs`. [Sign-in maintenance notes](CRUNCHYROLL-AUTH.md) · [aria2c tests](../tests/aria2-download.mjs)
 
@@ -172,14 +228,14 @@ pnpm run prettier
 
 </details>
 
-On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including the data-recovery fixture when present. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting. Automatic runs skip changes confined to Markdown, `docs/` or `tools/`. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
+On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including data recovery. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting. On Windows, both Node versions test the launcher, 7-Zip discovery and archive staging, then compile the CLI and run `--version`. These checks skip the Electron download and full packaging. Automatic Tests skips Markdown, `docs/` and standalone maintenance tools. Changes to either build helper in `tools/` still trigger Tests. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
 
 If GitHub prompts you on a new fork, enable workflows in its **Actions** tab first. To run the workflows below from a terminal, install the [GitHub CLI (`gh`)](https://cli.github.com/) and sign in with `gh auth login`. Replace `YOURNAME` in the commands with the GitHub user or organization that owns your fork.
 
-For optional cross-platform data-recovery checks, open **Actions → Developer tests → Run workflow** in your fork and select `develop`. This manual-only workflow runs `tests/user-config.mjs` on macOS (Node 22) and Windows (Node 24); it does not run automatically or count as release proof. [Developer tests workflow](../.github/workflows/developer-tests.yml)
+For additional checks, open **Actions → Developer tests → Run workflow** in your fork and select `develop`. This manual workflow tests data recovery on macOS (Node 22) and Windows (Node 24). It also runs all Linux source tests and the focused Windows build checks on Node 26. These optional checks do not count as release proof. [Developer tests workflow](../.github/workflows/developer-tests.yml)
 
 <details>
-<summary>Run developer data-recovery tests using GitHub CLI</summary>
+<summary>Run Developer tests using GitHub CLI</summary>
 
 ```sh
 gh workflow run developer-tests.yml --repo YOURNAME/multi-downloader-nx --ref develop

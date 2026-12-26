@@ -4,6 +4,8 @@ import fs from 'fs';
 import ignoreFactory from 'ignore';
 import { copyBundledFonts, copyFontGuides } from './modules/module.archive-fonts';
 import { copyTerminalLaunchers } from './modules/module.archive-launchers';
+import { isDesktopMetadata, removeBuildOutput } from './modules/module.build-files';
+import { resolve7Zip } from './modules/module.build-7zip';
 import { developerDataFolder } from './modules/module.user-config';
 import { copyWidevineGuides, isPublicDocEntry, privateDeviceFile } from './modules/module.archive-docs';
 
@@ -23,6 +25,7 @@ const gitignorePath = path.join(__dirname, '.gitignore');
 if (fs.existsSync(gitignorePath)) repositoryIgnore.add(fs.readFileSync(gitignorePath, 'utf8'));
 
 const ignore = [
+	'./dev-build-(windows\\.cmd|macos\\.zsh|linux\\.sh)$',
 	...buildIgnore,
 	'*/\\.git*',
 	'./lib*',
@@ -70,22 +73,28 @@ export { ignore };
 		});
 	};
 
+	// Packaging runs the archiver in a later process. Check first so a missing tool leaves lib intact.
+	if (isPackaging && !resolve7Zip()) {
+		process.exitCode = 1;
+		return;
+	}
+
 	process.stdout.write('Cleaning lib directory... ');
 	const lib = path.join(__dirname, 'lib');
 	if (fs.lstatSync(lib, { throwIfNoEntry: false })?.isDirectory()) {
 		for (const name of fs.readdirSync(lib)) {
-			if (name.toLowerCase() !== developerDataFolder.toLowerCase()) fs.rmSync(path.join(lib, name), { recursive: true, force: true });
+			if (name.toLowerCase() !== developerDataFolder.toLowerCase()) removeBuildOutput(path.join(lib, name));
 		}
 	} else {
 		fs.rmSync(lib, { recursive: true, force: true });
 	}
 	process.stdout.write('✓\nRunning tsc... ');
-	const tsc = exec('npx tsc');
+	const tsc = exec('pnpm exec tsc');
 
 	await waitForProcess(tsc);
 
 	if (!isGUI) {
-		fs.rmSync(path.join('lib', 'gui'), { recursive: true, force: true });
+		removeBuildOutput(path.join('lib', 'gui'));
 	}
 
 	if (!isTest && isGUI) {
@@ -172,7 +181,7 @@ function readDir(
 	const oldConfigPath = path.join(__dirname, 'config');
 	const docsPath = path.join(__dirname, 'docs');
 	itemLoop: for (const item of content) {
-		if (item === 'AGENTS.md' || privateDeviceFile.test(item)) continue;
+		if (item === 'AGENTS.md' || privateDeviceFile.test(item) || isDesktopMetadata(item)) continue;
 		const itemPath = path.join(dir, item);
 		if (
 			(dir === __dirname && item.toLowerCase() === developerDataFolder.toLowerCase()) ||
@@ -200,6 +209,7 @@ async function copyDir(src: string, dest: string) {
 	const entries = await fs.promises.readdir(src, { withFileTypes: true });
 
 	for (const entry of entries) {
+		if (isDesktopMetadata(entry.name)) continue;
 		const srcPath = path.join(src, entry.name);
 		const destPath = path.join(dest, entry.name);
 

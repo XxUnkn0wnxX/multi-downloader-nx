@@ -30,7 +30,7 @@ These options apply across services. Start the command with the service selector
 
 #### `-v, --version`
 
-Print the application version. Put the service selector first, for example `aniDL --service crunchy --version`.
+Run `aniDL --version` or `aniDL -v` to print the base version. A leading service selector is optional. Use `aniDL --debug` for the fork revision and platform.
 
 
 ### Authentication
@@ -299,11 +299,11 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 ### Utilities
 #### `--service`
 
-| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Default** | **Config defaults** |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`] | `` | `global.service` |
+| **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Config defaults** |
+| --- | --- | --- | --- | --- | --- | --- |
+| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`] | `—` |
 
-Start with --service followed by crunchy or hidive. Specify one service per command. Add --help to see its commands. A standalone --update needs no service. ADN is disabled until maintenance can be completed.
+For service commands, start with --service followed by crunchy or hidive. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version and --update work without a service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

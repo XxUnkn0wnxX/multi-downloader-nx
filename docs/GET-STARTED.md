@@ -44,7 +44,7 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
 
 </details>
 
-Use `--help` for shared options. Add `--service crunchy` or `--service hidive` to see the options for that service. To check your installed revision, look for the number after `Rev` in the startup banner.
+Use `--help` for shared options, `--version` or `-v` for the base version, and `--debug` for the fork revision and platform. These commands and `--update` work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
 
 Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -536,6 +536,8 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 4. Check any relative paths in `bin-path.yml` and `dir-path.yml`. They now start at the data root. Run `--service crunchy --help` or `--service hidive --help` to see your saved CLI defaults. Change shell aliases to `--home` or export `ANIDL_HOME` if you use a custom root. For later updates, replace the installation and keep the data root.
 
 ### CLI defaults
+
+Start each service command with `--service crunchy` or `--service hidive`. AniDL selects the service before applying saved defaults, so a `service` entry under `global:` cannot select it for you.
 
 Save your settings in `cli-defaults.yml` in the configuration folder, or use `cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. Each provider supplies its built-in defaults for settings omitted from the file. The Crunchyroll CLI selector is `--service crunchy`.
 

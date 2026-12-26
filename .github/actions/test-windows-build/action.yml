@@ -1,0 +1,34 @@
+name: Test Windows source build
+description: Check the Windows launcher and shared CLI prebuild without packaging a release
+inputs:
+    node-version:
+        description: Node.js major version
+        required: true
+runs:
+    using: composite
+    steps:
+        - uses: pnpm/action-setup@v5
+          with:
+              version: latest
+        - uses: actions/setup-node@v6
+          with:
+              node-version: ${{ inputs.node-version }}
+              cache: pnpm
+              cache-dependency-path: pnpm-lock.yaml
+              check-latest: true
+        - name: Install locked dependencies
+          shell: bash
+          run: pnpm install --frozen-lockfile
+        - name: Test the launcher, tool discovery and archive staging
+          shell: bash
+          run: |
+              set -euo pipefail
+              node tests/windows-build.mjs
+              node tests/build-tools.mjs
+              node tests/archive-staging.mjs
+        - name: Compile and run the CLI
+          shell: bash
+          run: |
+              set -euo pipefail
+              pnpm run prebuild-cli --skip-signin-runtime
+              node lib/index.js --version

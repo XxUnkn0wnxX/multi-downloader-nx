@@ -47,7 +47,7 @@ These options apply across services. Start the command with the service selector
 
 #### \`-v, --version\`
 
-Print the application version. Put the service selector first, for example \`aniDL --service crunchy --version\`.
+Run \`aniDL --version\` or \`aniDL -v\` to print the base version. A leading service selector is optional. Use \`aniDL --debug\` for the fork revision and platform.
 `;
 
 const renderOptions = (options: typeof args, service?: string) => {
@@ -62,7 +62,9 @@ const renderOptions = (options: typeof args, service?: string) => {
 				const flag = (argument.name.length > 1 ? '--' : '-') + argument.name;
 				const provider = argument.service.find((name) => name === service);
 				const serviceDoc = provider && provider !== 'all' ? argument.serviceDocs?.[provider] : undefined;
-				const choices = argument.name === 'service' ? availableCliServices : (serviceDoc?.choices ?? argument.choices);
+				const isSelector = argument.name === 'service';
+				const showDefault = !isSelector && argument.default !== undefined;
+				const choices = isSelector ? availableCliServices : (serviceDoc?.choices ?? argument.choices);
 				const usage = [service ? `--service ${service}` : '', flag, serviceDoc?.usage ?? argument.usage].filter(Boolean).join(' ');
 				const columns = [
 					'**Service**',
@@ -71,7 +73,7 @@ const renderOptions = (options: typeof args, service?: string) => {
 					'**Required**',
 					'**Alias**',
 					...(choices ? ['**Choices**'] : []),
-					...(argument.default !== undefined ? ['**Default**'] : []),
+					...(showDefault ? ['**Default**'] : []),
 					'**Config defaults**'
 				];
 				const separator = columns.map(() => '---');
@@ -88,15 +90,15 @@ const renderOptions = (options: typeof args, service?: string) => {
 							: argument.default);
 				const configKey = preferredConfigKey(argument);
 				const configGroups = [service && configGroupName(service), 'global'].filter(Boolean);
-				const configEntry = configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
+				const configEntry = !isSelector && configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
 				const cells = [
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
 					`\`${argument.docType ?? argument.type}\``,
-					`\`${argument.name === 'service' ? 'For service commands' : argument.demandOption ? 'Yes' : 'No'}\``,
+					`\`${isSelector ? 'For service commands' : argument.demandOption ? 'Yes' : 'No'}\``,
 					`\`${(argument.alias ? `${argument.alias.length > 1 ? '--' : '-'}${argument.alias}` : undefined) ?? '—'}\``,
 					...(choices ? [`[${choices.map((choice) => `\`${choice || "''"}\``).join(', ')}]`] : []),
-					...(argument.default !== undefined ? [`\`${defaultValue}\``] : []),
+					...(showDefault ? [`\`${defaultValue}\``] : []),
 					configEntry
 				];
 				return [

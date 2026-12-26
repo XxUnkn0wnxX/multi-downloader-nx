@@ -20,6 +20,9 @@ const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-develo
 
 try {
 	fs.copyFileSync(path.join(root, '.gitignore'), path.join(fixture, '.gitignore'));
+	const devLaunchers = ['dev-build-windows.cmd', 'dev-build-macos.zsh', 'dev-build-linux.sh', 'tools/dev-build.sh', 'tools/install-build-tool.sh'];
+	fs.mkdirSync(path.join(fixture, 'tools'));
+	for (const file of devLaunchers) fs.copyFileSync(path.join(root, file), path.join(fixture, file));
 	fs.copyFileSync(path.join(root, 'tsc.ts'), path.join(fixture, 'tsc.ts'));
 	for (const dep of ['dotenv', 'ignore', 'yaml']) {
 		fs.cpSync(fs.realpathSync(path.join(root, 'node_modules', dep)), path.join(fixture, 'node_modules', dep), { recursive: true });
@@ -27,6 +30,7 @@ try {
 	fs.mkdirSync(path.join(fixture, 'modules'), { recursive: true });
 	for (const module of [
 		'module.archive-docs.ts',
+		'module.build-files.ts',
 		'module.archive-fonts.ts',
 		'module.archive-launchers.ts',
 		'module.fontsData.ts',
@@ -62,7 +66,9 @@ try {
 	fs.writeFileSync(path.join(sourceFonts, 'Rubik-Unlisted.ttf'), 'synthetic font outside the subtitle catalog');
 	fs.writeFileSync(path.join(sourceFonts, 'NotoSans-Regular.ttf'), 'synthetic old loose font');
 
+	const metadata = ['.DS_Store', '._guide.md', '.directory', 'desktop.ini', 'Thumbs.db', 'ehthumbs.db'];
 	const files = new Map([
+		...metadata.map((name) => ['docs/nested/' + name, Buffer.from('desktop metadata')]),
 		['.graphify/graph.json', Buffer.from('{}')],
 		['.graphify/exports/fixture/Generated/index.md', Buffer.from('# Local graph\n')],
 		['docs/nested/guide.md', Buffer.from('# Fixture guide\n', 'utf8')],
@@ -110,12 +116,31 @@ try {
 
 	const bin = path.join(fixture, 'test-bin');
 	fs.mkdirSync(bin);
+	// The reported Windows install could run the local compiler through pnpm, but npx lost its module path.
+	const commands = path.join(home, 'commands.txt');
+	const failCompiler = path.join(home, 'fail-compiler');
 	if (process.platform === 'win32') {
-		fs.writeFileSync(path.join(bin, 'npx.cmd'), '@exit /b 0\r\n');
-		fs.writeFileSync(path.join(bin, 'pnpm.cmd'), '@exit /b 0\r\n');
+		fs.writeFileSync(path.join(bin, 'npx.cmd'), '@echo MODULE_NOT_FOUND: @typescript/native/bin/tsc 1>&2\r\n@exit /b 1\r\n');
+		fs.writeFileSync(
+			path.join(bin, 'pnpm.cmd'),
+			'@echo %*>>"%USERPROFILE%\\commands.txt"\r\n@if "%*"=="exec tsc" if exist "%USERPROFILE%\\fail-compiler" exit /b 2\r\n@exit /b 0\r\n'
+		);
 	} else {
-		for (const command of ['npx', 'pnpm']) fs.writeFileSync(path.join(bin, command), '#!/usr/bin/env node\nprocess.exit(0);\n', { mode: 0o755 });
+		fs.writeFileSync(path.join(bin, 'npx'), '#!/bin/sh\necho "MODULE_NOT_FOUND: @typescript/native/bin/tsc" >&2\nexit 1\n', { mode: 0o755 });
+		fs.writeFileSync(path.join(bin, 'pnpm'), '#!/bin/sh\necho "$*" >> "$HOME/commands.txt"\nif [ "$*" = "exec tsc" ] && [ -f "$HOME/fail-compiler" ]; then exit 2; fi\n', {
+			mode: 0o755
+		});
 	}
+	const calls = () => fs.readFileSync(commands, 'utf8').trim().split(/\r?\n/);
+	const missingArchiver = path.join(home, 'missing-archiver');
+	fs.writeFileSync(
+		path.join(fixture, 'modules', 'module.build-7zip.ts'),
+		`import { existsSync } from 'node:fs';
+		export function resolve7Zip() {
+			if (!existsSync(${JSON.stringify(missingArchiver)})) return '7z';
+			console.error('Missing 7z.exe');
+		}\n`
+	);
 	fs.writeFileSync(
 		path.join(fixture, 'modules', 'module.crunchy-phone-runtime.ts'),
 		'export async function stagePhoneRuntimeArchive(dir) { const fs = await import("node:fs"); fs.writeFileSync(dir + "/electron-fixture.zip", "test"); }\n'
@@ -142,6 +167,8 @@ try {
 	const sourceOnly = path.join(sourceProfile, 'config', 'private-state.json');
 	fs.writeFileSync(sourceOnly, 'synthetic source state');
 	stage('test', 'false');
+	for (const file of devLaunchers) assert.equal(fs.existsSync(path.join(fixture, 'lib', file)), false, file);
+	assert.deepEqual(calls(), ['exec tsc']);
 	assert.equal(fs.existsSync(profile), false, 'test staging does not initialize a user profile');
 	assert.equal(fs.existsSync(path.join(fixture, 'lib', 'profiles', 'custom name', 'config')), false);
 	assert.equal(fs.lstatSync(path.join(fixture, 'lib', 'linked-profile'), { throwIfNoEntry: false }), undefined);
@@ -181,6 +208,8 @@ try {
 	const bundle = path.join(fixture, 'bundle');
 	copyReleaseDocs(fixture, bundle);
 	copyTerminalLaunchers(path.join(fixture, 'lib'), bundle);
+	for (const file of devLaunchers) assert.equal(fs.existsSync(path.join(bundle, file)), false, file);
+	for (const name of metadata) assert.equal(fs.existsSync(path.join(bundle, 'docs', 'nested', name)), false, name);
 	for (const name of launchers) {
 		const target = path.join(bundle, name);
 		assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(root, 'modules', name)));
@@ -204,9 +233,19 @@ try {
 		assert.equal(fs.lstatSync(path.join(bundle, relative), { throwIfNoEntry: false }), undefined, relative);
 	}
 	stage('false', 'false', '--skip-signin-runtime');
+	assert.deepEqual(calls().slice(-2), ['exec tsc', 'install -P']);
 	assert.equal(fs.existsSync(profile), false, 'package staging does not initialize a user profile');
 	assert.equal(fs.existsSync(developerProfile), false);
+	fs.writeFileSync(missingArchiver, '');
+	const beforePreflight = calls();
+	const previousOutput = path.join(fixture, 'lib', 'previous-package.7z');
+	fs.writeFileSync(previousOutput, 'existing build');
+	assert.throws(() => stage('false', 'false', '--skip-signin-runtime'), /Missing 7z\.exe/);
+	assert.deepEqual(calls(), beforePreflight, 'stop before compiling if the packaging tool is missing');
+	assert.equal(fs.readFileSync(previousOutput, 'utf8'), 'existing build');
 	stage('false', 'false');
+	fs.unlinkSync(missingArchiver);
+	assert.equal(fs.existsSync(previousOutput), false, 'ordinary compilation still runs without an archiver');
 	assert.equal(fs.existsSync(profile), false, 'developer staging does not initialize a release profile');
 	assert.equal(fs.existsSync(developerProfile), false, 'developer staging leaves runtime initialization to the application');
 	const lib = path.join(fixture, 'lib');
@@ -252,6 +291,13 @@ try {
 	stage('false', 'false', '--skip-signin-runtime');
 	assert.equal(fs.readFileSync(ownConfig, 'utf8'), 'global:\n  q: 3\n');
 	assert.equal(fs.readFileSync(sourceOnly, 'utf8'), 'synthetic source state');
+
+	fs.writeFileSync(failCompiler, '');
+	const previous = calls();
+	assert.throws(() => stage('false', 'false'), /Build command failed: .*pnpm exec tsc.*\(2\)/);
+	assert.deepEqual(calls(), [...previous, 'exec tsc'], 'a compiler error stops the build before dependency installation');
+	assert.equal(fs.existsSync(path.join(lib, 'electron-fixture.zip')), false);
+	assert.equal(fs.readFileSync(ownConfig, 'utf8'), 'global:\n  q: 3\n');
 	if (fs.lstatSync(path.join(fixture, links[0]), { throwIfNoEntry: false })?.isSymbolicLink()) {
 		fs.renameSync(path.join(fixture, 'docs'), path.join(fixture, 'original-docs'));
 		fs.symlinkSync(path.join(fixture, 'original-docs'), path.join(fixture, 'docs'), 'junction');

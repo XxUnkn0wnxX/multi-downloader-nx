@@ -664,7 +664,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	program
 		.name(process.platform === 'win32' ? 'aniDL.exe' : 'aniDL')
 		.description(pj.description)
-		.usage(service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug]')
+		.usage(service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug] | --version | --help [--debug] | --debug')
 		.allowUnknownOption(false)
 		.allowExcessArguments(true);
 
@@ -780,7 +780,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			const selected = program.opts().service;
 			const item = helpMetadata.get(option);
 			const description = selected === 'crunchy' ? option.description : (item?.sharedHelp ?? option.description);
-			if (!selected || item?.default === undefined) return description;
+			if (!selected || item?.default === undefined || item.name === 'service') return description;
 
 			// Use the setting before runtime transforms turn language codes into objects.
 			// Commander would also hide string and list defaults on boolean flags such as --qall.

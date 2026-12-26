@@ -4,10 +4,10 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.cli_target && 
 on:
     push:
         branches: [develop, main]
-        paths-ignore: ['**/*.md', 'docs/**', 'tools/**']
+        paths: ['**', '!**/*.md', '!docs/**', '!tools/**', 'tools/dev-build.sh', 'tools/install-build-tool.sh']
     pull_request:
         branches: [develop, main]
-        paths-ignore: ['**/*.md', 'docs/**', 'tools/**']
+        paths: ['**', '!**/*.md', '!docs/**', '!tools/**', 'tools/dev-build.sh', 'tools/install-build-tool.sh']
     workflow_dispatch:
         inputs:
             cli_target:
@@ -85,9 +85,25 @@ jobs:
                       node "$test_file"
                   done
 
+    windows-build:
+        name: Windows source build (Node ${{ matrix.node }})
+        runs-on: windows-latest
+        timeout-minutes: 10
+        strategy:
+            fail-fast: false
+            matrix:
+                node: [22, 24]
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+            - uses: ./.github/actions/test-windows-build
+              with:
+                  node-version: ${{ matrix.node }}
+
     cli-preview:
         name: Build CLI package (manual)
-        needs: [tsc, node22]
+        needs: [tsc, node22, windows-build]
         if: >-
             github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') &&
             inputs.cli_target != 'none' &&

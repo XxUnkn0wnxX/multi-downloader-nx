@@ -17,6 +17,10 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const raw = dirOption.args;
 	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
+	if (raw.length === 1 && (first === '--version' || first === '-v')) {
+		global.console.log(packageJson.version);
+		return;
+	}
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];
 	if (raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {

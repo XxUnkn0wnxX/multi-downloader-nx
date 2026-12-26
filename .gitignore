@@ -142,6 +142,11 @@ playready/*
 
 ## Operating system and editor files
 .DS_Store
+._?*
+.directory
+[Dd]esktop.ini
+[Tt]humbs.db
+eh[Tt]humbs.db
 .vscode
 .idea
 
