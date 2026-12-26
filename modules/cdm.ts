@@ -103,6 +103,7 @@ try {
 
 			// Init Widevine Client
 			if (identifierBlob.length !== 0 && privateKey.length !== 0) {
+				if (wvd.length !== 0) console.warn('Found both a Widevine key pair and a .wvd file. Remove either the key pair or the .wvd file from the widevine folder.');
 				widevine = Widevine.init(identifierBlob, privateKey);
 			} else if (wvd.length !== 0) {
 				try {

@@ -580,7 +580,7 @@ const fixtureLicenseRequest = async (url, { method, body, headers, traceHttp }) 
 	return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
 };
 // Exercise the production POST and response handling, with in-memory devices and transport.
-const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture' }, rejectWvd = false, errors = [] } = {}) =>
+const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture' }, rejectWvd = false, errors = [], warnings = [] } = {}) =>
 	compile(
 		'modules/cdm.ts',
 		{
@@ -597,10 +597,11 @@ const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture
 				}
 			},
 			'./module.cfg-loader': { workingDir: '/synthetic' },
-			'./log': { console: { ...log, error: (message) => errors.push(message) } },
+			'./log': { console: { ...log, error: (message) => errors.push(message), warn: (message) => warnings.push(message) } },
 			widevine: {
 				LicenseType: { STREAMING: 1 },
 				Widevine: {
+					init: () => ({}),
 					initWVD: () => {
 						if (rejectWvd) throw new Error('synthetic initialization failure');
 						return { createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) };
@@ -621,6 +622,29 @@ assert.equal(fixtureCdm.cdm, 'widevine', 'prefer Widevine when both devices init
 assert.equal(loadFixtureCdm(['playready']).cdm, 'playready');
 assert.equal(loadFixtureCdm(['widevine']).cdm, 'widevine');
 assert.equal(loadFixtureCdm([]).canDecrypt, false);
+{
+	const errors = [];
+	const warnings = [];
+	const pair = {
+		device_client_id_blob: 'synthetic widevine_cdm_version oem_crypto_security_patch_level',
+		device_private_key: '-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----'
+	};
+	const device = { 'fixture.wvd': 'WVD-fixture' };
+	for (const widevineFiles of [pair, device, { ...device, device_private_key: pair.device_private_key }]) {
+		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, errors, warnings }).cdm, 'widevine');
+	}
+	assert.deepEqual(warnings, []);
+	for (const widevineFiles of [
+		{ ...pair, ...device },
+		{ ...device, ...pair }
+	]) {
+		// A conflict is advisory. Keep the existing pair-first choice in either directory order.
+		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, rejectWvd: true, errors, warnings }).cdm, 'widevine');
+		assert.equal(warnings.length, 1);
+		assert.match(warnings.pop(), /both.*key pair.*\.wvd.*remove either.*key pair.*\.wvd/i);
+	}
+	assert.deepEqual(errors, []);
+}
 for (const contents of ['', 'not a device file', 'x'.repeat(8192)]) {
 	const errors = [];
 	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: { 'damaged.WVD': contents }, errors }).canDecrypt, false);
