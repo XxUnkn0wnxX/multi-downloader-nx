@@ -1461,6 +1461,8 @@ assert.match(section('--service', null), /unless saved/i);
 assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
 assert.doesNotMatch(section('--service', null), /crunchyroll\.service|hidive\.service|\*\*Default\*\*/);
 assert.match(section('--service', null), /`global\.service`/);
+assert.match(section('--service', null), /`--service <name>`/, 'keep the placeholder visible in rendered Markdown');
+assert.match(section('--service', null), /`aniDL --service --help`/);
 assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision/);
 for (const name of ['--show-home', '--open-home']) {
 	assert.match(section(name, null), /CLI only/);

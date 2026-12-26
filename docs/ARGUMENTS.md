@@ -311,7 +311,7 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--service ${service}` | `string` | `For service commands unless saved` | `—` | [`crunchy`, `hidive`] | `global.service` |
 
-Choose one service (crunchy or hidive). A leading --service <name> overrides global.service for one command. Omit --service or use it without a name to keep the saved choice. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ADN is disabled until maintenance can be completed.
+Start with `--service <name>` to override [`global.service`](GET-STARTED.md#cli-defaults) for one command. To use the saved service, omit `--service` or leave out the name. For example, `aniDL --service --help` shows the saved service’s options. General `--help`, `--debug`, `--version`, `--update`, `--show-home` and `--open-home` work without a service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

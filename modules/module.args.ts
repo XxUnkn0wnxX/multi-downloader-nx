@@ -934,7 +934,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	{
 		name: 'service',
 		describe: `Choose one service (${availableCliServices.join(' or ')}). A leading --service <name> overrides global.service for one command. Omit --service or use it without a name to keep the saved choice. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ${adnMaintenanceNotice}`,
-		docDescribe: true,
+		docDescribe: `Start with \`--service <name>\` to override [\`global.service\`](GET-STARTED.md#cli-defaults) for one command. To use the saved service, omit \`--service\` or leave out the name. For example, \`aniDL --service --help\` shows the saved service’s options. General \`--help\`, \`--debug\`, \`--version\`, \`--update\`, \`--show-home\` and \`--open-home\` work without a service. ${adnMaintenanceNotice}`,
 		group: 'util',
 		service: ['all'],
 		type: 'string',
