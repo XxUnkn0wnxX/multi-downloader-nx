@@ -65,7 +65,7 @@ The three developer launchers fast-forward only a clean branch from its configur
 
 The shared prebuild runs `pnpm exec tsc` to avoid Windows `npx` quoting failures. Before cleaning generated files for packaging, find a runnable `7z.exe` on PATH or in standard Windows folders, or `7z` or `7zz` on Unix. For a missing tool, invoke only the platform installer with interactive confirmation and recheck the result. Both archives use the same executable. Keep plain compilation independent of 7-Zip. [Tool detection](../modules/module.build-7zip.ts) · [Packaging](../modules/build.ts)
 
-Ignore desktop metadata from Finder, Explorer and Linux file managers when checking for local changes, copying files and writing both archives. If a directory fills up again during cleanup, rescan that generated output once. Keep `lib/.AniDL/` outside cleanup and surface persistent errors. [Build file handling](../modules/module.build-files.ts)
+Ignore desktop metadata from Finder, Explorer and Linux file managers regardless of capitalisation when checking for local changes, copying files and writing both archives. Keep normal files such as `Thumbs.db.txt`. If a directory fills up again during cleanup, rescan that generated output once. Keep `lib/.AniDL/` outside cleanup and surface persistent errors. [Build file handling](../modules/module.build-files.ts)
 
 ### Apply .gitignore during the build copy
 

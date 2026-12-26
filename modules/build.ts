@@ -12,7 +12,7 @@ import { copyTerminalLaunchers } from './module.archive-launchers';
 import { stagePhoneRuntimeArchive } from './module.crunchy-phone-runtime';
 import { exec } from '@yao-pkg/pkg';
 import { execFileSync } from 'child_process';
-import { archiveExclusions, removeBuildOutput } from './module.build-files';
+import { removeBuildOutput, writeArchiveExclusions } from './module.build-files';
 import { resolve7Zip } from './module.build-7zip';
 import esbuild from 'esbuild';
 import path from 'path';
@@ -114,20 +114,20 @@ async function buildBinary(buildType: BuildTypes, gui: boolean) {
 		fs.unlinkSync(`${buildsDir}/${buildFull}.7z`);
 	}
 
-	const dataStaging = fs.mkdtempSync(path.join(buildsDir, '.anidl-data-'));
+	const scratch = fs.mkdtempSync(path.join(buildsDir, '.anidl-data-'));
 	try {
+		const dataStaging = path.join(scratch, 'data');
+		const archiveExclusions = writeArchiveExclusions(path.resolve(scratch, 'desktop-files.txt'));
 		stageReleaseUserData(dataStaging, './config-defaults');
 		execFileSync(sevenZip, ['a', '-tzip', '-mx=0', ...archiveExclusions, path.resolve(buildDir, dataArchiveName), '.'], { cwd: dataStaging });
+		console.info(`[Build] Build completed`);
+
+		console.info(`[Zip] Zipping build...`);
+		execFileSync(sevenZip, ['a', '-t7z', ...archiveExclusions, `${buildsDir}/${buildFull}.7z`, buildDir], { stdio: 'inherit' });
+		console.info(`[Zip] Zipping completed`);
 	} finally {
-		removeBuildOutput(dataStaging);
+		removeBuildOutput(scratch);
 	}
-
-	console.info(`[Build] Build completed`);
-
-	// Zipping
-	console.info(`[Zip] Zipping build...`);
-	execFileSync(sevenZip, ['a', '-t7z', ...archiveExclusions, `${buildsDir}/${buildFull}.7z`, buildDir], { stdio: 'inherit' });
-	console.info(`[Zip] Zipping completed`);
 
 	// Checksum
 	const zipPath = path.join(buildsDir, `${buildFull}.7z`);

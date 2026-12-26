@@ -1,14 +1,26 @@
 import fs from 'node:fs';
 
-const desktopFiles = ['.DS_Store', '.directory', 'desktop.ini', 'Desktop.ini', 'Thumbs.db', 'thumbs.db', 'ehthumbs.db', 'ehThumbs.db'];
-const desktopNames = new Set(desktopFiles.map((file) => file.toLowerCase()));
+const desktopNames = new Set(['.ds_store', '.directory', 'desktop.ini', 'thumbs.db', 'ehthumbs.db']);
 
 export function isDesktopMetadata(name: string) {
 	return desktopNames.has(name.toLowerCase()) || (name.startsWith('._') && name.length > 2);
 }
 
-// File managers can add metadata after staging, right up to the archive command.
-export const archiveExclusions = [...desktopFiles, '._?*'].map((file) => '-xr!' + file);
+// 7-Zip's case mode applies to every input. Keep Guide.md and guide.md distinct
+// and expand only the metadata names in a list file, off the command line.
+export function writeArchiveExclusions(listFile: string) {
+	const patterns = ['._?*'];
+	for (const name of desktopNames) {
+		let variants = [''];
+		for (const char of name) {
+			const upper = char.toUpperCase();
+			variants = variants.flatMap((prefix) => (char === upper ? [prefix + char] : [prefix + char, prefix + upper]));
+		}
+		patterns.push(...variants);
+	}
+	fs.writeFileSync(listFile, patterns.join('\n'));
+	return ['-ssc', '-xr@' + listFile];
+}
 
 export function removeBuildOutput(target: string) {
 	const options = { recursive: true, force: true, maxRetries: 2, retryDelay: 100 };

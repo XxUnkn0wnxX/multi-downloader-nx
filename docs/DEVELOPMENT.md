@@ -62,11 +62,14 @@ Run the same command from the source root for a first build or rebuild. On Windo
 
 - **Updates.** Both modes try a fast-forward pull from the current branch’s upstream before installing locked dependencies. Local changes, a source ZIP, missing Git, a detached HEAD or no upstream mean the script builds the files on disk. A failed pull stops the build. The scripts never switch branches, reset or stash.
 - **Setup.** Approve each missing tool individually. The scripts can use WinGet, Homebrew or a supported Linux package manager. They can install pnpm with npm under `.tmp/build-tools/`. CI and redirected runs skip prompts. The scripts leave your shell settings alone.
-- **Output.** The default (also `--package`) produces an unpacked folder, a `.7z` and a `.7z.sha256` in `lib/_builds/` for x64 or ARM64. Keep the executable with its companion files. For `--local`, check the result with `node lib/index.js --version`. Use `--help` to see the options without building.
+- **Output.** The default (also `--package`) produces an unpacked folder, a `.7z` and a `.7z.sha256` in `lib/_builds/` for x64 or ARM64. Keep the executable with its companion files. Use `--help` to see the options without building.
+- **Local build.** After `--local`, run `node --version` in your terminal, then `node lib/index.js --version`. The launcher's PATH changes end when it exits. If Node is missing or older than 22.19.0, reopen the terminal or use the full path to the supported Node executable. With Homebrew's `node@22`, run `"$(brew --prefix node@22)/bin/node" lib/index.js --version`.
 
 #### Build manually without pulling
 
-Install [Node.js](https://nodejs.org/) 22.19.0 or newer and [pnpm](https://pnpm.io/installation) 10 or newer. From the source root, run the following for Windows x64. Substitute your target, such as `build-windows-arm64-cli`, `build-macos-arm64-cli`, `build-linux-x64-cli` or `build-alpine-x64-cli`. Packaging already runs its own prebuild.
+Install [Node.js](https://nodejs.org/) 22.19.0 or newer and [pnpm](https://pnpm.io/installation) 10 or newer. Packaging also requires [7-Zip](https://www.7-zip.org/download.html). Windows checks PATH and standard installation folders for `7z.exe`. On macOS and Linux, put `7z` or `7zz` on PATH. Install it before unattended builds, which cannot prompt. For compilation without 7-Zip, use `--local` or `pnpm run prebuild-cli`.
+
+Run these commands from the source root for Windows x64. Substitute your target, such as `build-windows-arm64-cli`, `build-macos-arm64-cli`, `build-linux-x64-cli` or `build-alpine-x64-cli`. Packaging already runs its own prebuild.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -77,7 +80,7 @@ pnpm run build-windows-x64-cli
 <summary>Troubleshoot setup, compilation or packaging</summary>
 
 - **No update or failed pull.** Check `git status` and `git branch -vv`. Install [Git](https://git-scm.com/) if needed. Resolve any divergence yourself or use the manual build above.
-- **Missing or old tools.** Check `node --version` and `pnpm --version` in a new terminal. If your package manager provides an older Node.js, install a supported version from the link above. If PowerShell blocks npm or pnpm, try Command Prompt or the `.cmd` shims. For a checkout-only pnpm install in PowerShell, run the commands below.
+- **Missing or old tools.** Check `node --version` and `pnpm --version` in a new terminal. If PowerShell blocks a `.ps1` script, use Command Prompt or the installed `.cmd` shims throughout, including `pnpm.cmd install --frozen-lockfile` and `pnpm.cmd exec tsc --version`. To install pnpm only in this checkout from PowerShell, run the commands below.
 
   ```powershell
   npm.cmd install --prefix .tmp\build-tools --no-save --no-package-lock --no-fund --no-audit pnpm@12.31.0
@@ -91,7 +94,7 @@ pnpm run build-windows-x64-cli
   ```powershell
   $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
   7z.exe i
-  pnpm run build-windows-x64-cli
+  pnpm.cmd run build-windows-x64-cli
   ```
 
 - **Files still in use.** Close AniDL and any terminals or file managers using the output folder, then retry. The build already retries cleanup if desktop metadata reappears.

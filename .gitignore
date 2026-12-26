@@ -141,12 +141,12 @@ playready/*
 !playready/.gitkeep
 
 ## Operating system and editor files
-.DS_Store
+.[Dd][Ss]_[Ss][Tt][Oo][Rr][Ee]
 ._?*
-.directory
-[Dd]esktop.ini
-[Tt]humbs.db
-eh[Tt]humbs.db
+.[Dd][Ii][Rr][Ee][Cc][Tt][Oo][Rr][Yy]
+[Dd][Ee][Ss][Kk][Tt][Oo][Pp].[Ii][Nn][Ii]
+[Tt][Hh][Uu][Mm][Bb][Ss].[Dd][Bb]
+[Ee][Hh][Tt][Hh][Uu][Mm][Bb][Ss].[Dd][Bb]
 .vscode
 .idea
 
