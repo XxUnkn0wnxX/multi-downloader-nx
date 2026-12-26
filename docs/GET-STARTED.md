@@ -2,7 +2,7 @@
 
 [🏠 README](README.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [CLI reference](ARGUMENTS.md)
 
-Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, or jump to the instructions for your HIDIVE build. Both services let you preview a selection with `--dry-run`. [HIDIVE streaming](#hidive-streaming) · [HIDIVE offline downloads](#hidive-offline-downloads)
+Open AniDL in a terminal and follow the [sign-in guide](AUTHENTICATION.md) for your service. Then return here for [Crunchyroll](#find-and-download-one-episode), [HIDIVE streaming](#hidive-streaming) or [HIDIVE offline downloads](#hidive-offline-downloads). Both services let you preview a selection with `--dry-run`.
 
 [💻 Open AniDL](#open-anidl) · [🧰 Download tools](#download-tools) · [🔑 Choose your sign-in](#choose-your-sign-in) · [📥 Find and download an episode](#find-and-download-one-episode) · [🛠️ Troubleshooting](#troubleshooting)
 
@@ -293,9 +293,15 @@ The config keys for Bento4 and aria2c are `mp4decrypt` and `aria2c`, respectivel
 
 ## Choose your sign-in
 
-Android TV, Android phone and web are three ways AniDL connects to Crunchyroll. You run every command on your computer. The [sign-in guide](AUTHENTICATION.md) shows the full steps.
+Follow the [full sign-in guide](AUTHENTICATION.md) and run the commands on your computer.
+
+- **Crunchyroll** — [Android TV, Android phone and web sign-in](AUTHENTICATION.md#crunchyroll)
+- **HIDIVE** — [Streaming sign-in](AUTHENTICATION.md#hidive-and-adn) or [Android phone sign-in for offline downloads](AUTHENTICATION.md#hidive-android-phone-sign-in)
+- **ADN** is temporarily disabled for maintenance.
 
 If Windows Firewall asks about Electron, see [what to check before choosing Allow](AUTHENTICATION.md#windows-firewall-prompt).
+
+### Crunchyroll sign-in options
 
 **Using the default settings?** Sign in with both Android TV and Android phone, using the same Crunchyroll account. AniDL uses the TV session for video and the phone session for audio. On Alpine or headless Linux, choose **Android TV only** or **Web only** below. You can enter a TV activation code on another device or import an existing web cookie.
 
