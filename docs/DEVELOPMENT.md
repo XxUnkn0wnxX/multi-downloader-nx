@@ -98,6 +98,7 @@ pnpm run build-windows-x64-cli
   ```
 
 - **Files still in use.** Close AniDL and any terminals or file managers using the output folder, then retry. The build already retries cleanup if desktop metadata reappears.
+- **First sign-in fails during extraction from PowerShell 7.** Rebuild with the current source. Older builds can load an incompatible archive module. For those builds, open Command Prompt from Start and launch AniDL there. Leave the execution policy unchanged.
 
 </details>
 

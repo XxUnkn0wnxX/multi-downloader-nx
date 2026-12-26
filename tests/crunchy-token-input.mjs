@@ -2879,6 +2879,8 @@ try {
 								if (windows) {
 									assert.equal(path.basename(command), 'powershell.exe');
 									assert(args.includes('-NonInteractive') && args.includes('-NoProfile'));
+									assert(args.at(-1).startsWith('$env:PSModulePath = "$PSHOME\\Modules"; Expand-Archive '));
+									assert(!args.includes('-ExecutionPolicy'));
 									assert.match(args.at(-1), /Expand-Archive -LiteralPath .\/runtime\.zip -DestinationPath .\/runtime -ErrorAction Stop/);
 									assert(fs.existsSync(path.join(options.cwd, 'runtime.zip')));
 									assert(!args.join(' ').includes(options.cwd));

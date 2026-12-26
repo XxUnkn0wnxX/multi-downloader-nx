@@ -250,7 +250,14 @@ export async function resolvePhoneRuntime(service: SignInWindow = 'crunchy'): Pr
 		const args = mac
 			? ['-x', '-k', archive, unpacked]
 			: windows
-				? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath ./runtime.zip -DestinationPath ./runtime -ErrorAction Stop']
+				? [
+						'-NoLogo',
+						'-NoProfile',
+						'-NonInteractive',
+						'-Command',
+						// A PowerShell 7 parent can otherwise shadow Windows PowerShell's built-in archive module.
+						'$env:PSModulePath = "$PSHOME\\Modules"; Expand-Archive -LiteralPath ./runtime.zip -DestinationPath ./runtime -ErrorAction Stop'
+					]
 				: ['-q', archive, '-d', unpacked];
 		process.stdout.write('Extracting the AniDL sign-in runtime.\n');
 		await exec(extractor, args, { cwd: staging, timeout: 120_000, windowsHide: true, env: launchEnv });

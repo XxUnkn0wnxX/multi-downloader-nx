@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import output from 'node:console';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
+import process from 'node:process';
 import { URL } from 'node:url';
 import vm from 'node:vm';
 import ignore from 'ignore';
@@ -63,6 +66,40 @@ for (const tool of archivers) {
 			assert(!names.includes('desktop-files.txt'));
 			if (caseSensitive) assert(names.includes('Guide.md'), `${tool} ${format}: missing case-distinct file`);
 		}
+	} finally {
+		removeFixture(work);
+	}
+}
+
+// A PowerShell 7 caller can put an incompatible archive module ahead of Windows PowerShell's own copy.
+if (process.platform === 'win32' && archivers.length) {
+	const work = mkdtempSync(join(tmpdir(), 'AniDL first sign-in '));
+	try {
+		const shadow = join(work, 'Modules', 'Microsoft.PowerShell.Archive');
+		mkdirSync(shadow, { recursive: true });
+		writeFileSync(join(shadow, 'Microsoft.PowerShell.Archive.psm1'), "function Expand-Archive { throw 'Unexpected inherited archive module' }");
+		const key = 'fixture-win32-x64';
+		const archive = join(work, 'electron-v' + key + '.zip');
+		writeFileSync(join(work, 'crunchyroll-phone-signin.cjs'), '');
+		writeFileSync(join(work, 'electron.exe'), 'fixture only');
+		execFileSync(archivers[0], ['a', '-tzip', archive, 'electron.exe'], { cwd: work, timeout: 10000 });
+		const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+		const require = createRequire(import.meta.url);
+		const runtime = {};
+		const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, TEMP: work, TMP: work, PSModulePath: join(work, 'Modules') };
+		compile('module.crunchy-phone-runtime').runInNewContext({
+			exports: runtime,
+			process: { env, platform: 'win32', arch: 'x64', pkg: {}, execPath: join(work, 'aniDL.exe'), stdout: { write() {} } },
+			require(id) {
+				if (id === './module.crunchy-session-store') return { withFileLock: (_file, _lock, run) => run() };
+				if (id === './crunchyroll-signin-runtimes.json') return { defaultVersion: 'fixture', sha256: { [key]: digest } };
+				return require(id);
+			}
+		});
+		const executable = await runtime.resolvePhoneRuntime();
+		assert.equal(readFileSync(executable, 'utf8'), 'fixture only');
+		assert.equal(readFileSync(join(work, 'electron-runtime', '.anidl-runtime'), 'utf8'), digest);
+		assert.equal(runtime.phoneWindowEnvironment().PSModulePath, join(work, 'Modules'));
 	} finally {
 		removeFixture(work);
 	}

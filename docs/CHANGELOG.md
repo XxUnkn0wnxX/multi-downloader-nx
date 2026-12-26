@@ -9,6 +9,7 @@ Changes specific to this fork are grouped below with their implementation commit
 These changes are available for beta testing on `develop`.
 
 - `--version` and `-v` now show the release channel and fork revision alongside the version, with or without a service.
+- Fixed a Windows issue that could prevent the first Crunchyroll or HIDIVE sign-in window from opening when AniDL was launched from PowerShell 7.
 - ADN is disabled until maintenance can be completed.
 - Default filenames now include the episode title and a quality label such as `[WEB-DL 1080p]`. Existing `fileName` settings stay unchanged.
 - Crunchyroll, HIDIVE and ADN shorten [oversized episode filenames](fork-changes.md#long-episode-filenames) automatically. The warning shows the chosen name and the episode keeps its full title in metadata.
