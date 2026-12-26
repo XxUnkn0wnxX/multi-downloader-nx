@@ -30,7 +30,7 @@ These options apply across services. Start the command with the service selector
 
 #### `-v, --version`
 
-Run `aniDL --version` or `aniDL -v` to print the base version. A leading service selector is optional. Use `aniDL --debug` for the fork revision and platform.
+Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). No service is required. Use `aniDL --debug` for Node.js and platform details.
 
 
 ### Authentication

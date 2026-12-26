@@ -16,7 +16,8 @@ import { removeFixture } from './fixture-files.mjs';
 const { URL, URLSearchParams, AbortController, Headers, Response, TextEncoder, TextDecoder } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nativeRequire = createRequire(import.meta.url);
-const version = nativeRequire('../package.json').version;
+const { version: baseVersion, fork } = nativeRequire('../package.json');
+const version = `${baseVersion} (${fork.channel}) [Rev${fork.revision}]`;
 const transformed = new Map();
 const adnNotice = 'ADN is disabled until maintenance can be completed.';
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
@@ -267,9 +268,9 @@ await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArch
 // A standalone version query must not depend on a working config or dispatch a service.
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
-}
-for (const service of ['crunchy', 'hidive']) {
-	await run(['--service', service, '--version'], { exitCode: 0, exactMessage: version });
+	for (const service of ['crunchy', 'hidive']) {
+		await run(['--service', service, flag], { exitCode: 0, exactMessage: version });
+	}
 }
 for (const service of ['crunchy', "'crunchy'", "['crunchy']"]) {
 	await run(['--check-status'], { defaults: 'global:\n  service: ' + service + '\n', page: serviceFirstHelpError });

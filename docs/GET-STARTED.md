@@ -44,7 +44,7 @@ Start by opening AniDL in a terminal. Follow the Crunchyroll walkthrough below, 
 
 </details>
 
-Use `--help` for shared options, `--version` or `-v` for the base version, and `--debug` for the fork revision and platform. These commands and `--update` work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
+Use `--help` for shared options, `--version` or `-v` for the version, release channel and fork revision, and `--debug` for Node.js and platform details. These commands and `--update` work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
 
 Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 

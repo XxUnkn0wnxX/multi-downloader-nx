@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { Command, Help, type Option } from 'commander';
 import { args, availableCliServices, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService, resolveOptionDefault } from './module.args';
 import { isWebBrowser, leadingCliService, WEB_BROWSER_INVALID, type WebBrowser } from './module.crunchy-cli-auth';
+import { displayVersion } from './module.fork-display';
 import { LanguageItem } from './module.langsData';
 import { DownloadInfo } from '../@types/messageHandler';
 import { HLSCallback } from './hls-download';
@@ -573,7 +574,7 @@ const appArgv = (
 	if (!isGUI) validateServiceOptions(argv, parsed.service);
 	rejectDevicePositionals(argv);
 	if (!isGUI && parsed.version && !defaultErrors.length) {
-		global.console.log(pj.version);
+		global.console.log(displayVersion(pj));
 		process.exit(0);
 	}
 	// Help is informational. Do not validate saved media preferences or dispatch an action.
@@ -670,7 +671,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 
 	// Let the CLI validate the entire invocation before displaying a requested version.
 	if (requireSingleService) program.option('-v, --version', 'Show version');
-	else program.version(pj.version, '-v, --version', 'Show version');
+	else program.version(displayVersion(pj), '-v, --version', 'Show version');
 
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');

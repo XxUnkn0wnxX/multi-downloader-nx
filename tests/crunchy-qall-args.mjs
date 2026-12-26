@@ -29,6 +29,7 @@ const enums = {
 	CrunchyAudioPlayStreams: { androidtv: '', android: '', androidtab: '', web: '' }
 };
 const compiledSources = new Map();
+const forkDisplay = compile('modules/module.fork-display.ts');
 
 function compile(file, deps = {}, overrides = {}) {
 	if (!compiledSources.has(file)) {
@@ -211,7 +212,7 @@ const {
 	'./module.langsData': languageData,
 	'../@types/enums': enums,
 	'../package.json': JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
-	'./module.fork-display': compile('modules/module.fork-display.ts')
+	'./module.fork-display': forkDisplay
 });
 const qallOption = args.find((arg) => arg.name === 'qall');
 assert.equal(qallOption.default.default, false);
@@ -259,6 +260,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 			'./log': { console: { ...output, error: (message) => errors.push(message) } },
 			'./module.langsData': languageData,
 			'../@types/enums': enums,
+			'./module.fork-display': forkDisplay,
 			'../package.json': { description: 'fixture CLI', version: '1.0.0' },
 			leven: () => 99
 		},
@@ -641,11 +643,13 @@ const parser = compile(
 		'./log': { console: output },
 		'./module.langsData': languageData,
 		'../@types/enums': enums,
-		'../package.json': { description: 'fixture CLI', version: '1.0.0' },
+		'./module.fork-display': forkDisplay,
+		'../package.json': { description: 'fixture CLI', version: '1.0.0', fork: { channel: 'Nightly', revision: 42 } },
 		leven: () => 99
 	},
 	{ process: { platform: 'darwin', argv: ['node', 'aniDL'] } }
 );
+assert.equal(parser.getCommander({}, false).version(), '1.0.0 (Nightly) [Rev42]');
 {
 	const grouped = {
 		q: 1,
@@ -1234,6 +1238,7 @@ function help(argv, config = {}) {
 			'./log': { console: output },
 			'./module.langsData': languageData,
 			'../@types/enums': enums,
+			'./module.fork-display': forkDisplay,
 			'../package.json': { description: 'fixture CLI', version: '1.0.0' },
 			leven: () => 99
 		},
@@ -1435,7 +1440,7 @@ assert.match(section('--service', null), /`For service commands`/);
 assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
 assert.doesNotMatch(section('--service', null), /global\.service|\*\*Default\*\*/);
 assert.match(section('--service', null), /CLI defaults cannot select a service/);
-assert.match(globalReference, /aniDL --version.*aniDL -v/);
+assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision/);
 assert(globalReference.includes(adnMaintenanceNotice));
 assert(providerReferences.adn.includes(adnMaintenanceNotice));
 assert(!docs.includes('--service adn --help'));
@@ -1494,7 +1499,7 @@ try {
 	compile('modules/build-docs.ts', {
 		'../package.json': { name: 'fixture', version: '1', fork: { channel: 'Nightly', revision: 12 } },
 		'./module.args': { adnMaintenanceNotice, args, availableCliServices, configCanSet, configGroupName, groups, cliServices, optionAppliesToService, preferredConfigKey },
-		'./module.fork-display': compile('modules/module.fork-display.ts'),
+		'./module.fork-display': forkDisplay,
 		fs: {
 			writeFileSync: (outputPath, text) => {
 				assert.equal(outputPath, referencePath, 'write the reference to its documented path');
