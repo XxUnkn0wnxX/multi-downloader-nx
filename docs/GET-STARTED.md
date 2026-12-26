@@ -65,29 +65,59 @@ Open the instructions for your operating system. The [direct download links](#di
 <details>
 <summary>🪟 Windows</summary>
 
-**Chocolatey (recommended)**
+Choose **WinGet** or **Chocolatey** and run only the commands for the tools you need. You can also [download the tools manually](#direct-downloads).
 
-Follow the [Chocolatey installation guide](https://docs.chocolatey.org/en-us/choco/setup/) if you don't already have it, then open PowerShell using **Run as administrator**. Run the commands for the tools you need.
+<details>
+<summary>WinGet</summary>
 
-[FFmpeg (MP4 or MKV)](https://community.chocolatey.org/packages/ffmpeg):
+Open PowerShell and run `winget --version` to check that [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/) is available. Windows may ask for administrator approval during installation.
+
+FFmpeg (MP4 or MKV)
+
+```powershell
+winget install --id Gyan.FFmpeg --exact --source winget
+```
+
+MKVToolNix (MKV)
+
+```powershell
+winget install --id MoritzBunkus.MKVToolNix --exact --source winget
+```
+
+aria2c (optional)
+
+```powershell
+winget install --id aria2.aria2 --exact --source winget
+```
+
+</details>
+
+<details>
+<summary>Chocolatey</summary>
+
+Follow the [Chocolatey installation guide](https://docs.chocolatey.org/en-us/choco/setup/) if you don't already have it, then open PowerShell using **Run as administrator**.
+
+[FFmpeg (MP4 or MKV)](https://community.chocolatey.org/packages/ffmpeg)
 
 ```powershell
 choco install ffmpeg
 ```
 
-[MKVToolNix (MKV)](https://community.chocolatey.org/packages/mkvtoolnix):
+[MKVToolNix (MKV)](https://community.chocolatey.org/packages/mkvtoolnix)
 
 ```powershell
 choco install mkvtoolnix
 ```
 
-[aria2c (optional)](https://community.chocolatey.org/packages/aria2):
+[aria2c (optional)](https://community.chocolatey.org/packages/aria2)
 
 ```powershell
 choco install aria2
 ```
 
-When installation finishes, close the administrator PowerShell window and reopen PowerShell normally in your AniDL folder so it picks up the updated `PATH`.
+</details>
+
+After installation, close PowerShell and reopen it normally in your AniDL folder to pick up the updated `PATH`. To check a tool, run `Get-Command ffmpeg`, `Get-Command mkvmerge` or `Get-Command aria2c`. If PowerShell can't find an installed tool, set its full path in [`bin-path.yml`](#direct-downloads).
 
 **Manual downloads**
 
