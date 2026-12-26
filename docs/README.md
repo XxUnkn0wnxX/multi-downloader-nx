@@ -16,7 +16,7 @@ This fork follows [anidl/multi-downloader-nx](https://github.com/anidl/multi-dow
 
 Download the **Nightly Fork** CLI archive (ending in `-cli.7z`) for your operating system and processor, then extract the whole archive. Builds target Windows, macOS, Linux and Alpine on x64 and arm64. Each includes its Node.js runtime, so you do not need to install Node.js separately. The macOS package uses Node 22 for Big Sur compatibility, and the other packages use Node 24. [Download the Nightly CLI](https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork)
 
-Start with **Getting Started** to open a terminal, sign in and download a Crunchyroll episode. The guide covers the tools and commands for Windows, Linux and macOS. [Open the first-download walkthrough](GET-STARTED.md)
+Follow [Getting Started](GET-STARTED.md) to open AniDL, check your download tools and sign in to Crunchyroll or HIDIVE. The guide includes first-download examples for Windows, Linux and macOS.
 
 **Upgrading to a build with `anidl-data.zip`?** Move or link your existing settings, sign-ins, fonts and device files into a persistent data folder. Keep that folder across future updates. [Upgrade an existing installation](GET-STARTED.md#upgrade-an-existing-installation)
 
@@ -77,7 +77,7 @@ CLI flags can override settings saved for a service or shared across services. A
 
 ## Build from source
 
-The [developer guide](DEVELOPMENT.md#build-from-source) covers guided builds and rebuilds for Windows, macOS and Linux, manual setup and troubleshooting.
+We recommend [guided setup](DEVELOPMENT.md#build-from-source) on Windows, macOS and Linux. The build script checks for missing tools and asks before installing them. For control over tools and updates, follow the [manual build instructions](DEVELOPMENT.md#build-manually-without-pulling).
 
 ## Fork builds and releases
 

@@ -11,9 +11,13 @@ Open a terminal in your extracted AniDL folder. Windows examples use PowerShell;
 
 The first time you open a Crunchyroll or HIDIVE sign-in window, AniDL unpacks Electron into the `electron-runtime` folder beside `aniDL.exe`. Windows Firewall may ask whether to allow access.
 
-Select **Show more** and check that the path points to `electron-runtime\electron.exe` inside your AniDL folder. Choose **Allow** only if you started sign-in, trust that copy of Electron and want to grant access on the networks shown. If you're unsure, choose **Cancel**.
+Select **Show more** and check that the path points to `electron-runtime\electron.exe` inside your AniDL folder. Choose **Allow** only if you started sign-in, trust that copy of Electron and want to grant access on the networks shown.
+
+If you didn't start sign-in or can't verify the app, choose **Cancel**. Windows may keep blocking incoming connections to that copy of Electron without asking again.
 
 <img src="imgs/cli/windows-electron-firewall.png" width="520" alt="Windows Security prompt for Electron with the Allow button outlined in gold at the bottom left.">
+
+If sign-in fails after you choose **Cancel**, see [Microsoft's guide to Windows Firewall rules](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules) to check for a rule blocking AniDL's copy of `electron.exe`.
 
 </details>
 
@@ -223,39 +227,54 @@ Use `--auth` to sign in to HIDIVE from the terminal. This saves the API sign-in 
 
 </details>
 
-Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PASSWORD:`. Press **Enter** after each.
+Enter your username or email at `[Q] LOGIN/EMAIL:` and your password at `[Q] PASSWORD:`. Press **Enter** after each. Once you’ve signed in, continue to [HIDIVE streaming](GET-STARTED.md#hidive-streaming).
 
 ### HIDIVE Web sign-in
 
-Run one of these commands to sign in on the HIDIVE website in an AniDL window. The HIDIVE examples below use `anidl` for the executable. From the extracted folder, use `.\aniDL.exe` on Windows or `./aniDL` on Linux and macOS.
+Run one of these commands from the extracted folder to open the HIDIVE website in an AniDL window. On Windows, replace `./aniDL` with `.\aniDL.exe`.
 
 | Browser identity | Command |
 | --- | --- |
-| Firefox (default) | `anidl --service hidive --device web` |
-| Firefox (explicit) | `anidl --service hidive --device web firefox` |
-| Chrome | `anidl --service hidive --device web chrome` |
+| Firefox (default) | `./aniDL --service hidive --device web` |
+| Firefox (explicit) | `./aniDL --service hidive --device web firefox` |
+| Chrome | `./aniDL --service hidive --device web chrome` |
 
 Select a viewing profile if HIDIVE asks. The window closes automatically once AniDL verifies and saves the Web session, including when HIDIVE takes you straight to home. Both browsers use the same Web slot. A successful Web sign-in activates it and preserves the other slots. Cancelling or failing to sign in preserves all saved sessions and the active selection.
 
 ### HIDIVE Android phone sign-in
 
-Run `anidl --service hidive --device android` to open the AniDL sign-in window. Enter your HIDIVE email and password, then choose a viewing profile if prompted. Enter the profile PIN if HIDIVE requires one. AniDL closes the window after verifying and saving the Android session. The phone session retains its selected viewing profile and any device ID HIDIVE returns. It renews at `POST https://hidive.api.onvesper.com/api/v2/token/refresh` with the phone app key.
+Open the sign-in window from your extracted AniDL folder.
 
-Use `--vstream android` for video or `--astream android` for audio. For example, preview series 3926, episode 13 with the English dub, then download it with the same track selections.
+| Terminal | Sign-in command |
+| --- | --- |
+| Windows PowerShell | `.\aniDL.exe --service hidive --device android` |
+| Linux or macOS | `./aniDL --service hidive --device android` |
+
+Enter your HIDIVE email and password. Choose a viewing profile and enter its PIN if prompted. AniDL closes the window after verifying and saving the Android session.
+
+**For offline viewing**, continue to [HIDIVE offline downloads](GET-STARTED.md#hidive-offline-downloads).
+
+**For streaming**, use `--vstream android` for video or `--astream android` for audio. The example below previews series 3926, episode 13 with the English dub, then downloads it with the same track selections.
 
 <details>
-<summary>Show Android phone preview and download commands</summary>
+<summary>Show Android phone streaming commands</summary>
+
+On Windows, replace `./aniDL` with `.\aniDL.exe`.
 
 ```sh
-anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android --dry-run
-anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android
+./aniDL --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android --dry-run
+./aniDL --service hidive --srz 3926 -e 13 --dubLang eng --vstream android --astream android
 ```
 
 </details>
 
+The phone session retains its selected viewing profile and any device ID HIDIVE returns. It renews at `POST https://hidive.api.onvesper.com/api/v2/token/refresh` with the phone app key.
+
 ### HIDIVE Android TV activation
 
-Run `anidl --service hidive --device androidtv` to display a TV PIN and open the HIDIVE approval page. If the browser does not open, use the link printed in the terminal. Enter the displayed PIN while the countdown is active. When HIDIVE asks, choose a viewing profile in the terminal. A successful activation replaces the saved TV login and makes it active for status. The TV session renews at `POST https://tv.api.onvesper.com/api/v2/token/refresh` with the TV app key. [HIDIVE TV approval page](https://www.hidive.com/tv-login)
+Run `./aniDL --service hidive --device androidtv` to display a TV PIN and open the [HIDIVE approval page](https://www.hidive.com/tv-login). On Windows, replace `./aniDL` with `.\aniDL.exe` here and in the examples below.
+
+If the browser does not open, use the link printed in the terminal. Enter the displayed PIN while the countdown is active. When HIDIVE asks, choose a viewing profile in the terminal. A successful activation replaces the saved TV login and makes it active for status. The TV session renews at `POST https://tv.api.onvesper.com/api/v2/token/refresh` with the TV app key.
 
 `--device androidtv --dry-run` requests and displays a PIN. It skips the browser launch and approval. To preview and then download with the TV session for both tracks, use the same selectors in both commands.
 
@@ -263,8 +282,8 @@ Run `anidl --service hidive --device androidtv` to display a TV PIN and open the
 <summary>Show Android TV preview and download commands</summary>
 
 ```sh
-anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv --dry-run
-anidl --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv
+./aniDL --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv --dry-run
+./aniDL --service hidive --srz 3926 -e 13 --dubLang eng --vstream androidtv --astream androidtv
 ```
 
 </details>

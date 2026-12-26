@@ -2,7 +2,7 @@
 
 [🏠 README](README.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [CLI reference](ARGUMENTS.md)
 
-Open AniDL in a terminal and follow the [sign-in guide](AUTHENTICATION.md) for your service. Then return here for [Crunchyroll](#find-and-download-one-episode), [HIDIVE streaming](#hidive-streaming) or [HIDIVE offline downloads](#hidive-offline-downloads). Both services let you preview a selection with `--dry-run`.
+[Open AniDL in a terminal](#open-anidl) and follow the [sign-in guide](AUTHENTICATION.md) for your service. Then return here for [Crunchyroll](#find-and-download-one-episode), [HIDIVE streaming](#hidive-streaming) or [HIDIVE offline downloads](#hidive-offline-downloads). Both services let you preview a selection with `--dry-run`.
 
 [💻 Open AniDL](#open-anidl) · [🧰 Download tools](#download-tools) · [🔑 Choose your sign-in](#choose-your-sign-in) · [📥 Find and download an episode](#find-and-download-one-episode) · [🛠️ Troubleshooting](#troubleshooting)
 
@@ -316,7 +316,7 @@ The phone session also supports `androidtab`. Use `web` as the value for `--vstr
 
 🔄 **Already signed in with an older version?** Copy `cr_token.yml` from the old installation’s `config/` folder into your [configuration folder](#configuration-folder) to reuse your login. AniDL can read the older file and updates its layout the next time it saves a login. A saved Firefox or Chrome login can use the `web` stream route on another operating system. If your saved session uses Safari, sign in with Firefox or Chrome before selecting `web` for either track. If AniDL asks for an Android TV or Android phone login, follow the matching sign-in guide. A browser cookie or cookies file goes with `--token` **(Crunchyroll only)**.
 
-Once you have signed in, return here to find an episode.
+Once you’ve signed in to Crunchyroll, continue below. For HIDIVE, go to [streaming](#hidive-streaming) or [offline downloads](#hidive-offline-downloads).
 
 ## Find and download one episode
 
@@ -660,7 +660,7 @@ Crunchyroll reports catalogue languages. Streaming HIDIVE reads subtitle languag
 
 ## HIDIVE streaming
 
-In Rev10, sign in with `--service hidive --auth` to use the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below. [HIDIVE sign-in methods](AUTHENTICATION.md#hidive-and-adn)
+Before your first download, check your [download tools](#download-tools) and [sign in to HIDIVE](AUTHENTICATION.md#hidive-and-adn). In Rev10, `--service hidive --auth` saves the default API session. If you signed in with Web, Android phone or Android TV instead, select that session for both tracks. For example, add `--vstream web --astream web` to the preview and download commands below.
 
 Search by title and copy the number after `S.` for the season you want. For example, `[S.18884]` gives you `-s 18884`. Replace `SEASON_ID` with that number. These examples use episode 1 and the English dub. In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
@@ -683,7 +683,9 @@ To narrow a search, pass `--search-type series` for shows and their seasons or `
 
 ## HIDIVE offline downloads
 
-In Rev10, sign in once with `--service hidive --device android`, then add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` search result. Downloads require Widevine. [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) · [CDM setup](../widevine/README.md)
+Check your [download tools](#download-tools) before your first offline download. In Rev10, complete [Android phone sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in) once with `--service hidive --device android`. Downloads require Widevine. [CDM setup](../widevine/README.md)
+
+Add `--offline-lic` to an eligible episode download. AniDL uses that sign-in for both video and audio and overrides `--vstream` and `--astream` for that command. Replace `EPISODE_ID` below with the number from an `E.` result in a [HIDIVE search](#hidive-streaming). In PowerShell, use `.\aniDL.exe` in place of `./aniDL`.
 
 <details>
 <summary>Show offline preview and download commands</summary>

@@ -8,9 +8,19 @@ Current fork maintenance covers Crunchyroll and HIDIVE. Preserve existing Animat
 
 ## Build from source
 
-Use the [build scripts](#build-or-rebuild-the-cli) for guided setup on Windows, macOS and Linux, or [build manually](#build-manually-without-pulling) with your installed tools.
+- **Guided setup (recommended)** — Use the [build script for your system](#build-or-rebuild-the-cli). It checks for missing tools, asks before installing them and builds a package for your computer.
+- **Manual setup** — If you manage your own tools and updates, [build a package manually](#build-manually-without-pulling) or [run the CLI with Node.js](#run-from-source-or-compile-locally). Both options use your current files without pulling updates.
 
-Choose HTTPS or SSH and clone one repository below. To work on your own fork, replace `YOURNAME` with its GitHub owner. When creating your fork on GitHub, leave **Copy the main branch only** unchecked so it includes `develop`.
+All source builds require [Node.js](https://nodejs.org/) 22.19.0 or newer and [pnpm](https://pnpm.io/installation) 10 or newer.
+
+### Get the source
+
+If you already have the source, open a terminal in the folder containing `pnpm-lock.yaml`. Otherwise, choose one of these options.
+
+- **Without Git** — Open the [develop branch](https://github.com/XxUnkn0wnxX/multi-downloader-nx/tree/develop), select **Code → Download ZIP** and extract it. Open a terminal in the extracted folder containing `pnpm-lock.yaml`.
+- **With Git** — Run one of the HTTPS or SSH commands below, then run `cd multi-downloader-nx`. A clone lets the build script check for updates.
+
+To work on your own fork, replace `YOURNAME` with its GitHub owner. When creating your fork on GitHub, leave **Copy the main branch only** unchecked so it includes `develop`.
 
 <details>
 <summary>Clone using HTTPS</summary>
@@ -50,24 +60,54 @@ git clone --branch develop git@github.com:YOURNAME/multi-downloader-nx.git
 
 ### Build or rebuild the CLI
 
-Choose the branch yourself or extract a complete source ZIP. Close any programs running from `lib/`. Each run replaces generated files and previous packages in that checkout, keeping `lib/.AniDL/`. Move anything else you want to keep out of `lib/` first.
+Run the command for your system from the [source folder](#get-the-source). Choose **Build a package** for a standalone copy of AniDL or **Compile only** to run the CLI with Node.js. On Windows you can also double-click `dev-build-windows.cmd` to build a package in Command Prompt. No PowerShell policy change is needed.
 
-| System | Build the native package | Compile without 7-Zip |
+**Both modes can update a Git clone.** If your branch tracks a remote branch and you have no local changes, the script tries to update it before building. A ZIP build uses the files you extracted. To build a clone without pulling updates, use [manual setup](#build-manually-without-pulling).
+
+**Rebuilding?** Close any programs running from `lib/` before repeating the same command. Each run replaces generated files and previous packages in that checkout, keeping `lib/.AniDL/`. Move anything else you want to keep out of `lib/` first.
+
+| System | Build a package | Compile only (no 7-Zip) |
 | --- | --- | --- |
 | Windows | `.\dev-build-windows.cmd` | `.\dev-build-windows.cmd --local` |
 | macOS | `zsh dev-build-macos.zsh` | `zsh dev-build-macos.zsh --local` |
 | Linux | `sh dev-build-linux.sh` | `sh dev-build-linux.sh --local` |
 
-Run the same command from the source root for a first build or rebuild. On Windows you can also double-click `dev-build-windows.cmd`. It runs in Command Prompt. No PowerShell policy change is needed.
+**When the script asks to install a tool**
 
-- **Updates.** Both modes try a fast-forward pull from the current branch’s upstream before installing locked dependencies. Local changes, a source ZIP, missing Git, a detached HEAD or no upstream mean the script builds the files on disk. A failed pull stops the build. The scripts never switch branches, reset or stash.
-- **Setup.** Approve each missing tool individually. The scripts can use WinGet, Homebrew or a supported Linux package manager. They can install pnpm with npm under `.tmp/build-tools/`. CI and redirected runs skip prompts. The scripts leave your shell settings alone.
-- **Output.** The default (also `--package`) produces an unpacked folder, a `.7z` and a `.7z.sha256` in `lib/_builds/` for x64 or ARM64. Keep the executable with its companion files. Use `--help` to see the options without building.
-- **Local build.** After `--local`, run `node --version` in your terminal, then `node lib/index.js --version`. The launcher's PATH changes end when it exits. If Node is missing or older than 22.19.0, reopen the terminal or use the full path to the supported Node executable. With Homebrew's `node@22`, run `"$(brew --prefix node@22)/bin/node" lib/index.js --version`.
+Read the tool name or command shown. Choose **Yes** to let the script install that tool. Choose **No** if you’re unsure or want to install it yourself. Answer each prompt separately.
+
+| System and prompt | Yes, install | No, skip |
+| --- | --- | --- |
+| Windows `[Y,N]?` | Press **Y** once. | Press **N** once. |
+| macOS or Linux `[y/N]` | Type **y** and press **Enter**. | Type **n** and press **Enter**, or just press **Enter**. |
+
+On Windows, the script accepts your choice immediately. You don’t need to press **Enter**.
+
+If you choose **No** or the script can’t install a tool, follow the guidance for that tool.
+
+- **Git** — The build continues with your local files and skips updates.
+- **Node.js or pnpm** — The build stops. Install the [required version](#build-from-source) and rerun the same command.
+- **7-Zip** — Packaging stops. Install [7-Zip](https://www.7-zip.org/download.html) and try again, or use `--local` to compile without packaging.
+
+**After the build**
+
+- **Package** — The default command (also `--package`) creates an unpacked folder, a `.7z` archive and a `.7z.sha256` checksum in `lib/_builds/` for x64 or ARM64. Open the unpacked folder and start at [step 3 of Open AniDL](GET-STARTED.md#open-anidl). Keep the executable with its companion files.
+- **Compile only** — After `--local`, run `node --version` in your terminal, then `node lib/index.js --version`. The launcher's PATH changes end when it exits. If Node is missing or older than 22.19.0, reopen the terminal or use the full path to the supported Node executable. With Homebrew's `node@22`, run `"$(brew --prefix node@22)/bin/node" lib/index.js --version`.
+
+<details>
+<summary>How the scripts update the source and install tools</summary>
+
+Both `--package` and `--local` try a fast-forward pull from the current branch’s upstream before installing locked dependencies. The scripts skip the pull for a source ZIP, local changes, missing Git, a detached HEAD or a branch without an upstream. A failed pull stops the build. The scripts never switch branches, reset or stash.
+
+The scripts can use WinGet, Homebrew or a supported Linux package manager. They can install pnpm with npm under `.tmp/build-tools/`. CI and redirected runs skip prompts. The scripts leave your shell settings alone. Use `--help` to see the options without building.
+
+</details>
 
 #### Build manually without pulling
 
-Install [Node.js](https://nodejs.org/) 22.19.0 or newer and [pnpm](https://pnpm.io/installation) 10 or newer. Packaging also requires [7-Zip](https://www.7-zip.org/download.html). Windows checks PATH and standard installation folders for `7z.exe`. On macOS and Linux, put `7z` or `7zz` on PATH. Install it before unattended builds, which cannot prompt. For compilation without 7-Zip, use `--local` or `pnpm run prebuild-cli`.
+Start in the [source folder](#get-the-source) with the [required Node.js and pnpm versions](#build-from-source). If you only need to compile, follow the [local compilation steps](#run-from-source-or-compile-locally) instead.
+
+Packaging also requires [7-Zip](https://www.7-zip.org/download.html). Windows checks PATH and standard installation folders for `7z.exe`. On macOS and Linux, put `7z` or `7zz` on PATH. Install it before unattended builds, which cannot prompt.
 
 Run these commands from the source root for Windows x64. Substitute your target, such as `build-windows-arm64-cli`, `build-macos-arm64-cli`, `build-linux-x64-cli` or `build-alpine-x64-cli`. Packaging already runs its own prebuild.
 
@@ -75,6 +115,8 @@ Run these commands from the source root for Windows x64. Substitute your target,
 pnpm install --frozen-lockfile
 pnpm run build-windows-x64-cli
 ```
+
+After the build, open the unpacked folder in `lib/_builds/` and continue with [step 3 of Open AniDL](GET-STARTED.md#open-anidl).
 
 <details>
 <summary>Troubleshoot setup, compilation or packaging</summary>
@@ -104,16 +146,16 @@ pnpm run build-windows-x64-cli
 
 ### Run from source or compile locally
 
-Use this route to run the CLI with Node.js on any supported platform. Neither direct execution nor plain `pnpm run prebuild-cli` requires 7-Zip.
-
-<details>
-<summary>Install dependencies and open CLI help</summary>
-
-After cloning, run:
+Check the [Node.js and pnpm requirements](#build-from-source), then install dependencies from the [source folder](#get-the-source). Both options below use the files on disk without pulling updates or requiring 7-Zip.
 
 ```sh
-cd multi-downloader-nx
 pnpm install --frozen-lockfile
+```
+
+<details>
+<summary>Run directly from source and open CLI help</summary>
+
+```sh
 pnpm exec tsx index.ts --help
 ```
 
@@ -232,7 +274,11 @@ pnpm run prettier
 
 </details>
 
-On pushes and pull requests targeting `develop` or `main`, **Tests** runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including data recovery. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting. On Windows, both Node versions test the launcher, 7-Zip discovery and archive staging, then compile the CLI and run `--version`. These checks skip the Electron download and full packaging. Automatic Tests skips Markdown, `docs/` and standalone maintenance tools. Changes to either build helper in `tools/` still trigger Tests. Tests for standalone maintenance utilities run locally. [Tests workflow](../.github/workflows/test.yml)
+On pushes and pull requests targeting `develop` or `main`, the [Tests workflow](../.github/workflows/test.yml) runs every tracked `tests/*.mjs` suite on Linux with Node 22 and Node 24, including data recovery. The Node 24 job shares one dependency installation for types, source tests, the generated CLI reference, lint and formatting.
+
+On Windows, both Node versions test the launcher, 7-Zip discovery and archive staging, then compile the CLI and run `--version`. These checks skip the Electron download and full packaging.
+
+The workflow skips changes confined to Markdown, `docs/` or standalone maintenance tools. Changes to either build helper in `tools/` still trigger Tests. Run tests for standalone maintenance utilities locally.
 
 If GitHub prompts you on a new fork, enable workflows in its **Actions** tab first. To run the workflows below from a terminal, install the [GitHub CLI (`gh`)](https://cli.github.com/) and sign in with `gh auth login`. Replace `YOURNAME` in the commands with the GitHub user or organization that owns your fork.
 
