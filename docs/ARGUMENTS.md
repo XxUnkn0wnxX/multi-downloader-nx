@@ -2,7 +2,7 @@
 
 [🚀 Getting started](GET-STARTED.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [Report an issue](https://github.com/XxUnkn0wnxX/multi-downloader-nx/issues)
 
-Run a service command as `aniDL --service <name> <options>`, using `crunchy` or `hidive`. ADN is disabled until maintenance can be completed.
+Choose `crunchy` or `hidive` with `aniDL --service <name> <options>`, or [save a default service](GET-STARTED.md#cli-defaults). ADN is disabled until maintenance can be completed.
 
 For general help, run `aniDL --help`. For service-specific help, use `aniDL --service crunchy --help` or `aniDL --service hidive --help`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
 
@@ -20,7 +20,7 @@ This tool is not responsible for your actions; please make an informed decision 
 - `${someText}` shows that you should replace this text with your own.
   - For example: `--username ${someText}` → `--username Izuco`.
 
-The **Config defaults** column shows dotted YAML paths, such as `global.q`. Use nested mapping keys in the file. Shared options can also be set in a provider group. For example, `crunchyroll.q` overrides `global.q` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
+The **Config defaults** column shows dotted YAML paths, such as `global.q`. Use nested mapping keys in the file. Shared settings other than `global.service` can also be set in a provider group. For example, `crunchyroll.q` overrides `global.q` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
 
 Quality-list rates use decimal `kb/s` (1 kb/s = 1,000 bits/s). `KiB/s` measures 1,024 bytes/s. Manifest bandwidth is an advertised rate and may differ from a file's measured average.
 
@@ -309,9 +309,9 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Choices** | **Config defaults** |
 | --- | --- | --- | --- | --- | --- | --- |
-| All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`] | `—` |
+| All services | `--service ${service}` | `string` | `For service commands unless saved` | `—` | [`crunchy`, `hidive`] | `global.service` |
 
-For service commands, start with --service followed by crunchy or hidive. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ADN is disabled until maintenance can be completed.
+Choose one service (crunchy or hidive). A leading --service <name> overrides global.service for one command. Omit --service or use it without a name to keep the saved choice. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
@@ -364,7 +364,7 @@ Show the help output
 <details>
 <summary>Show options for <code>--service crunchy</code> (Crunchyroll)</summary>
 
-Use `--service crunchy` before these options. For the full help on your computer, run `aniDL --service crunchy --help`.
+Use `--service crunchy` unless `crunchy` is your saved service. For the full help on your computer, run `aniDL --service crunchy --help`.
 
 [🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll) · [How AniDL chooses video quality](QOL.md#how-anidl-chooses-crunchyroll-video-quality)
 
@@ -731,7 +731,7 @@ Save the raw response from --new --raw to this file
 <details>
 <summary>Show options for <code>--service hidive</code> (HIDIVE)</summary>
 
-Use `--service hidive` before these options. For the full help on your computer, run `aniDL --service hidive --help`.
+Use `--service hidive` unless `hidive` is your saved service. For the full help on your computer, run `aniDL --service hidive --help`.
 
 [HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)
 

@@ -13,6 +13,20 @@ type MigrationOptions = {
 };
 type MigrationResult = { action: 'migrated'; file: string; backup: string };
 
+/** Read just the active file before choosing a service lock. Leave migration to the normal loader. */
+export function readCliDefaultsForSelection(cfgDir: string): Record<string, unknown> {
+	let file = 'cli-defaults.user.yml';
+	try {
+		if (!fs.lstatSync(path.join(cfgDir, file), { throwIfNoEntry: false })) file = 'cli-defaults.yml';
+		const target = path.join(cfgDir, file);
+		if (!fs.statSync(target).isFile()) throw new Error();
+		return yaml.parse(fs.readFileSync(target, 'utf8'), { logLevel: 'error' }) ?? {};
+	} catch {
+		// A parser error can quote values from the user's configuration.
+		throw new Error(`Could not read ${file}. Check the YAML and file permissions.`);
+	}
+}
+
 /** Prepare both CLI defaults files without loading logging or account state. */
 export function prepareCliDefaultsAt(basePath: string, options: MigrationOptions, notify: (file: string, result?: MigrationResult, failed?: boolean) => void): void {
 	let failed = false;

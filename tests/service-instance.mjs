@@ -20,7 +20,8 @@ if (directory) {
 	process.env.ANIDL_HOME = sharedData ?? path.join(directory, '.AniDL');
 	if (sharedData) {
 		process.env.isGUI = 'false';
-		process.argv = [process.execPath, 'index.ts', '--service', service, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
+		const selector = service === 'saved' ? [] : ['--service', service];
+		process.argv = [process.execPath, 'index.ts', ...selector, '--skipUpdate', ...(cliArgs.length ? cliArgs : ['--addArchive', '-s', '1234'])];
 		await import('../index.ts');
 	} else {
 		delete process.env.contentDirectory;
@@ -105,7 +106,9 @@ if (directory) {
 			fs.writeFileSync(path.join(logs, provider, 'latest.log'), `previous ${provider}\n`);
 		}
 		fs.writeFileSync(path.join(logs, 'latest.log'), 'previous shared log\n');
-		const exits = ['crunchy', 'hidive'].map((provider) => {
+		fs.mkdirSync(path.join(data, 'config'));
+		fs.writeFileSync(path.join(data, 'config', 'cli-defaults.user.yml'), 'global:\n  service: crunchy\n');
+		const exits = ['saved', 'hidive'].map((provider) => {
 			const child = fork(script, [profile, provider, data], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
 			children.push(child);
 			return once(child, 'exit');

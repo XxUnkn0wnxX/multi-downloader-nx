@@ -933,7 +933,7 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 	},
 	{
 		name: 'service',
-		describe: `For service commands, start with --service followed by ${availableCliServices.join(' or ')}. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ${adnMaintenanceNotice}`,
+		describe: `Choose one service (${availableCliServices.join(' or ')}). A leading --service <name> overrides global.service for one command. Omit --service or use it without a name to keep the saved choice. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ${adnMaintenanceNotice}`,
 		docDescribe: true,
 		group: 'util',
 		service: ['all'],
@@ -1305,6 +1305,15 @@ export const configGroupName = (service: string) =>
 const groupValue = (block: unknown, key: string) =>
 	block && typeof block === 'object' && !Array.isArray(block) && Object.prototype.hasOwnProperty.call(block, key) ? (block as Record<string, unknown>)[key] : undefined;
 
+// Service selection happens before provider defaults, logging and the instance lock.
+export function savedCliService(cfg: Record<string, unknown>): string | undefined {
+	const value = groupValue(cfg.global, 'service');
+	if (value === undefined) return;
+	const service = Array.isArray(value) && value.length === 1 ? value[0] : value;
+	if (typeof service !== 'string' || !cliServices.includes(service)) throw new Error(`Set global.service to exactly one service (${availableCliServices.join(' or ')}).`);
+	return service;
+}
+
 const acceptsConfigOption = (option: Pick<TAppArg<boolean | number | string | unknown[]>, 'service' | 'compatibilityServices'>, service: string) =>
 	optionAppliesToService(option, service) || option.compatibilityServices?.some((name) => name === service);
 
@@ -1350,11 +1359,13 @@ const applicableGlobalDefault = (option: (typeof args)[number], cfg: Record<stri
 };
 
 export const groupedDefaultConflicts = (cfg: Record<string, unknown>) =>
-	args.filter(configCanSet).flatMap((option) =>
-		Object.entries(providerGroups)
-			.filter(([provider, group]) => applicableGlobalDefault(option, cfg, provider) !== undefined && configuredGroupValue(cfg[group], option) !== undefined)
-			.map(([, group]) => `${group}.${preferredConfigKey(option)}`)
-	);
+	args
+		.filter((option) => option.name !== 'service' && configCanSet(option))
+		.flatMap((option) =>
+			Object.entries(providerGroups)
+				.filter(([provider, group]) => applicableGlobalDefault(option, cfg, provider) !== undefined && configuredGroupValue(cfg[group], option) !== undefined)
+				.map(([, group]) => `${group}.${preferredConfigKey(option)}`)
+		);
 
 // Keep the source alongside the value for help, even if a saved setting matches the built-in default.
 export const resolveOptionDefault = (option: (typeof args)[number], cfg: Record<string, unknown>, service?: string) => {
@@ -1386,7 +1397,7 @@ const getDefault = <T extends boolean | string | number | unknown[]>(name: strin
 
 const buildDefault = () => {
 	const data: Record<string, Record<string, unknown>> = { global: {}, crunchyroll: {}, hidive: {}, adn: {} };
-	for (const item of args.filter((option) => option.default)) {
+	for (const item of args.filter((option) => option.default && option.name !== 'service')) {
 		if (sharedConfigOption(item)) data.global[preferredConfigKey(item)] = configuredDefault(item, {});
 		else {
 			for (const [provider, group] of Object.entries(providerGroups)) {

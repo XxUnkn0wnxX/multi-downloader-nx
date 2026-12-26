@@ -75,7 +75,8 @@ if (work) {
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
 	assert.match(parseDataDirArgs(['-he', '--home', 'profile']).error, /Provide a value for -he/);
-	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], directory: undefined });
+	assert.deepEqual(parseDataDirArgs(['--service', '--home', 'profile', '--auth']), { args: ['--service', '--auth'], directory: 'profile' });
+	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], delimiterIndex: 2, directory: undefined });
 
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'anidl-user-config-'));
 	const userInfo = os.userInfo;

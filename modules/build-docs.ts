@@ -19,7 +19,7 @@ const intro = `# ${packageJSON.name} v${displayVersion(packageJSON)}
 
 [🚀 Getting started](GET-STARTED.md) · [🔑 Sign in to a service](AUTHENTICATION.md) · [Report an issue](https://github.com/${packageJSON.fork.repository}/issues)
 
-Run a service command as \`aniDL --service <name> <options>\`, using \`crunchy\` or \`hidive\`. ${adnMaintenanceNotice}
+Choose \`crunchy\` or \`hidive\` with \`aniDL --service <name> <options>\`, or [save a default service](GET-STARTED.md#cli-defaults). ${adnMaintenanceNotice}
 
 For general help, run \`aniDL --help\`. For service-specific help, use \`aniDL --service crunchy --help\` or \`aniDL --service hidive --help\`. [Crunchyroll options](#crunchyroll-only-commands-and-options) · [HIDIVE options](#hidive-commands-and-options) · [ADN options](#adn-commands-and-options)
 
@@ -37,7 +37,7 @@ This tool is not responsible for your actions; please make an informed decision 
 - \`\${someText}\` shows that you should replace this text with your own.
   - For example: \`--username \${someText}\` → \`--username Izuco\`.
 
-The **Config defaults** column shows dotted YAML paths, such as \`global.q\`. Use nested mapping keys in the file. Shared options can also be set in a provider group. For example, \`crunchyroll.q\` overrides \`global.q\` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
+The **Config defaults** column shows dotted YAML paths, such as \`global.q\`. Use nested mapping keys in the file. Shared settings other than \`global.service\` can also be set in a provider group. For example, \`crunchyroll.q\` overrides \`global.q\` for Crunchyroll. A CLI flag overrides both. See [CLI defaults and migration](GET-STARTED.md#set-defaults-and-output-paths).
 
 Quality-list rates use decimal \`kb/s\` (1 kb/s = 1,000 bits/s). \`KiB/s\` measures 1,024 bytes/s. Manifest bandwidth is an advertised rate and may differ from a file's measured average.
 
@@ -98,12 +98,12 @@ const renderOptions = (options: typeof args, service?: string) => {
 							: argument.default);
 				const configKey = preferredConfigKey(argument);
 				const configGroups = [service && configGroupName(service), 'global'].filter(Boolean);
-				const configEntry = !isSelector && configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
+				const configEntry = isSelector ? '`global.service`' : configCanSet(argument) ? configGroups.map((group) => `\`${group}.${configKey}\``).join(' or ') : '`—`';
 				const cells = [
 					transformService(argument.serviceDocs && provider ? [provider] : argument.service),
 					`\`${usage}\``,
 					`\`${argument.docType ?? argument.type}\``,
-					`\`${isSelector ? 'For service commands' : argument.demandOption ? 'Yes' : 'No'}\``,
+					`\`${isSelector ? 'For service commands unless saved' : argument.demandOption ? 'Yes' : 'No'}\``,
 					`\`${(argument.alias ? `${argument.alias.length > 1 ? '--' : '-'}${argument.alias}` : undefined) ?? '—'}\``,
 					...(choices ? [`[${choices.map((choice) => `\`${choice || "''"}\``).join(', ')}]`] : []),
 					...(showDefault ? [`\`${defaultValue}\``] : []),
@@ -135,7 +135,7 @@ const providerSections = cliServices.map((service) => {
 <details>
 <summary>Show options for <code>--service ${service}</code> (${label})</summary>
 
-${service === 'adn' ? adnMaintenanceNotice : `Use \`--service ${service}\` before these options. For the full help on your computer, run \`aniDL --service ${service} --help\`.`}
+${service === 'adn' ? adnMaintenanceNotice : `Use \`--service ${service}\` unless \`${service}\` is your saved service. For the full help on your computer, run \`aniDL --service ${service} --help\`.`}
 ${service === 'crunchy' ? '\n[🔑 Crunchyroll sign-in walkthroughs](AUTHENTICATION.md#crunchyroll) · [How AniDL chooses video quality](QOL.md#how-anidl-chooses-crunchyroll-video-quality)\n' : service === 'hidive' ? '\n[HIDIVE sign-in](AUTHENTICATION.md#hidive-and-adn) · [HIDIVE search and streaming](GET-STARTED.md#hidive-streaming)\n' : ''}
 ${renderOptions(options, service)}
 

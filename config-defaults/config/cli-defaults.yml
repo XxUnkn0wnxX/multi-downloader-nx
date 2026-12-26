@@ -4,6 +4,8 @@
 # Put every setting inside a group. AniDL automatically backs up and migrates a legacy flat file.
 # Legacy shared settings migrate to crunchyroll. Move them to global to share them again.
 global:
+    # Optional default service (crunchy or hidive). Use --service <name> to override it once.
+    # service: crunchy
     # Set the quality of the stream, 0 is highest available.
     q: 0
     # Experimental Android phone downloads (Crunchyroll and HIDIVE only).

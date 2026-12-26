@@ -682,7 +682,8 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');
 		const scoped = provider && provider !== 'all' ? a.serviceDocs?.[provider] : undefined;
-		const resolved = resolveOptionDefault(a, cfg, service);
+		// CLI startup already selected the service. A provider group cannot select itself.
+		const resolved = resolveOptionDefault(a, !isGUI && a.name === 'service' ? {} : cfg, service);
 		return {
 			...a,
 			demandOption: !isGUI && a.demandOption,

@@ -2,19 +2,19 @@
 import './modules/module.crunchy-phone-runtime';
 import packageJson from './package.json';
 import { displayVersion, forkReleaseUrl } from './modules/module.fork-display';
-import { adnMaintenanceNotice, availableCliServices, groupedDefaultConflicts } from './modules/module.args';
+import { adnMaintenanceNotice, availableCliServices, groupedDefaultConflicts, savedCliService } from './modules/module.args';
 import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modules/module.crunchy-cli-auth';
 
 (async () => {
 	process.env.isGUI = 'false';
-	const { ensureDataRoot, openDataRoot, parseDataDirArgs, workingDir } = await import('./modules/module.working-dir');
+	const { cfgDir, ensureDataRoot, openDataRoot, parseDataDirArgs, workingDir } = await import('./modules/module.working-dir');
 	const dirOption = parseDataDirArgs(process.argv.slice(2));
 	if (dirOption.error) {
 		global.console.error(dirOption.error);
 		process.exitCode = 1;
 		return;
 	}
-	const raw = dirOption.args;
+	let raw = dirOption.args;
 	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
 	const version = raw.length === 1 && (first === '--version' || first === '-v');
@@ -59,12 +59,39 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		}
 		if (raw.some((arg) => debugFlags.includes(arg)))
 			global.console.info(
-				`AniDL ${displayVersion(packageJson)}\nNode ${process.version} | ${process.platform} ${process.arch}\nTo debug a service command, put --service first and add --debug to that command.`
+				`AniDL ${displayVersion(packageJson)}\nNode ${process.version} | ${process.platform} ${process.arch}\nTo debug a service command, put --service first and add --debug. You can omit --service if you saved a default.`
 			);
 		return;
 	}
-	const selectedService = leadingCliService(raw);
+	let selectedService = leadingCliService(raw);
 	const globalUpdate = selectedService === undefined && (raw.includes('--update') || raw.includes('-update'));
+	const bareService = (first === '--service' || first === '-service') && (raw.length === 1 || raw[1]?.startsWith('-'));
+	const optionStart = bareService ? 1 : 0;
+	// A saved preference never repairs a misspelled name, a late selector or a repeated selector.
+	const useSavedService =
+		!globalUpdate &&
+		(bareService || selectedService === undefined) &&
+		(raw.length === optionStart || /^--?[^-]/.test(raw[optionStart])) &&
+		!raw.slice(optionStart, dirOption.delimiterIndex).some((arg) => /^--?service(?:=|$)/.test(arg));
+	if (globalUpdate || useSavedService || (selectedService && availableCliServices.includes(selectedService))) {
+		try {
+			// Prepare the profile before reading it, taking a service lock or opening logs.
+			ensureDataRoot();
+		} catch {
+			process.exitCode = 1;
+			return;
+		}
+	}
+	if (useSavedService) {
+		try {
+			const { readCliDefaultsForSelection } = await import('./modules/module.cli-config-migration');
+			selectedService = savedCliService(readCliDefaultsForSelection(cfgDir));
+		} catch (error) {
+			global.console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+			return;
+		}
+	}
 	if (!globalUpdate && (!selectedService || !availableCliServices.includes(selectedService))) {
 		const message = `Choose a service first. Use --service with exactly one name (${availableCliServices.join(', ')}).`;
 		if (selectedService === 'adn') global.console.error(adnMaintenanceNotice);
@@ -76,12 +103,10 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		process.exitCode = 1;
 		return;
 	}
-	try {
-		// Decide whether to unpack before the instance lock or logger writes to the root.
-		ensureDataRoot();
-	} catch {
-		process.exitCode = 1;
-		return;
+	if (useSavedService && selectedService) {
+		// Give logging, diagnostics, argument parsing and archive replay the same explicit selection.
+		raw = ['--service', selectedService, ...raw.slice(optionStart)];
+		process.argv = [...process.argv.slice(0, 2), ...raw];
 	}
 	try {
 		if (selectedService) {
@@ -124,6 +149,15 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 			help.outputHelp();
 		}
 		return;
+	}
+	if (useSavedService) {
+		try {
+			if (savedCliService(cliDefaults) !== selectedService) throw new Error('global.service changed during startup. Run the command again.');
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+			return;
+		}
 	}
 	const conflicts = groupedDefaultConflicts(cliDefaults);
 	if (conflicts.length) console.warn(`CLI config duplicates global defaults in ${conflicts.join(', ')}. Provider settings take precedence.`);

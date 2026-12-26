@@ -203,6 +203,7 @@ const {
 	resolveOptionDefault,
 	getDefault,
 	legacyConfigDestination,
+	savedCliService,
 	groupedDefaultConflicts,
 	groups,
 	normalizeLegacyStream,
@@ -220,7 +221,16 @@ assert.deepEqual(Array.from(qallOption.service), ['crunchy']);
 assert.equal(qallOption.type, 'boolean');
 assert.match(qallOption.docDescribe, /may trigger rate limits/);
 
-const yamlConfig = YAML.parse(fs.readFileSync(path.join(root, 'config-defaults/config/cli-defaults.yml'), 'utf8'));
+const starter = fs.readFileSync(path.join(root, 'config-defaults/config/cli-defaults.yml'), 'utf8');
+const yamlConfig = YAML.parse(starter);
+assert.deepEqual(YAML.parse(starter.replace('# service: crunchy', 'service: crunchy')), { ...yamlConfig, global: { ...yamlConfig.global, service: 'crunchy' } });
+assert.equal(yamlConfig.global.service, undefined);
+assert.equal(buildDefault().global.service, undefined);
+assert.equal(legacyConfigDestination('service').group, 'crunchyroll', 'flat files must not acquire an active global selection during migration');
+assert.equal(savedCliService({ service: 'hidive', crunchyroll: { service: 'crunchy' } }), undefined);
+for (const service of [null, '', false, 1, [], ['hidive', 'crunchy'], ['hidive', 'hidive'], [['crunchy']], { name: 'hidive' }, 'unknown']) {
+	assert.throws(() => savedCliService({ global: { service } }), /global\.service.*one service/);
+}
 assert.equal(yamlConfig.global.fileName, '[${service}] ${showTitle} - S${season}E${episode} - ${title} [WEB-DL ${height}p]');
 assert.equal(yamlConfig.global.qall, false);
 assert.equal(yamlConfig.crunchyroll.qall, undefined, 'the starter provider group does not override the global default');
@@ -656,9 +666,9 @@ assert.equal(parser.getCommander({}, false).version(), '1.0.0 (Nightly) [Rev42]'
 		'search-type': 'episode',
 		'cr-astream': 'android',
 		'hd-astream': 'androidtv',
-		global: { q: 2, vstream: 'android', astream: 'web', server: 3, partsize: 4, dubLang: ['jpn', 'eng'], skipUpdate: true },
-		crunchyroll: { q: 4, vstream: 'androidtv', astream: 'androidtv', 'search-type': '', dlsubs: ['all'], skipSubMux: false, x: 2 },
-		hidive: { q: 0, astream: 'api', 'search-type': 'video', partsize: 2 },
+		global: { service: 'crunchy', q: 2, vstream: 'android', astream: 'web', server: 3, partsize: 4, dubLang: ['jpn', 'eng'], skipUpdate: true },
+		crunchyroll: { service: 'hidive', q: 4, vstream: 'androidtv', astream: 'androidtv', 'search-type': '', dlsubs: ['all'], skipSubMux: false, x: 2 },
+		hidive: { service: 'crunchy', q: 0, astream: 'api', 'search-type': 'video', partsize: 2 },
 		adn: { vstream: 'api', partsize: 5 }
 	};
 	const settings = (argv) => [argv.q, argv.vstream, argv.astream, argv['search-type'], argv.x, argv.partsize, argv.skipUpdate];
@@ -1342,7 +1352,7 @@ const helpConfig = {
 const crHelp = help(['--service', 'crunchy', '--help'], helpConfig);
 const hdHelp = help(['--service', 'hidive', '--help'], helpConfig);
 for (const text of [crHelp, hdHelp]) {
-	assert.match(helpRow(text, '--service'), /CLI defaults cannot select a service/);
+	assert.match(helpRow(text, '--service'), /global\.service/);
 	assert.doesNotMatch(helpRow(text, '--service'), /\((?:Config|Default):/);
 }
 assert.match(helpRow(crHelp, '-q'), /\(Config: 7\)$/);
@@ -1447,10 +1457,10 @@ const section = (name, service = 'crunchy') => {
 	return scope.split(`#### \`${name}\``)[1]?.split('#### `')[0] ?? '';
 };
 assert.match(section('--discovery-timmer'), /`automatic`[\s\S]*`crunchyroll\.discovery-timmer` or `global\.discovery-timmer`/);
-assert.match(section('--service', null), /`For service commands`/);
+assert.match(section('--service', null), /unless saved/i);
 assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
-assert.doesNotMatch(section('--service', null), /global\.service|\*\*Default\*\*/);
-assert.match(section('--service', null), /CLI defaults cannot select a service/);
+assert.doesNotMatch(section('--service', null), /crunchyroll\.service|hidive\.service|\*\*Default\*\*/);
+assert.match(section('--service', null), /`global\.service`/);
 assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision/);
 for (const name of ['--show-home', '--open-home']) {
 	assert.match(section(name, null), /CLI only/);

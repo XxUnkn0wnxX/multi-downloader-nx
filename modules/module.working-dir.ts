@@ -25,7 +25,7 @@ function expandHomePath(value: string, option: string): { directory?: string; er
 
 const requiredOptions = new Set(
 	cliOptions
-		.filter(({ name, type }) => type !== 'boolean' && !['CC', 'device', 'token'].includes(name))
+		.filter(({ name, type }) => type !== 'boolean' && !['CC', 'device', 'token', 'service'].includes(name))
 		.flatMap(({ name, alias }) => [name, alias])
 		.flatMap((name) => (name ? (name.length === 1 ? [`-${name}`] : [`--${name}`, `-${name}`]) : []))
 );
@@ -44,16 +44,13 @@ function needsOperand(flag: string): boolean {
 	return [...flag.slice(1, -1)].every((letter) => shortBooleans.has(letter)) && requiredOptions.has('-' + flag.slice(-1));
 }
 
-export function parseDataDirArgs(argv: string[]): { args: string[]; directory?: string; error?: string } {
+export function parseDataDirArgs(argv: string[]): { args: string[]; delimiterIndex?: number; directory?: string; error?: string } {
 	const args: string[] = [];
 	let directory: string | undefined;
 	let requiredOperand: string | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
-		if (arg === '--' && !requiredOperand) {
-			args.push(...argv.slice(i));
-			break;
-		}
+		if (arg === '--' && !requiredOperand) return { args: args.concat(argv.slice(i)), delimiterIndex: args.length, directory };
 		const flag = arg.split('=', 1)[0];
 		if (flag !== '--home' && flag !== '-home') {
 			args.push(arg);

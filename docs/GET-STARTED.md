@@ -582,15 +582,18 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
 
 ### CLI defaults
 
-Start each service command with `--service crunchy` or `--service hidive`. AniDL selects the service before applying saved defaults, so a `service` entry under `global:` cannot select it for you.
+Save your settings in `cli-defaults.yml` in the configuration folder, or use `cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. Each provider supplies its built-in defaults for settings omitted from the file.
 
-Save your settings in `cli-defaults.yml` in the configuration folder, or use `cli-defaults.user.yml` for a personal copy. When the personal file exists, it supplies all saved defaults for that run. Use `global:` to share settings and `crunchyroll:`, `hidive:` or `adn:` for provider defaults. Each provider supplies its built-in defaults for settings omitted from the file. The Crunchyroll CLI selector is `--service crunchy`.
+**Optional default service.** Under `global:` only, uncomment `service: crunchy` or set `service: hidive`. Choose one name. A one-item list such as `service: [crunchy]` also works. Leave it commented out to keep choosing a service on each command.
+
+With Crunchyroll saved, `aniDL --check-auth` and `aniDL --service --check-auth` both use Crunchyroll. Start a command with `--service hidive` to switch just for that command. `aniDL --help` stays general. Use `aniDL --service --help` for the saved service’s options.
 
 <details>
 <summary>Show an example CLI defaults file</summary>
 
 ```yaml
 global:
+  # service: crunchy
   q: 0
   dubLang: [jpn, eng]
   offline-lic: false

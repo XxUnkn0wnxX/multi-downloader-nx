@@ -30,6 +30,10 @@ async function run(
 		page,
 		exactMessage,
 		defaults = '',
+		userDefaults,
+		expectedService,
+		expectedSettings,
+		changeService = false,
 		archiveData,
 		allowArchiveReader = false,
 		manualUpdate = false,
@@ -55,6 +59,8 @@ async function run(
 		fs.mkdirSync(path.join(directory, 'config'));
 		fs.writeFileSync(path.join(directory, 'config', 'dir-path.yml'), 'content: ${wdir}/must-not-create\n');
 		fs.writeFileSync(path.join(directory, 'config', 'cli-defaults.yml'), defaults);
+		const personal = path.join(directory, 'config', 'cli-defaults.user.yml');
+		if (userDefaults !== undefined) fs.writeFileSync(personal, userDefaults);
 		const archivePath = path.join(directory, 'config', 'archive.json');
 		if (archiveData !== undefined) fs.writeFileSync(archivePath, JSON.stringify(archiveData, null, 4));
 		const originalArchive = fs.existsSync(archivePath) ? fs.readFileSync(archivePath, 'utf8') : undefined;
@@ -88,6 +94,7 @@ async function run(
 		const logger = { ...quiet, info: capture, error: capture, log: capture, ...(manualUpdate ? { warn: capture, debug: capture } : {}) };
 		process.on('unhandledRejection', exitTrap);
 		const requests = [];
+		const claimed = [];
 		function load(filename) {
 			if (cache.has(filename)) return cache.get(filename).exports;
 			const module = { exports: {} };
@@ -100,6 +107,9 @@ async function run(
 					}).outputText
 				);
 			const localRequire = (id) => {
+				// Keep real profile initialization, but avoid copying the font bundle for every routing case.
+				// The archive and user-config fixtures cover the complete set of starter files.
+				if (id === './module.archive-fonts' && filename.endsWith('module.user-config.ts')) return { bundledFontFiles: [] };
 				if (id === 'node:child_process')
 					return {
 						...nativeRequire(id),
@@ -121,7 +131,9 @@ async function run(
 				if (id === './modules/module.service-instance' && exactMessage === adnNotice) assert.fail('ADN must stop before the service lock');
 				if (id === './modules/module.service-instance')
 					return {
-						claimServiceInstance: () => {
+						claimServiceInstance: (service) => {
+							claimed.push(service);
+							if (changeService) fs.writeFileSync(personal, 'global:\n  service: hidive\n');
 							if (instanceBusy) throw new Error('Another AniDL instance is using crunchy. Wait for it to finish and try again.');
 						}
 					};
@@ -153,6 +165,7 @@ async function run(
 					__filename: filename,
 					console: logger,
 					Buffer,
+					Error,
 					URL,
 					URLSearchParams,
 					AbortController,
@@ -176,6 +189,15 @@ async function run(
 		assert.equal(fakeProcess.exitCode ?? 0, exitCode, [...messages, exitFailure?.stack].filter(Boolean).join('\n'));
 		if (exitFailure) assert.equal(exitFailure.message, `fixture exit ${exitCode}`);
 		assert.equal(process.exitCode, originalExitCode, 'the fixture must not mutate the real process exit code');
+		if (expectedService !== undefined) {
+			assert.deepEqual(claimed, expectedService ? [expectedService] : [], 'only the selected service owns the command');
+			if (expectedService)
+				assert.equal(cache.get(path.join(root, 'modules/module.crunchy-cli-auth.ts')).exports.leadingCliService(fakeProcess.argv.slice(2)), expectedService);
+		}
+		if (expectedSettings) {
+			const parsed = cache.get(path.join(root, 'modules/module.app-args.ts')).exports.appArgv({});
+			for (const [key, value] of Object.entries(expectedSettings)) assert.equal(parsed[key], value, key);
+		}
 		assert.deepEqual(requests, manualUpdate ? ['https://api.github.com/repos/XxUnkn0wnxX/multi-downloader-nx/releases/tags/nightly-fork'] : []);
 		assert.equal(fs.existsSync(path.join(directory, 'must-not-create')), false);
 		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
@@ -252,11 +274,17 @@ for (const service of ['crunchy', 'hidive']) {
 	}
 }
 // No arguments and a help flag alone always show general help, regardless of saved defaults.
-await run([], { exitCode: 0, page: /Usage:/ });
+const savedCrunchy = 'global:\n  service: crunchy\n';
+await run([], { exitCode: 0, page: /Usage:[\s\S]*--show-home/, defaults: savedCrunchy, expectedService: null });
 await run([], { exitCode: 0, page: /Usage:/, defaults: 'service: crunchy\n' });
 for (const args of [['-h'], ['--help'], ['-help']]) await run(args, { exitCode: 0, page: /Usage:/, defaults: 'service: crunchy\n' });
 for (const args of [['--debug'], ['-debug']])
-	await run(args, { exitCode: 0, page: /AniDL[\s\S]*Node v?[\d.]+[\s\S]*To debug a service command, put --service first and add --debug/ });
+	await run(args, {
+		exitCode: 0,
+		page: /AniDL[\s\S]*Node v?[\d.]+[\s\S]*To debug a service command, put --service first and add --debug.*saved a default/,
+		defaults: savedCrunchy,
+		expectedService: null
+	});
 for (const args of [
 	['--help', '--debug'],
 	['--debug', '--help'],
@@ -284,7 +312,7 @@ for (const args of [
 
 // Keep the standalone update and active service prefixes available. Simulate a failed lookup and still require the download notice.
 const updateNotice = 'Updates disabled on this fork. Download updates: https://github.com/XxUnkn0wnxX/multi-downloader-nx/releases/tag/nightly-fork';
-await run(['--update'], { manualUpdate: true, exactMessage: updateNotice });
+await run(['--update'], { manualUpdate: true, exactMessage: updateNotice, defaults: savedCrunchy, expectedService: null });
 for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive']]) {
 	await run([...prefix, '--debug', '--update', '--skipUpdate'], {
 		manualUpdate: true,
@@ -316,11 +344,83 @@ for (const flag of ['--version', '-v']) {
 		await run(['--service', service, flag], { exitCode: 0, exactMessage: version });
 	}
 }
-for (const service of ['crunchy', "'crunchy'", "['crunchy']"]) {
-	await run(['--check-status'], { defaults: 'global:\n  service: ' + service + '\n', page: serviceFirstHelpError });
+for (const service of ['crunchy', "'crunchy'", "['crunchy']", '\n    - crunchy']) {
+	await run(['--check-status'], {
+		defaults: 'global:\n  service: ' + service + '\n',
+		expectedService: 'crunchy',
+		statusReport: /Login required to check Crunchyroll playback status/
+	});
 }
 
-// Provider actions still need an explicit supported service at the front.
+for (const args of [['--auth'], ['--service', '--auth']]) {
+	await run(args, { defaults: savedCrunchy, expectedService: 'crunchy', page: /HIDIVE still uses --auth/ });
+}
+await run(['--service'], { defaults: savedCrunchy, expectedService: 'crunchy', instanceBusy: true });
+await run(['--check-status'], { defaults: savedCrunchy, expectedService: 'crunchy', instanceBusy: true });
+await run(['--service', '--check-auth', '--debug'], { defaults: savedCrunchy, expectedService: 'crunchy', authReport: true, homeOverride: true });
+await run(['--service', '--help'], { defaults: savedCrunchy, expectedService: 'crunchy', exitCode: 0, page: /Usage:[\s\S]*--qall/ });
+await run(['--help'], { defaults: savedCrunchy, expectedService: null, exitCode: 0, page: /Usage:[\s\S]*--show-home/ });
+await run(['--check-status'], { defaults: savedCrunchy, userDefaults: 'global: {q: 2}\n', expectedService: null, page: serviceFirstHelpError });
+await run(['--auth'], { defaults: savedCrunchy, changeService: true, expectedService: 'crunchy', page: /global\.service changed/ });
+await run(['--auth'], { defaults: 'global: {service: adn}\n', expectedService: null, exactMessage: adnNotice });
+await run(['--auth'], { defaults: 'crunchyroll: {service: crunchy}\nhidive: {service: hidive}\n', expectedService: null, page: /Choose a service first/ });
+await run(['--auth'], { defaults: 'global: {service: [crunchy, hidive]}\n', expectedService: null, page: /global\.service.*one service/ });
+await run(['--auth'], {
+	defaults: savedCrunchy,
+	userDefaults: 'global: [fixture-private\n',
+	expectedService: null,
+	exactMessage: 'Could not read cli-defaults.user.yml. Check the YAML and file permissions.'
+});
+await run(['--service=hidive', '--qall'], { defaults: 'global: {service: [crunchy, hidive]}\n', expectedService: 'hidive', page: /--qall is unavailable with --service hidive/ });
+
+// A saved selector must behave like an explicit one before options, warnings and archive scoping are resolved.
+const scoped = 'global: {service: crunchy, q: 2, server: 3, vstream: api}\ncrunchyroll: {service: hidive, q: 4}\nhidive: {service: crunchy, q: 0, server: 5}\n';
+for (const [prefix, service, q, x, vstream] of [
+	[[], 'crunchy', 4, 3, 'androidtv'],
+	[['--service', 'crunchy'], 'crunchy', 4, 3, 'androidtv'],
+	[['--service', 'hidive'], 'hidive', 0, 5, 'api'],
+	[['-service', 'hidive', '-q', '6'], 'hidive', 6, 5, 'api'],
+	[['--service', '-q', '7'], 'crunchy', 7, 3, 'androidtv']
+]) {
+	await run([...prefix, '--downloadArchive'], {
+		defaults: 'global: {service: hidive, q: 9}\n',
+		userDefaults: scoped,
+		expectedService: service,
+		expectedSettings: { service, q, x, vstream },
+		exitCode: 0,
+		page: service === 'crunchy' ? /No archived entries for Crunchyroll/ : /No archived entries for HIDIVE/,
+		allowArchiveReader: true
+	});
+}
+for (const prefix of [[], ['--service', 'crunchy']]) {
+	await run([...prefix, '--downloadArchive', '--', '--service', 'hidive'], {
+		defaults: savedCrunchy,
+		expectedService: 'crunchy',
+		exitCode: 0,
+		page: /No archived entries for Crunchyroll/,
+		allowArchiveReader: true
+	});
+}
+await run(['--downloadArchive'], {
+	defaults: savedCrunchy,
+	userDefaults: 'global: {service: [hidive]}\n',
+	expectedService: 'hidive',
+	exitCode: 0,
+	page: /No archived entries for HIDIVE/,
+	allowArchiveReader: true
+});
+for (const args of [
+	['hidive'],
+	['--service=', '--help'],
+	['--service', 'unknown', '--help'],
+	['--debug', '--service', 'hidive'],
+	['--service', '--service', 'hidive'],
+	['--fileName', '--', '--service', 'hidive'],
+	['--', '--service', 'hidive']
+])
+	await run(args, { defaults: savedCrunchy, expectedService: null, page: serviceFirstHelpError });
+
+// Without a saved preference, provider actions still require a leading supported service.
 for (const args of [
 	['--version', '--auth'],
 	['-v', '--service', 'hidive'],
