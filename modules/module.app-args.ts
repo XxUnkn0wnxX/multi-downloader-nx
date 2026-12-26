@@ -665,13 +665,19 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	program
 		.name(process.platform === 'win32' ? 'aniDL.exe' : 'aniDL')
 		.description(pj.description)
-		.usage(service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug] | --version | --help [--debug] | --debug')
+		.usage(
+			service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug] | --version | --help [--debug] | --debug | --show-home | --open-home'
+		)
 		.allowUnknownOption(false)
 		.allowExcessArguments(true);
 
 	// Let the CLI validate the entire invocation before displaying a requested version.
 	if (requireSingleService) program.option('-v, --version', 'Show version');
 	else program.version(displayVersion(pj), '-v, --version', 'Show version');
+	if (!isGUI && !requireSingleService && !service) {
+		program.option('--show-home', 'Print the absolute path of the active AniDL data folder.');
+		program.option('--open-home', 'Open the active AniDL data folder in your file manager.');
+	}
 
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');

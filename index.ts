@@ -7,7 +7,7 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 
 (async () => {
 	process.env.isGUI = 'false';
-	const { ensureDataRoot, parseDataDirArgs } = await import('./modules/module.working-dir');
+	const { ensureDataRoot, openDataRoot, parseDataDirArgs, workingDir } = await import('./modules/module.working-dir');
 	const dirOption = parseDataDirArgs(process.argv.slice(2));
 	if (dirOption.error) {
 		global.console.error(dirOption.error);
@@ -17,17 +17,34 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const raw = dirOption.args;
 	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
-	if (raw.length === 1 && (first === '--version' || first === '-v')) {
-		global.console.log(displayVersion(packageJson));
+	const version = raw.length === 1 && (first === '--version' || first === '-v');
+	const homeCommand = first === '--show-home' || first === '--open-home';
+	if (homeCommand && raw.length !== 1) {
+		global.console.error(`Use ${first} on its own or with --home <path>.`);
+		process.exitCode = 1;
 		return;
 	}
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];
-	if (raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
+	if (version || homeCommand || raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
 		try {
-			ensureDataRoot();
+			// Leave stdout usable for scripts even during first-run setup or repair.
+			ensureDataRoot(version || homeCommand ? global.console.error : global.console.info);
 		} catch {
 			process.exitCode = 1;
+			return;
+		}
+		if (version || first === '--show-home') {
+			global.console.log(version ? displayVersion(packageJson) : workingDir);
+			return;
+		}
+		if (first === '--open-home') {
+			try {
+				await openDataRoot();
+			} catch {
+				global.console.error(`Could not open the AniDL data folder. Open it manually at ${workingDir}`);
+				process.exitCode = 1;
+			}
 			return;
 		}
 		const { prepareCliDefaults } = await import('./modules/module.cfg-loader');

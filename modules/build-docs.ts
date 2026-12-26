@@ -48,6 +48,14 @@ These options apply across services. Start the command with the service selector
 #### \`-v, --version\`
 
 Run \`aniDL --version\` or \`aniDL -v\` to print the version, release channel and fork revision (\`${displayVersion(packageJSON)}\`). No service is required. Use \`aniDL --debug\` for Node.js and platform details.
+
+#### \`--show-home\`
+
+Run \`aniDL --show-home\` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. No service is required.
+
+#### \`--open-home\`
+
+Run \`aniDL --open-home\` to open the active data folder in your file manager. CLI only. Both home commands prepare the folder first and respect \`--home\` and \`ANIDL_HOME\`.
 `;
 
 const renderOptions = (options: typeof args, service?: string) => {

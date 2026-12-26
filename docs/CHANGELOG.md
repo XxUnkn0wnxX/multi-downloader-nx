@@ -8,6 +8,7 @@ Changes specific to this fork are grouped below with their implementation commit
 
 These changes are available for beta testing on `develop`.
 
+- [Find the active data folder](GET-STARTED.md#configuration-folder) with `--show-home` or open it with `--open-home`. Every CLI command prepares that folder, including `--version`.
 - `--version` and `-v` now show the release channel and fork revision alongside the version, with or without a service.
 - Fixed a Windows issue that could prevent the first Crunchyroll or HIDIVE sign-in window from opening when AniDL was launched from PowerShell 7.
 - ADN is disabled until maintenance can be completed.

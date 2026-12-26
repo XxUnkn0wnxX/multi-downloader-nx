@@ -1296,6 +1296,17 @@ const helpRow = (text, flag) =>
 		.replace(/\n {4,}/g, ' ')
 		.split('\n')
 		.find((line) => line.trimStart().startsWith(flag + ' '));
+for (const name of ['show-home', 'open-home']) {
+	assert(helpRow(generalHelp, '--' + name));
+	assert.equal(helpRow(crunchyServiceHelp, '--' + name), undefined);
+	assert.equal(legacyConfigDestination(name), undefined);
+	assert.equal(Object.hasOwn(buildDefault().global, name), false);
+	const key = name.replace('-h', 'H');
+	const saved = { [name]: true, [key]: true };
+	const result = parse([], { ...saved, global: saved, crunchyroll: saved });
+	assert.equal(result[key], undefined);
+	assert.equal(result[name], undefined);
+}
 const qallHelp = helpRow(crunchyServiceHelp, '--qall');
 assert.match(qallHelp, /all languages in streaming mode.*rate limits.*same codes as --dubLang.*--qall jpn,deu or --qall jpn deu.*\(Default: false\)$/);
 assert(!qallHelp.includes(qallOption.choices.join(', ')));
@@ -1441,6 +1452,10 @@ assert.match(section('--service', null), /\[`crunchy`, `hidive`\]/);
 assert.doesNotMatch(section('--service', null), /global\.service|\*\*Default\*\*/);
 assert.match(section('--service', null), /CLI defaults cannot select a service/);
 assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision/);
+for (const name of ['--show-home', '--open-home']) {
+	assert.match(section(name, null), /CLI only/);
+	assert.doesNotMatch(section(name, null), /global\.|crunchyroll\.|hidive\./);
+}
 assert(globalReference.includes(adnMaintenanceNotice));
 assert(providerReferences.adn.includes(adnMaintenanceNotice));
 assert(!docs.includes('--service adn --help'));

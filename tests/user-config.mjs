@@ -90,7 +90,7 @@ if (work) {
 	const archive = path.join(install, 'anidl-data.zip');
 	const other = path.join(directory, 'environment-override');
 	const shellProfile = path.join(directory, 'shell profile');
-	function run(args, status = 0, contentDirectory = '', anidlHome = '') {
+	function runCli(args, status = 0, contentDirectory = '', anidlHome = '') {
 		const child = spawnSync(process.execPath, ['--import', pathToFileURL(require.resolve('tsx')).href, script], {
 			cwd: directory,
 			env: {
@@ -110,7 +110,11 @@ if (work) {
 		});
 		const output = child.stdout + child.stderr;
 		assert.equal(child.status, status, output + String(child.error ?? ''));
-		return output;
+		return child;
+	}
+	function run(...params) {
+		const { stdout, stderr } = runCli(...params);
+		return stdout + stderr;
 	}
 	try {
 		const { bundledFontFiles } = require('../modules/module.archive-fonts.ts');
@@ -139,6 +143,24 @@ if (work) {
 		assert.equal(fs.existsSync(invalid), false);
 		assert.equal(fs.existsSync(profile), false);
 
+		// First-run and recovery messages must stay out of single-value stdout.
+		const versionRoot = path.join(directory, 'version profile');
+		const version = runCli(['--version'], 0, versionRoot);
+		assert.match(version.stdout.trimEnd(), /^\d+\.\d+\.\d+ \([^)]+\) \[Rev\d+\]$/);
+		assert.match(version.stderr, /Initializing the AniDL data folder/);
+		assert(fs.existsSync(path.join(versionRoot, 'config', 'cli-defaults.yml')));
+		fs.unlinkSync(path.join(versionRoot, 'config', 'gui.yml'));
+		const repair = runCli(['--show-home'], 0, versionRoot);
+		assert.equal(repair.stdout.trimEnd(), versionRoot);
+		assert.match(repair.stderr, /Restored AniDL profile entries[\s\S]*config\/gui.yml/);
+		const selected = runCli(['--show-home', '--home=./a & b'], 0, other, '$HOME/shell profile');
+		assert(path.isAbsolute(selected.stdout.trimEnd()));
+		assert.equal(fs.realpathSync(selected.stdout.trimEnd()), fs.realpathSync(path.join(directory, 'a & b')));
+		assert.match(selected.stderr, /Initializing the AniDL data folder/);
+		assert.equal(fs.existsSync(path.join(directory, 'a & b', 'config', 'cli-defaults.yml')), true);
+		assert.equal(runCli(['--home', 'a & b', '--show-home']).stdout, selected.stdout);
+		assert.match(run(['--show-home'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path'), /not set for ANIDL_HOME/);
+
 		const firstRun = run(['--home', '$HOME/different profile', '--help'], 0, other, '$HOME/shell profile');
 		assert.match(firstRun, /Initializing the AniDL data folder from anidl-data.zip/);
 		assert.match(firstRun, /--home.*AniDL data root/);
@@ -148,7 +170,7 @@ if (work) {
 		assert.equal(fs.existsSync(profile), false);
 		assert.equal(fs.existsSync(shellProfile), false, 'the CLI option takes precedence over ANIDL_HOME');
 		assert.equal(fs.existsSync(other), false);
-		run(['--help'], 0, other, '%APPDATA%/shell profile');
+		assert.equal(runCli(['--show-home'], 0, other, '%APPDATA%/shell profile').stdout.trimEnd(), shellProfile);
 		assert(fs.existsSync(path.join(shellProfile, 'config', 'cli-defaults.yml')));
 		assert.equal(fs.existsSync(other), false, 'ANIDL_HOME takes precedence over contentDirectory');
 		assert.equal(fs.existsSync(path.join(customConfig, 'cr_token.yml')), false, 'legacy credentials are not copied');
@@ -188,6 +210,7 @@ if (work) {
 		fs.mkdirSync(profile);
 		assert.deepEqual(fixtureEntries(profile), []);
 		run(['--service', 'hidive', '--addArchive', '-s', '8080', '--skipUpdate']);
+		assert.equal(runCli(['--show-home']).stdout.trimEnd(), profile);
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'config', 'cli-defaults.yml')), fs.readFileSync(path.join(defaults, 'cli-defaults.yml')));
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
 		assert.deepEqual(fixtureEntries(path.join(profile, 'widevine')), []);

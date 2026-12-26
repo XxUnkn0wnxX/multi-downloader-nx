@@ -104,7 +104,7 @@ function readStarter(archive: string, names = starterNames): Map<string, Buffer>
 	return files;
 }
 
-function initializeProfile(root: string, prepareExisting: () => void, archive?: string): void {
+function initializeProfile(root: string, prepareExisting: () => void, report: (message: string) => void, archive?: string): void {
 	const initial = entriesAt(root);
 	if (initial.length && !initial.some((name) => setupName.test(name))) return prepareExisting();
 	// Validate a missing root's ZIP before creating anything. Use the actual directory
@@ -127,7 +127,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 			const receipt = path.join(state, name);
 			const owner = name + '\n' + identity;
 			if (matchesReceipt(stage, 'ready', owner)) {
-				global.console.info(`Finishing interrupted AniDL data folder setup at ${root}.`);
+				report(`Finishing interrupted AniDL data folder setup at ${root}.`);
 				publishStarter(root, stage);
 				fs.rmSync(receipt, { force: true });
 				return;
@@ -142,7 +142,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 		if (entries.length || !archive) return prepareExisting();
 		files ??= readStarter(archive);
 		if (entriesAt(root).length) return prepareExisting();
-		global.console.info(`Initializing the AniDL data folder from ${dataArchiveName} at ${root}.`);
+		report(`Initializing the AniDL data folder from ${dataArchiveName} at ${root}.`);
 
 		const name = setupPrefix + randomUUID();
 		const stage = path.join(root, name);
@@ -172,7 +172,7 @@ function initializeProfile(root: string, prepareExisting: () => void, archive?: 
 	}
 }
 
-function restoreReleaseStarterFiles(root: string, archive: string): void {
+function restoreReleaseStarterFiles(root: string, archive: string, report: (message: string) => void): void {
 	const restored = createDataFolders(root);
 	let accessFailed = false;
 	const missing = starterNames.filter((name) => {
@@ -198,12 +198,12 @@ function restoreReleaseStarterFiles(root: string, archive: string): void {
 			accessFailed = true;
 		}
 	}
-	if (restored.length) global.console.info(`Restored AniDL profile entries in ${root}:\n  ${restored.join('\n  ')}`);
+	if (restored.length) report(`Restored AniDL profile entries in ${root}:\n  ${restored.join('\n  ')}`);
 	if (accessFailed) global.console.warn('Could not check or restore all AniDL starter files. Check access to the data folder and retry.');
 }
 
-export function seedReleaseUserData(root: string, archive: string): void {
-	initializeProfile(root, () => restoreReleaseStarterFiles(root, archive), archive);
+export function seedReleaseUserData(root: string, archive: string, report = global.console.info): void {
+	initializeProfile(root, () => restoreReleaseStarterFiles(root, archive, report), report, archive);
 }
 
 /** Stage the build's complete public starter tree before the release ZIP is created. */
@@ -215,8 +215,8 @@ export function stageReleaseUserData(root: string, templates: string): void {
 }
 
 /** Initialize from loose development templates while preserving existing files and symlinks. */
-export function seedUserData(root: string, templates: string): void {
-	initializeProfile(root, () => seedDevelopmentFiles(root, templates));
+export function seedUserData(root: string, templates: string, report = global.console.info): void {
+	initializeProfile(root, () => seedDevelopmentFiles(root, templates), report);
 }
 
 function seedDevelopmentFiles(root: string, templates: string): void {

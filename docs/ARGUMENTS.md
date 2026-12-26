@@ -32,6 +32,14 @@ These options apply across services. Start the command with the service selector
 
 Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). No service is required. Use `aniDL --debug` for Node.js and platform details.
 
+#### `--show-home`
+
+Run `aniDL --show-home` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. No service is required.
+
+#### `--open-home`
+
+Run `aniDL --open-home` to open the active data folder in your file manager. CLI only. Both home commands prepare the folder first and respect `--home` and `ANIDL_HOME`.
+
 
 ### Authentication
 #### `--auth`
@@ -303,7 +311,7 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--service ${service}` | `string` | `For service commands` | `—` | [`crunchy`, `hidive`] | `—` |
 
-For service commands, start with --service followed by crunchy or hidive. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version and --update work without a service. ADN is disabled until maintenance can be completed.
+For service commands, start with --service followed by crunchy or hidive. Specify one service per command. CLI defaults cannot select a service. General --help, --debug, --version, --update, --show-home and --open-home work without a service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |

@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import path from 'path';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -97,14 +99,14 @@ function removeLegacyDeveloperLink(directory: string): void {
 }
 
 let ready = false;
-export function ensureDataRoot(): void {
+export function ensureDataRoot(report = global.console.info): void {
 	if (ready) return;
 	try {
 		if (configuredHome?.error) throw new Error(configuredHome.error);
-		if (packaged) seedReleaseUserData(workingDir, path.join(applicationDir, dataArchiveName));
+		if (packaged) seedReleaseUserData(workingDir, path.join(applicationDir, dataArchiveName), report);
 		else {
 			if (!override && __filename.endsWith('.js')) removeLegacyDeveloperLink(path.join(applicationDir, developerDataFolder.toLowerCase()));
-			seedUserData(workingDir, defaultConfigDir);
+			seedUserData(workingDir, defaultConfigDir, report);
 		}
 		ready = true;
 	} catch (error) {
@@ -112,4 +114,20 @@ export function ensureDataRoot(): void {
 		global.console.error(`Could not prepare the AniDL data folder at ${workingDir}. ${reason}`);
 		throw error;
 	}
+}
+
+/** Pass the resolved directory as a single argument, never as a shell command. */
+export async function openDataRoot(): Promise<void> {
+	if (process.platform === 'win32') {
+		const explorer = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+		const child = spawn(explorer, [workingDir], { stdio: 'ignore', detached: true });
+		// Explorer may hand off to the desktop and exit with status 1 even on success.
+		await once(child, 'spawn');
+		child.unref();
+		return;
+	}
+	const finder = process.platform === 'darwin';
+	const child = spawn(finder ? '/usr/bin/open' : 'xdg-open', finder ? ['-a', 'Finder', workingDir] : [workingDir], { stdio: 'ignore' });
+	const [status] = await once(child, 'exit');
+	if (status !== 0) throw new Error('File manager failed to open the folder.');
 }

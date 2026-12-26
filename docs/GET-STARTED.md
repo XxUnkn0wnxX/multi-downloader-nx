@@ -44,7 +44,7 @@
 
 </details>
 
-Use `--help` for shared options, `--version` or `-v` for the version, release channel and fork revision, and `--debug` for Node.js and platform details. These commands and `--update` work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
+Use `--help` for shared options, `--version` or `-v` for the version, release channel and fork revision, and `--debug` for Node.js and platform details. These commands, `--update` and the [home commands](#configuration-folder) work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
 
 Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -502,12 +502,19 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
+Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Both commands respect `--home` and `ANIDL_HOME`. Every CLI command, including `--version`, prepares the folder if needed.
+
+| Platform | Show the path | Open the folder |
+| --- | --- | --- |
+| Windows (PowerShell) | `.\aniDL.exe --show-home` | `.\aniDL.exe --open-home` |
+| macOS and Linux | `./aniDL --show-home` | `./aniDL --open-home` |
+
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
 <details>
-<summary>Open the default AniDL data folder in your file manager</summary>
+<summary>Open the default release folder manually</summary>
 
-Run the packaged CLI with `--help` once to create its data folder. Then copy the command for your system. If you selected a different folder with `--home` or `ANIDL_HOME`, replace the quoted path with that folder.
+If the file manager doesn’t open, copy the path from `--show-home` or use the command for your system below. Replace the default path if you use a custom folder.
 
 **Windows (PowerShell)**
 

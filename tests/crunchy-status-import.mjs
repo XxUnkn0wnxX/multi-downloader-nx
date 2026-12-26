@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import process from 'node:process';
 import output from 'node:console';
 import { Buffer } from 'node:buffer';
+import { EventEmitter } from 'node:events';
 import { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate } from 'node:timers';
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
@@ -35,6 +36,8 @@ async function run(
 		authReport = false,
 		statusReport,
 		homeOverride = false,
+		opener,
+		openError = false,
 		instanceBusy = false,
 		commanderError = false
 	} = {}
@@ -63,6 +66,8 @@ async function run(
 		if (preserveAccounts) for (const file of otherAccountFiles) fs.writeFileSync(path.join(directory, 'config', file), `fixture-${file}\n`);
 		const originalOtherAccounts = preserveAccounts ? otherAccountFiles.map((file) => fs.readFileSync(path.join(directory, 'config', file), 'utf8')) : [];
 		const fakeProcess = Object.create(process);
+		const opened = [];
+		if (opener) Object.defineProperty(fakeProcess, 'platform', { value: opener.platform });
 		Object.defineProperty(fakeProcess, 'exitCode', { value: undefined, writable: true, enumerable: true, configurable: true });
 		fakeProcess.exit = (code) => {
 			fakeProcess.exitCode = code;
@@ -70,6 +75,7 @@ async function run(
 		};
 		const unselectedHome = path.join(directory, 'unselected-home');
 		fakeProcess.env = { ...process.env, ANIDL_HOME: homeOverride ? unselectedHome : directory, isGUI: 'false' };
+		if (opener?.platform === 'win32') fakeProcess.env.SystemRoot = 'C:\\Windows';
 		fakeProcess.argv = ['node', 'aniDL', ...args, ...(homeOverride ? ['--home', directory] : [])];
 		const cache = new Map();
 		const messages = [];
@@ -94,6 +100,23 @@ async function run(
 					}).outputText
 				);
 			const localRequire = (id) => {
+				if (id === 'node:child_process')
+					return {
+						...nativeRequire(id),
+						spawn(command, argv, options) {
+							opened.push({ command, argv: Array.from(argv), shell: !!options.shell, ready: fs.existsSync(path.join(directory, 'config', 'gui.yml')) });
+							const child = new EventEmitter();
+							child.unref = () => {};
+							Promise.resolve().then(() => {
+								if (openError) child.emit('error', new Error('missing file manager'));
+								else {
+									child.emit('spawn');
+									child.emit('exit', opener?.status ?? 0);
+								}
+							});
+							return child;
+						}
+					};
 				if (id === './log' || id === './modules/log') return { console: logger };
 				if (id === './modules/module.service-instance' && exactMessage === adnNotice) assert.fail('ADN must stop before the service lock');
 				if (id === './modules/module.service-instance')
@@ -156,6 +179,14 @@ async function run(
 		assert.deepEqual(requests, manualUpdate ? ['https://api.github.com/repos/XxUnkn0wnxX/multi-downloader-nx/releases/tags/nightly-fork'] : []);
 		assert.equal(fs.existsSync(path.join(directory, 'must-not-create')), false);
 		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
+		assert.deepEqual(opened, opener ? [{ command: opener.command, argv: [...(opener.args ?? []), directory], shell: false, ready: true }] : []);
+		if (args.length === 1 && ['--version', '-v', '--show-home', '--open-home'].includes(args[0])) {
+			assert(fs.existsSync(path.join(directory, 'config', 'gui.yml')), 'standalone commands initialize the selected home');
+			assert(!cache.has(path.join(root, 'modules/module.cfg-loader.ts')));
+			assert(!cache.has(path.join(root, 'modules/module.app-args.ts')));
+			if (args[0] === '--show-home') assert.deepEqual(messages, [directory]);
+			if (opener && exitCode) assert(messages.join(' ').includes(directory), 'a failed opener gives the folder to open manually');
+		}
 		assert.equal(fs.existsSync(path.join(directory, 'config', 'updates.json')), false);
 		assert.equal(fs.existsSync(archivePath) ? fs.readFileSync(archivePath, 'utf8') : undefined, originalArchive, 'CLI notice leaves archive data untouched');
 		if (page || exactMessage) {
@@ -265,7 +296,20 @@ for (const prefix of [[], ['--service', 'crunchy'], ['--service=hidive']]) {
 await run(['--update', '--auth'], { page: /Use --update on its own/ });
 await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'], { page: /Use --update on its own/ });
 
-// A standalone version query must not depend on a working config or dispatch a service.
+// Standalone queries prepare the home without parsing defaults or dispatching a service.
+await run(['--show-home'], { exitCode: 0, defaults: 'global: [broken', homeOverride: true });
+for (const opener of [
+	{ platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 },
+	{ platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] },
+	{ platform: 'linux', command: 'xdg-open' }
+])
+	await run(['--open-home'], { exitCode: 0, opener, defaults: 'global: [broken', homeOverride: true });
+await run(['--open-home'], { opener: { platform: 'linux', command: 'xdg-open' }, openError: true, page: /Could not open/ });
+await run(['--open-home'], { opener: { platform: 'linux', command: 'xdg-open', status: 3 }, page: /Could not open/ });
+await run(['--open-home', '--show-home'], { page: /Use --open-home on its own/ });
+await run(['--show-home', '--auth'], { page: /Use --show-home on its own/ });
+await run(['--service', 'crunchy', '--open-home'], { page: /unknown option.*--open-home/, commanderError: true });
+await run(['--service', 'hidive', '--show-home'], { page: /unknown option.*--show-home/, commanderError: true });
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
 	for (const service of ['crunchy', 'hidive']) {
