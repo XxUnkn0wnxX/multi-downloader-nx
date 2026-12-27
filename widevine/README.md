@@ -9,7 +9,9 @@ For encrypted streams, AniDL needs device files for a content decryption module 
 | A PlayReady `.prd` file | `playready/` |
 | A PlayReady file pair | `playready/` — both `bgroupcert.dat` and `zgpriv.dat` |
 
-Keep **one** `.wvd` file or **one** matching file pair in `widevine/`. AniDL rejects multiple devices or a mix of both formats. It ignores guides, backups with other filenames, hidden files, subfolders and symbolic links.
+Keep **one** `.wvd` file or **one** matching file pair in `widevine/`. If AniDL finds multiple devices, including a pair alongside a `.wvd` file, it warns once and skips Widevine.
+
+Both pairs of filenames and the `.wvd` extension are case-insensitive. A regular file named `backup.wvd` still counts, even if Windows marks it as hidden. AniDL ignores names starting with a dot, subfolders, symbolic links and unrelated files such as `README.md` and `old.wvd.bak`.
 
 Both folders can contain device files. AniDL prefers a valid Widevine device and uses PlayReady when it is the only valid device available. Offline licensing requires Widevine. AniDL supports PlayReady security levels SL2000 and SL3000.
 

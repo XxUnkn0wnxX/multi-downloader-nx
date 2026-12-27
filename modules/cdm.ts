@@ -30,7 +30,7 @@ function loadWidevine(dir: string): Widevine | undefined {
 	}));
 	const complete = pairs.filter(({ ids, keys }) => ids.length && keys.length);
 	if (devices.length + complete.length > 1 || complete.some(({ ids, keys }) => ids.length > 1 || keys.length > 1)) {
-		console.error('Multiple Widevine devices found. Keep only one matching key pair or one .wvd file in the widevine folder.');
+		console.warn('Multiple Widevine devices found. Skipping Widevine. Keep only one matching key pair or one .wvd file in the widevine folder.');
 		return;
 	}
 
