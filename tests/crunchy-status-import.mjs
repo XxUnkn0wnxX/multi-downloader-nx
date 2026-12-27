@@ -44,6 +44,7 @@ async function run(
 		opener,
 		openError = false,
 		instanceBusy = false,
+		earlyUsage = false,
 		commanderError = false
 	} = {}
 ) {
@@ -107,6 +108,7 @@ async function run(
 		process.on('unhandledRejection', exitTrap);
 		const requests = [];
 		const claimed = [];
+		const startupImports = [];
 		function load(filename) {
 			if (cache.has(filename)) return cache.get(filename).exports;
 			const module = { exports: {} };
@@ -119,6 +121,7 @@ async function run(
 					}).outputText
 				);
 			const localRequire = (id) => {
+				if (id === './log' || id === './modules/log' || id === './modules/module.service-instance') startupImports.push(id);
 				// Keep real profile initialization, but avoid copying the font bundle for every routing case.
 				// The archive and user-config fixtures cover the complete set of starter files.
 				if (id === './module.archive-fonts' && filename.endsWith('module.user-config.ts')) return { bundledFontFiles: [] };
@@ -271,7 +274,19 @@ async function run(
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before configuration: ${file}`);
 			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
 		}
-		if (instanceBusy) {
+		if (earlyUsage) {
+			assert.deepEqual(claimed, []);
+			assert.deepEqual(startupImports, [], 'a usage error must precede service locking and logging');
+			assert.deepEqual(errors, [exactMessage], 'return only the usage error on stderr');
+			for (const file of ['module.cli-config-migration.ts', 'module.cfg-loader.ts', 'module.app-args.ts'])
+				assert(!cache.has(path.join(root, 'modules', file)), 'unexpected startup import: ' + file);
+			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
+			assert.equal(fs.existsSync(personal) ? fs.readFileSync(personal, 'utf8') : undefined, userDefaults);
+			assert.deepEqual(
+				fs.readdirSync(path.join(directory, 'config')).filter((name) => name.endsWith('.bak')),
+				[]
+			);
+		} else if (instanceBusy) {
 			assert.match(messages.join('\n'), /Another AniDL instance/);
 			for (const file of ['modules/log.ts', 'modules/module.app-args.ts', 'modules/module.cfg-loader.ts', 'crunchy.ts'])
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before busy rejection: ${file}`);
@@ -398,12 +413,55 @@ for (const prefix of [['--service', 'typo'], ['--service=crunchy,hidive'], ['--s
 	await run([...prefix, '--open-home'], { defaults: savedCrunchy, expectedService: null, page: serviceFirstHelpError });
 await run(['--service', 'crunchy', '--debug', '--open-home', '--auth'], { expectedService: null, page: /Use --open-home on its own/ });
 await run(['--service', 'hidive', '--show-home', '--open-home'], { expectedService: null, page: /Use --show-home on its own/ });
-await run(['--service', 'hidive', '--auth', '--open-home'], { page: /unknown option.*--open-home/, commanderError: true });
-await run(['--service', 'crunchy', '--service', 'hidive', '--open-home'], { page: /Choose one service/, commanderError: true });
-await run(['--service', 'crunchy', '--fileName', '--open-home', '--help'], { exitCode: 0, page: /Usage:/ });
-await run(['--service', 'crunchy', '--help', '--', '--show-home', '--open-home'], { exitCode: 0, page: /Usage:/ });
+// Reject mixed actions before defaults migration or a busy service can affect the result.
+function rejectMixed(args, action, options = {}) {
+	const modifiers = action.endsWith('-home') ? '--service, --home <path> or --debug' : '--service or --home <path>';
+	return run(args, {
+		earlyUsage: true,
+		commanderError: true,
+		exactMessage: `Use ${action} on its own, with optional ${modifiers}.`,
+		defaults: 'q: 7\n',
+		userDefaults: 'q: 8\n',
+		...options
+	});
+}
+for (const [service, action, other] of [
+	['hidive', '--open-home', '--auth'],
+	['crunchy', '--show-home', '--help']
+]) {
+	await rejectMixed(['--service', service, action, other], action);
+	await rejectMixed(['--service', service, other, action], action);
+	await rejectMixed(['--service=' + service, other, action], action, { instanceBusy: true, homeOverride: true });
+	await rejectMixed(['--help', action], action, { userDefaults: undefined });
+	await rejectMixed([other, action], action, { userDefaults: savedCrunchy });
+	await rejectMixed(['--service', '--debug', other, action], action, { defaults: savedCrunchy, userDefaults: undefined });
+	await rejectMixed(['--debug', '--debug', action], action);
+	await rejectMixed(['--service', service, '--service', 'hidive', action], action);
+	await run(['--service', service, '--fileName', action, '--help'], { exitCode: 0, page: /Usage:/ });
+	await run(['--service', service, '--help', '--', action], { exitCode: 0, page: /Usage:/ });
+}
+await rejectMixed(['--service', 'crunchy', '--fileName', '--', '--open-home'], '--open-home');
+await rejectMixed(['--service', 'crunchy', '--dubLang', '--open-home'], '--open-home');
+await run(['--service', 'crunchy', '--help', '--dubLang', '--', '--open-home'], { exitCode: 0, page: /Usage:/ });
+await rejectMixed(['--service', 'hidive', '--update', '--show-home'], '--show-home');
+await rejectMixed(['--show-home', '--'], '--show-home');
+await rejectMixed(['--open-home=false'], '--open-home');
+await rejectMixed(['--service', 'crunchy', '--version=true'], '--version');
+await rejectMixed(['--open-home', '--open-home'], '--open-home');
+await rejectMixed(['--show-home', '--service', 'hidive'], '--show-home');
+await rejectMixed(['--service', 'crunchy', '--check-auth', '--open-home'], '--open-home');
+await rejectMixed(['--service', 'hidive', '--version', '--open-home'], '--open-home');
+for (const group of ['-vh', '-hv', '-vv', '-vq1', '-vq=1']) await rejectMixed([group], '-v', { userDefaults: savedCrunchy });
+await run(['--service', 'crunchy', '-vstream', 'web', '--help'], { exitCode: 0, page: /Usage:/ });
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
+	await run(['--service', flag], { exitCode: 0, exactMessage: version, defaults: savedCrunchy });
+	for (const prefix of [[], ['--service'], ['--service', 'hidive']]) {
+		await rejectMixed([...prefix, flag, '--auth'], flag, { userDefaults: savedCrunchy });
+		await rejectMixed([...prefix, '--dry-run', flag], flag, { userDefaults: savedCrunchy });
+	}
+	await run(['--service', 'hidive', '--fileName', flag, '--help'], { exitCode: 0, page: /Usage:/ });
+	await run(['--service', 'crunchy', '--help', '--', flag], { exitCode: 0, page: /Usage:/ });
 	for (const service of ['crunchy', 'hidive']) {
 		await run(['--service', service, flag], { exitCode: 0, exactMessage: version });
 	}
@@ -484,11 +542,12 @@ for (const args of [
 ])
 	await run(args, { defaults: savedCrunchy, expectedService: null, page: serviceFirstHelpError });
 
+await rejectMixed(['--version', '--auth'], '--version', { userDefaults: undefined });
+await rejectMixed(['--dry-run', '--version'], '--version', { userDefaults: undefined });
+await rejectMixed(['-v', '--service', 'hidive'], '-v', { userDefaults: undefined });
+
 // Without a saved preference, provider actions still require a leading supported service.
 for (const args of [
-	['--version', '--auth'],
-	['-v', '--service', 'hidive'],
-	['--dry-run', '--version'],
 	['--dry-run'],
 	['--device'],
 	['--token', '--service', 'crunchy'],

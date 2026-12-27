@@ -4,7 +4,7 @@ AniDL keeps separate Crunchyroll sessions for Android phone, Android TV and brow
 
 For the terminal walkthrough, see the [🔑 Crunchyroll sign-in guide](AUTHENTICATION.md#crunchyroll). The implementation links on this page point into the source checkout. To follow them from a downloaded CLI, [open the maintenance notes on GitHub](https://github.com/XxUnkn0wnxX/multi-downloader-nx/blob/develop/docs/CRUNCHYROLL-AUTH.md).
 
-Start Crunchyroll CLI commands with `--service crunchy` and specify the service only once. Run `aniDL --service crunchy --help` to see the Crunchyroll options, or add `--device` or `--token` **(Crunchyroll only)** after the service to open its sign-in help.
+Run `--service crunchy --check-auth` to check Crunchyroll. If Crunchyroll is your [saved service](GET-STARTED.md#cli-defaults), `--check-auth` and `--service --check-auth` also work. Run `--service crunchy --help` to see the Crunchyroll options, or add `--device` or `--token` **(Crunchyroll only)** after the service to open its sign-in help.
 
 | CLI option **(Crunchyroll only)** | Input to check first | Required before saving |
 | --- | --- | --- |

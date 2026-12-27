@@ -45,13 +45,43 @@ function needsOperand(flag: string): boolean {
 	return [...flag.slice(1, -1)].every((letter) => shortBooleans.has(letter)) && requiredOptions.has('-' + flag.slice(-1));
 }
 
-export function parseDataDirArgs(argv: string[]): { args: string[]; delimiterIndex?: number; directory?: string; error?: string } {
+type StandaloneFlags = { homeAction?: '--show-home' | '--open-home'; versionFlag?: '--version' | '-v' };
+const arrayFlags = new Set(cliOptions.filter(({ type }) => type === 'array').map(({ name }) => `--${name}`));
+
+// -vq1 contains -v. An attached value (-qv) or a legacy name (-vstream) does not.
+function hasShortVersion(arg: string): boolean {
+	if (!arg.startsWith('-') || arg.startsWith('--') || !arg.includes('v')) return false;
+	const name = arg.slice(1);
+	if (cliOptions.some((option) => option.name === name || option.alias === name)) return false;
+	return [...name.slice(0, name.indexOf('v'))].every((letter) => shortBooleans.has(letter));
+}
+
+// Match the CLI normalizer without changing how --home handles missing values.
+function standaloneFlags(args: string[]): StandaloneFlags {
+	const actions: StandaloneFlags = {};
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		if (arg === '--') break;
+		const flag = arg.split('=', 1)[0];
+		if (flag === '--show-home' || flag === '--open-home') actions.homeAction ??= flag;
+		if (flag === '--version') actions.versionFlag ??= flag;
+		else if (hasShortVersion(arg)) actions.versionFlag ??= '-v';
+		// Long arrays stop before the next flag. A required scalar consumes it as a value.
+		if (!arrayFlags.has(arg) && needsOperand(arg)) i++;
+	}
+	return actions;
+}
+
+export function parseDataDirArgs(argv: string[]): StandaloneFlags & { args: string[]; delimiterIndex?: number; directory?: string; error?: string } {
 	const args: string[] = [];
 	let directory: string | undefined;
 	let requiredOperand: string | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
-		if (arg === '--' && !requiredOperand) return { args: args.concat(argv.slice(i)), delimiterIndex: args.length, directory };
+		if (arg === '--' && !requiredOperand) {
+			const raw = args.concat(argv.slice(i));
+			return { ...standaloneFlags(raw), args: raw, delimiterIndex: args.length, directory };
+		}
 		const flag = arg.split('=', 1)[0];
 		if (flag !== '--home' && flag !== '-home') {
 			args.push(arg);
@@ -66,7 +96,7 @@ export function parseDataDirArgs(argv: string[]): { args: string[]; delimiterInd
 		if (expanded.error) return { args, error: expanded.error };
 		directory = expanded.directory;
 	}
-	return { args, directory };
+	return { ...standaloneFlags(args), args, directory };
 }
 
 const packaged = (process as NodeJS.Process & { pkg?: unknown }).pkg;

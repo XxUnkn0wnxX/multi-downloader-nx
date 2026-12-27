@@ -502,14 +502,14 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
-Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Both commands respect `--home` and `ANIDL_HOME`. A saved service or a shortcut that adds `--service` won’t change the folder. Every CLI command, including `--version`, prepares the folder if needed.
+Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Either command prepares the folder if needed and respects `--home` and `ANIDL_HOME`. A saved service or a shortcut that adds `--service` won’t change the folder. Run one home command at a time, without other actions.
 
 | Platform | Show the path | Open the folder |
 | --- | --- | --- |
 | Windows (PowerShell) | `.\aniDL.exe --show-home` | `.\aniDL.exe --open-home` |
 | macOS and Linux | `./aniDL --show-home` | `./aniDL --open-home` |
 
-Add `--debug` to see how AniDL chose the folder and, with `--open-home`, which file manager it launched.
+Add `--debug` once before or after the home flag to see how AniDL chose the folder and, with `--open-home`, which file manager it launched.
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
@@ -588,7 +588,15 @@ Save your settings in `cli-defaults.yml` in the configuration folder, or use `cl
 
 **Optional default service.** Under `global:` only, uncomment `service: crunchy` or set `service: hidive`. Choose one name. A one-item list such as `service: [crunchy]` also works. Leave it commented out to keep choosing a service on each command.
 
-With Crunchyroll saved, `aniDL --check-auth` and `aniDL --service --check-auth` both use Crunchyroll. Start a command with `--service hidive` to switch just for that command. `aniDL --help` stays general. Use `aniDL --service --help` for the saved service’s options.
+With Crunchyroll saved, the first two commands check Crunchyroll. The third checks HIDIVE once and leaves your saved choice unchanged. Run these commands from the extracted folder.
+
+| Command | Windows (PowerShell) | macOS and Linux |
+| --- | --- | --- |
+| Check the saved service | `.\aniDL.exe --check-auth` | `./aniDL --check-auth` |
+| Check the saved service with bare `--service` | `.\aniDL.exe --service --check-auth` | `./aniDL --service --check-auth` |
+| Check HIDIVE once | `.\aniDL.exe --service hidive --check-auth` | `./aniDL --service hidive --check-auth` |
+| General help | `.\aniDL.exe --help` | `./aniDL --help` |
+| Saved-service options | `.\aniDL.exe --service --help` | `./aniDL --service --help` |
 
 <details>
 <summary>Show an example CLI defaults file</summary>
@@ -624,7 +632,7 @@ Standalone `--check-auth` and `--check-status` ignore saved download preferences
 
 ### Move existing flat settings
 
-AniDL checks both defaults files separately at startup, including when you ask for general or service help. It migrates a valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
+Standalone `--version`, `-v`, `--show-home` and `--open-home` prepare the data folder without reading or migrating CLI defaults. General help, service help, service commands and `--update` check both defaults files separately. AniDL migrates each valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
 
 Existing shared settings such as `q` and `dubLang` migrate to `crunchyroll:` by default. Copy them to `hidive:` or `adn:` to use the same values for those services, or move them to `global:` to share them. The migration maps interim `cr-` and `hd-` keys for `vstream`, `astream` and `search-type` to the corresponding provider without the prefix. For example, `hd-vstream: web` becomes `vstream: web` under `hidive:`.
 

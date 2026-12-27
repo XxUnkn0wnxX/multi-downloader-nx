@@ -75,6 +75,10 @@ if (work) {
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', 'D:\\profile\\Roaming'), 'D:\\profile\\Roaming\\AniDL');
 	assert.equal(userDataDir('win32', 'C:\\Users\\example', ''), 'C:\\Users\\example\\AppData\\Roaming\\AniDL');
 	assert.match(parseDataDirArgs(['-he', '--home', 'profile']).error, /Provide a value for -he/);
+	assert.match(parseDataDirArgs(['--dubLang', '--home', 'profile']).error, /Provide a value for --dubLang/);
+	assert.equal(parseDataDirArgs(['--dubLang', '--', '--home', 'profile']).directory, 'profile');
+	assert.equal(parseDataDirArgs(['-qv', '--help']).versionFlag, undefined, 'v is the attached quality value');
+	assert.equal(parseDataDirArgs(['-he', '--open-home', '--help']).homeAction, undefined, 'a grouped flag can require an operand');
 	assert.deepEqual(parseDataDirArgs(['--service', '--home', 'profile', '--auth']), { args: ['--service', '--auth'], directory: 'profile' });
 	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], delimiterIndex: 2, directory: undefined });
 

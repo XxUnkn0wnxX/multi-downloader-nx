@@ -24,18 +24,23 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 	const serviceFlag = first === '--service' || first === '-service';
 	const bareService = serviceFlag && (raw.length === 1 || raw[1]?.startsWith('-'));
 
-	// A shortcut may prepend a service. Only inspect the action position, never an option value or text after --.
+	// Validate standalone actions before saved-service lookup, locking or defaults migration.
 	let actionStart = 0;
 	if (bareService) actionStart = 1;
 	else if (selectedService && cliServices.includes(selectedService)) actionStart = serviceFlag ? 2 : 1;
-	const debugFirst = debugFlags.includes(raw[actionStart]);
-	const action = raw[debugFirst ? actionStart + 1 : actionStart];
-	if (action === '--show-home' || action === '--open-home') {
-		const debug = debugFirst || debugFlags.includes(raw[actionStart + 1]);
-		if (raw.length !== actionStart + (debug ? 2 : 1)) {
-			global.console.error(`Use ${action} on its own, with optional --service, --home <path> or --debug.`);
+	const { homeAction, versionFlag } = dirOption;
+	if (homeAction && (selectedService === undefined || actionStart > 0)) {
+		const options = raw.slice(actionStart);
+		const debug = options.some((arg) => debugFlags.includes(arg));
+		if (!options.includes(homeAction) || options.length !== (debug ? 2 : 1)) {
+			global.console.error(`Use ${homeAction} on its own, with optional --service, --home <path> or --debug.`);
 			process.exitCode = 1;
-		} else if (!(await runHomeCommand(action, debug))) process.exitCode = 1;
+		} else if (!(await runHomeCommand(homeAction, debug))) process.exitCode = 1;
+		return;
+	}
+	if (versionFlag && (raw[actionStart] !== versionFlag || (dirOption.delimiterIndex ?? raw.length) !== actionStart + 1)) {
+		global.console.error(`Use ${versionFlag} on its own, with optional --service or --home <path>.`);
+		process.exitCode = 1;
 		return;
 	}
 	if (version || raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {

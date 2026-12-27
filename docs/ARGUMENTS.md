@@ -30,7 +30,7 @@ These options apply across services. Start the command with the service selector
 
 #### `-v, --version`
 
-Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). No service is required. Use `aniDL --debug` for Node.js and platform details.
+Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). No service is required. Run the version command on its own. Use `aniDL --debug` for Node.js and platform details.
 
 #### `--show-home`
 
@@ -40,7 +40,7 @@ Run `aniDL --show-home` to print the absolute path of the active [AniDL data fol
 
 Run `aniDL --open-home` to open the active data folder in your file manager. CLI only. Add `--debug` to trace folder selection and the file manager launch on stderr.
 
-Both commands respect `--home` and `ANIDL_HOME` and ignore any saved service or leading service selector. For example, `aniDL --service crunchy --show-home` prints the same path as `aniDL --show-home`.
+Use one home command at a time, without other actions. Both respect `--home` and `ANIDL_HOME`. A saved service, a bare `--service` or one leading `--service <name>` does not change the folder. For example, `aniDL --service crunchy --show-home` prints the same path as `aniDL --show-home`.
 
 
 ### Authentication
