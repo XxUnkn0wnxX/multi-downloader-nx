@@ -30,6 +30,8 @@ These options apply across services. Start the command with the service selector
 
 Run one of `--version` (`-v`), `--show-home` or `--open-home` at a time. You can start with `--service <name>` and add `--debug` once before or after the action. No other arguments are accepted, including bare `--service` and `--home`. These commands ignore saved settings. Set `ANIDL_HOME` to select a different data folder.
 
+AniDL reserves `--show-home`, `--open-home`, `--version` and `-v` as separate arguments, even after `--`. To use one as a literal filename, attach it with `=`, for example `--fileName=--open-home`.
+
 #### `-v, --version`
 
 Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). Add `--debug` to print the Node.js version, platform and architecture on stderr. Only the AniDL version line goes to stdout.

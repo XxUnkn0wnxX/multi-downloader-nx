@@ -46,6 +46,10 @@ function needsOperand(flag: string): boolean {
 }
 
 type StandaloneAction = '--show-home' | '--open-home' | '--version' | '-v';
+function isStandaloneAction(arg: string): arg is StandaloneAction {
+	return arg === '--show-home' || arg === '--open-home' || arg === '--version' || arg === '-v';
+}
+
 // Unlike ordinary required values, these arguments stop before another flag.
 const stopAtFlag = new Set(['-e', '--episode', '-episode', '--home', '-home', ...cliOptions.filter(({ type }) => type === 'array').map(({ name }) => `--${name}`)]);
 
@@ -57,13 +61,17 @@ function hasShortVersion(arg: string): boolean {
 	return [...name.slice(0, name.indexOf('v'))].every((letter) => shortBooleans.has(letter));
 }
 
-// Find the first real query, preserving literal option values and positional arguments.
 function standaloneAction(args: string[]): StandaloneAction | undefined {
+	// Reserve exact query tokens even after a missing value or --. Attached values stay literal.
+	const action = args.find(isStandaloneAction);
+	if (action) return action;
+
+	// Reject malformed queries like --version=true and -hv only in option positions.
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 		if (arg === '--') break;
 		const flag = arg.split('=', 1)[0];
-		if (flag === '--show-home' || flag === '--open-home' || flag === '--version') return flag;
+		if (isStandaloneAction(flag)) return flag;
 		if (hasShortVersion(arg)) return '-v';
 		if (!stopAtFlag.has(arg) && needsOperand(arg)) i++;
 	}

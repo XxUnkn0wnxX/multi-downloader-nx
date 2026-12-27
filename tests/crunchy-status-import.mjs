@@ -289,6 +289,7 @@ async function run(
 			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
 		}
 		if (earlyUsage) {
+			assert.deepEqual(stdout, [], 'invalid local queries have no output on stdout');
 			assert.deepEqual(errors, [exactMessage], 'return only the usage error on stderr');
 			assert.deepEqual(fs.readdirSync(directory, { recursive: true }).sort(), entriesBefore, 'reject before creating any profile entries');
 		} else if (instanceBusy && !localQuery) {
@@ -433,6 +434,10 @@ function rejectMixed(args, action, options = {}) {
 		...options
 	});
 }
+await rejectMixed(['--service', 'crunchy', '-s', '123456789', '-e', '1', '-q', '--open-home'], '--open-home', { instanceBusy: true });
+await rejectMixed(['--service', 'hidive', '-q', '--version'], '--version');
+await rejectMixed(['--service', 'crunchy', '-search-type', '--version'], '--version');
+await rejectMixed(['--service', 'hidive', '-he', '--open-home'], '--open-home');
 for (const [service, action, other] of [
 	['hidive', '--open-home', '--auth'],
 	['crunchy', '--show-home', '--help']
@@ -445,12 +450,12 @@ for (const [service, action, other] of [
 	await rejectMixed(['--service', '--debug', other, action], action, { defaults: savedCrunchy, userDefaults: undefined });
 	await rejectMixed(['--debug', '--debug', action], action);
 	await rejectMixed(['--service', service, '--service', 'hidive', action], action);
-	await run(['--service', service, '--fileName', action, '--help'], { exitCode: 0, page: /Usage:/ });
-	await run(['--service', service, '--help', '--', action], { exitCode: 0, page: /Usage:/ });
+	await run(['--service', service, `--fileName=${action}`, '--help'], { exitCode: 0, page: /Usage:/ });
+	await run(['--service', service, '--help', '--', `title-${action}`], { exitCode: 0, page: /Usage:/ });
 }
 await rejectMixed(['--service', 'crunchy', '--fileName', '--', '--open-home'], '--open-home');
 await rejectMixed(['--service', 'crunchy', '--dubLang', '--open-home'], '--open-home');
-await run(['--service', 'crunchy', '--help', '--dubLang', '--', '--open-home'], { exitCode: 0, page: /Usage:/ });
+await rejectMixed(['--service', 'crunchy', '--help', '--dubLang', '--', '--open-home'], '--open-home');
 await rejectMixed(['--service', 'hidive', '--update', '--show-home'], '--show-home');
 await rejectMixed(['--show-home', '--'], '--show-home');
 await rejectMixed(['--open-home=false'], '--open-home');
@@ -466,6 +471,11 @@ for (const [service, action] of [
 	['hidive', '-v']
 ]) {
 	const prefix = ['--service', service];
+	await rejectMixed(['-q', action], action, { userDefaults: savedCrunchy });
+	for (const option of ['-q', '--fileName', '--']) {
+		await rejectMixed([...prefix, option, action], action, { instanceBusy: true });
+		await rejectMixed([...prefix, action, option], action);
+	}
 	for (const episode of ['-e', '--episode', '-episode']) {
 		await rejectMixed([...prefix, episode, action], action, { instanceBusy: true });
 		await rejectMixed([...prefix, action, episode], action);
@@ -497,8 +507,8 @@ for (const flag of ['--version', '-v']) {
 		await rejectMixed([...prefix, flag, '--auth'], flag, { userDefaults: savedCrunchy });
 		await rejectMixed([...prefix, '--dry-run', flag], flag, { userDefaults: savedCrunchy });
 	}
-	await run(['--service', 'hidive', '--fileName', flag, '--help'], { exitCode: 0, page: /Usage:/ });
-	await run(['--service', 'crunchy', '--help', '--', flag], { exitCode: 0, page: /Usage:/ });
+	await rejectMixed(['--service', 'hidive', '--fileName', flag, '--help'], flag);
+	await rejectMixed(['--service', 'crunchy', '--help', '--', flag], flag);
 }
 for (const service of ['crunchy', "'crunchy'", "['crunchy']", '\n    - crunchy']) {
 	await run(['--check-status'], {

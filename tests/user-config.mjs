@@ -78,11 +78,17 @@ if (work) {
 	assert.match(parseDataDirArgs(['--dubLang', '--home', 'profile']).error, /Provide a value for --dubLang/);
 	assert.equal(parseDataDirArgs(['--dubLang', '--', '--home', 'profile']).directory, 'profile');
 	assert.equal(parseDataDirArgs(['-qv', '--help']).action, undefined, 'v is the attached quality value');
-	assert.equal(parseDataDirArgs(['-he', '--open-home', '--help']).action, undefined, 'a grouped flag can require an operand');
 	for (const action of ['--show-home', '--open-home', '--version', '-v']) {
-		for (const episode of ['-e', '--episode', '-episode']) assert.equal(parseDataDirArgs([episode, action]).action, action, 'an episode cannot consume the next flag');
-		assert.equal(parseDataDirArgs(['--fileName', action]).action, undefined, 'a required scalar can contain a literal flag');
-		assert.equal(parseDataDirArgs(['--', action]).action, undefined, 'positionals stay literal');
+		for (const option of ['-e', '--episode', '-episode', '-q', '-he', '-search-type', '--fileName', '--']) {
+			for (const args of [
+				[option, action],
+				[action, option]
+			]) {
+				assert.deepEqual(parseDataDirArgs(args), { args, action }, `reserve the separate query in ${args.join(' ')}`);
+			}
+		}
+		const literal = [`--fileName=${action}`, '--', `title-${action}`];
+		assert.deepEqual(parseDataDirArgs(literal), { args: literal, delimiterIndex: 1, directory: undefined });
 	}
 	assert.deepEqual(parseDataDirArgs(['--service', '--home', 'profile', '--auth']), { args: ['--service', '--auth'], directory: 'profile' });
 	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], delimiterIndex: 2, directory: undefined });

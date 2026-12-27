@@ -511,6 +511,8 @@ Use `--show-home` to print the active data folder or `--open-home` to open it in
 
 Run one home or version command at a time. You can put `--service <name>` first and add `--debug` once before or after the command. Other arguments, including bare `--service` and `--home`, are rejected. A shortcut that adds `--service adn` also works for these local commands. ADN service commands remain disabled.
 
+AniDL reserves `--show-home`, `--open-home`, `--version` and `-v` as separate arguments, even after `--`. To use one as a literal filename, attach it with `=`, for example `--fileName=--open-home`.
+
 With `--debug`, AniDL reports how it chose the folder and, for `--open-home`, which file manager it launched. These details go to stderr.
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)

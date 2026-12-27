@@ -289,6 +289,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 const savedTemplate = { global: { fileName: '[${service}] ${showTitle} - S${season}E${episode} [${height}p]' } };
 assert.equal(parse([], savedTemplate).fileName, savedTemplate.global.fileName);
 assert.equal(parse(['--fileName', '${showTitle} - ${episode}'], savedTemplate).fileName, '${showTitle} - ${episode}');
+assert.equal(parse(['--fileName=--open-home']).fileName, '--open-home');
 
 function throwsCliError(action, pattern) {
 	const originalExit = process.exit;
