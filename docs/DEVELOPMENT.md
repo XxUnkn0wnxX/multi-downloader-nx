@@ -239,15 +239,17 @@ AniDL data root/                # Launch-specific default or override
 
 </details>
 
-Every valid CLI command prepares the data root. Use `--show-home` to print its absolute path or `--open-home` to open it. Version and home queries accept only a named `--service <name>` prefix and one `--debug`, both optional. They skip service locks and saved settings. Setup notices and debug output go to stderr so scripts can read the result from stdout.
+Every valid CLI command prepares the data root. Use `--show-home` to print its absolute path or `--open-home` to open it. Version and home queries accept only a named `--service <name>` prefix and one `--debug`, both optional. These queries honor `ANIDL_HOME` and run without taking a service lock or loading CLI defaults. Setup notices and debug output go to stderr so scripts can read the result from stdout.
 
 All three launch modes restore missing starter settings and bundled fonts while preserving existing files. The packaged executable reads the adjacent `anidl-data.zip`. A compiled checkout uses `lib/config-defaults/`. Direct TypeScript uses `config-defaults/config/` and `fonts/` in the checkout. Those checkout templates also work after a plain `pnpm exec tsc`. A compiled GUI uses its staged frontend first and can also serve the checkout’s existing `gui/react/build/`.
 
 The packager stores starter ZIP entries without compression. AniDL reads those directly and validates each requested file’s size and CRC before publishing starter files. For compressed starter entries it warns and calls Windows PowerShell or system `unzip` on macOS and Linux.
 
-If an older compiled build linked its default to the OS data folder, its first launch with the new layout replaces that link with a local directory. Existing settings and sign-ins stay in the OS profile. To use them, pass that profile’s path with `--home` for one CLI command or set `ANIDL_HOME` for the CLI and GUI.
+If an older compiled build linked its default to the OS data folder, its first launch with the new layout replaces that link with a local directory. Existing settings and sign-ins stay in the OS profile. To use that profile for the CLI and GUI, set `ANIDL_HOME` to its path. For a single service command or help page, you can pass `--home <path>` instead.
 
-Help and service commands inspect both `cli-defaults.yml` and `cli-defaults.user.yml` under the active root’s `config/`. Standalone version and home commands skip reading these settings. A valid nonempty file with flat settings is migrated once to provider groups. Its original bytes are backed up beside the resolved file as `.legacy.bak`, then `.legacy.1.bak` and so on if the previous backups exist. Use `--home <test-folder> --help` to exercise migration in isolation. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
+AniDL checks both `cli-defaults.yml` and `cli-defaults.user.yml` in the active root’s `config/` folder when you open general or service help, run a service command or use `--update`. AniDL backs up each valid, nonempty flat file before migrating its settings into provider groups. It saves an exact copy beside the resolved file with the suffix `.legacy.bak`. If that name is taken, it tries `.legacy.1.bak`, `.legacy.2.bak` and so on.
+
+To test migration in isolation, put a copy of the flat file in `<test-folder>/config/` and run `pnpm exec tsx index.ts --home "<test-folder>" --help` from the source folder. Replace `<test-folder>` with the path to your test folder. [Config and migration guide](GET-STARTED.md#set-defaults-and-output-paths)
 
 Use `pnpm exec tsx index.ts` or `node lib/index.js` in place of `aniDL.exe` or `./aniDL` in the user guides. Keep the same service and options. Platform-specific packaging commands are listed in [package.json](../package.json).
 

@@ -28,7 +28,7 @@ Quality-list rates use decimal `kb/s` (1 kb/s = 1,000 bits/s). `KiB/s` measures 
 
 These options apply across services. Start the command with the service selector when required, for example `aniDL --service hidive --auth`.
 
-Run one of `--version` (`-v`), `--show-home` or `--open-home` at a time. You can start with `--service <name>` and add `--debug` once before or after the action. No other arguments are accepted, including bare `--service` and `--home`. These commands ignore saved settings. Set `ANIDL_HOME` to select a different data folder.
+Run one of `--version` (`-v`), `--show-home` or `--open-home` at a time. You can start with `--service <name>` and add `--debug` once before or after the action. No other arguments are accepted, including bare `--service` and `--home`. These commands prepare the data folder without reading or migrating CLI defaults. Set `ANIDL_HOME` to select a different folder.
 
 AniDL reserves `--show-home`, `--open-home`, `--version` and `-v` as separate arguments, even after `--`. To use one as a literal filename, attach it with `=`, for example `--fileName=--open-home`.
 

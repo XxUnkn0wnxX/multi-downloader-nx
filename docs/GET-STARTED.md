@@ -513,7 +513,7 @@ Run one home or version command at a time. You can put `--service <name>` first 
 
 AniDL reserves `--show-home`, `--open-home`, `--version` and `-v` as separate arguments, even after `--`. To use one as a literal filename, attach it with `=`, for example `--fileName=--open-home`.
 
-With `--debug`, AniDL reports how it chose the folder and, for `--open-home`, which file manager it launched. These details go to stderr.
+Add `--debug` to either home command to see how AniDL chose the folder. With `--open-home`, you’ll also see the command AniDL used to open it. These details go to stderr.
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
@@ -546,7 +546,9 @@ On startup, a packaged release uses the adjacent `anidl-data.zip` to fill a new 
 
 AniDL announces first-run setup and lists the exact files and folders restored during partial recovery. A complete profile needs no repair message. If AniDL switches to the system ZIP extractor for compressed starter entries, it prints a warning.
 
-Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one service command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
+Set `ANIDL_HOME` for the CLI and GUI sessions you start from your shell. To override it for one CLI command, such as `--help` or `--update`, use `--home <path>`. If you specify a service, put `--home <path>` before or after `--service <name>`. For version and home commands, use `ANIDL_HOME` instead.
+
+Both settings point to the folder that contains `config/`. Relative paths start in the current directory. Quote paths that contain spaces.
 
 <details>
 <summary>💻 Linux and macOS — Terminal</summary>

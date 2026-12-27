@@ -18,6 +18,32 @@ Packaged CLI and GUI builds default to `~/.AniDL/` on macOS and Linux or `%APPDA
 
 When a binary path is not configured, search `PATH`, the active data root's `bin/`, then beside the executable. Recognize both `shaka-packager` and `packager` (with `.exe` on Windows), preferring the existing `shaka-packager` name within each location. Explicit paths and empty-string disable settings retain their precedence. [Download tools](GET-STARTED.md#download-tools)
 
+### Standalone CLI queries
+
+Run one of `--version` (`-v`), `--show-home` or `--open-home` at a time. Allow one optional `--service <name>` prefix and one optional `--debug` before or after the action. Valid queries prepare the folder without loading defaults, taking a service lock or starting a provider. Use `ANIDL_HOME` to choose the folder.
+
+Reject all other combinations, including bare `--service` and explicit `--home`, before preparing the folder. Reserve each query flag when it appears as a separate argument, even after an option that expects a value or after `--`. Keep attached values such as `--fileName=--open-home` literal.
+
+Use the shared rules in `module.cli-options.ts` to distinguish grouped flags from values. Reject `-hv` as a group of options because it includes `-v`. In `--fileName -hv`, treat `-hv` as the filename.
+
+### CLI help and service selection
+
+With no arguments or with `--help` alone, show global help. Use `--debug` alone or with global `--help` to show the local version and platform. Keep `--update` available without a service.
+
+For service commands, a leading `--service crunchy` or `--service hidive` overrides the saved choice. With no selector or a bare leading `--service`, read one name or a one-item list from `global.service` in the active defaults file. Resolve it before locking and logging. Keep general commands independent of the saved service and reject invalid, misplaced or repeated selectors.
+
+Global help lists options common to all three services. Service help adds the options available on the selected service, including options shared with one other service. Reject unsupported explicit options before dispatch. Preserve the existing handling of shared configuration files and compatibility options.
+
+### CLI defaults and account checks
+
+CLI defaults use `global:`, `crunchyroll:`, `hidive:` and `adn:`. An explicit CLI flag wins over a provider setting, which wins over an applicable global value. Warn about keys set at both levels. Only `global.service` selects a service. Provider groups cannot override it.
+
+General and service help, service commands and `--update` check both defaults files separately. Back up each valid, nonempty flat file byte for byte before migrating it. Shared legacy settings go to Crunchyroll by default. If a file already contains a recognized group, read settings only from its groups. Version and home queries skip migration. [Configuration and migration](GET-STARTED.md#set-defaults-and-output-paths)
+
+`--check-auth` and `--check-status` each require a selected service. Both ignore saved download preferences and retain configured proxy defaults. Allow `--debug`, `--nosess`, `--skipUpdate`, `--home`, `--proxy` and `--proxyAll`. Apply the usual `ANIDL_HOME` rules. Reject other actions and download flags.
+
+Crunchyroll and HIDIVE accept the diagnostic `--nosess` option on the command line only. The invocation skips saved sign-in files and account-file locks. Anonymous access and explicit temporary sign-ins keep credentials in memory and preserve the saved stores. The CLI service-instance lock still applies.
+
 ### ADN CLI maintenance
 
 ADN is disabled until maintenance can be completed. Stop ADN service actions at [CLI startup](../index.ts) before opening the data root or taking a service lock. A local home or version query with an ADN prefix never invokes ADN. Keep saved settings, archive entries and the provider available to internal regression fixtures.
@@ -121,15 +147,13 @@ Use `--checklangs` for language inspection in the Crunchyroll or HIDIVE CLI. It 
 
 HIDIVE keeps one account per sign-in type. API, Web, Android phone and Android TV can hold different accounts. Signing in replaces that type and makes it active for subsequent commands. Checking or renewing an inactive session preserves the active selection. Flat token files remain readable and migrate on the next successful save.
 
-HIDIVE chooses the renewal route from the saved sign-in type. The AniDL window opened by `--device api` uses the same password sign-in as `--auth` and closes after saving the API session. Closing the window before submitting leaves the saved account intact. Terminal sign-in with `--auth` saves the type `api` and masks typed or pasted passwords with stars at the terminal prompt. Older untagged logins use the same `POST /api/v2/token/refresh` route. A session marked `web` with a saved browser User-Agent uses `GET /api/v1/init/` and retains its refresh token when the response omits it. This applies to `--check-auth`, renewal of expired tokens in `--check-status`, and automatic recovery during episode requests.
+HIDIVE chooses the renewal route from the saved sign-in type. The AniDL window opened by `--device api` uses the same password sign-in as `--auth` and closes after saving the API session. Closing the window before submitting leaves the saved account intact. In the terminal, `--auth` prompts for a username or email and a password. It masks typed or pasted passwords with stars and saves the sign-in as `api`. Older untagged logins use the same `POST /api/v2/token/refresh` route. A session marked `web` with a saved browser User-Agent uses `GET /api/v1/init/` and retains its refresh token when the response omits it. This applies to `--check-auth`, renewal of expired tokens in `--check-status`, and automatic recovery during episode requests.
 
 `--device web` and `--device web firefox` open the hosted HIDIVE sign-in with the Firefox identity. `--device web chrome` selects Chrome. The isolated window waits for home to settle and any visible viewing-profile picker to clear. AniDL verifies the renewable account and any selected viewing-profile ID through initialization before atomically saving and closing. The saved Web session retains its browser identity and viewing profile during renewal. Cancelling or failing sign-in preserves the saved slots and the active choice. [HIDIVE Web sign-in](AUTHENTICATION.md#hidive-web-sign-in)
 
 HIDIVE `--device android` reuses the AniDL password window with the HIDIVE phone app identity. It verifies the returned account and any selected viewing profile before saving only the Android slot. When HIDIVE returns a device ID, Android stores it and uses it for authenticated requests to the HIDIVE API origin. The ID and account credentials stay off external media requests. Android renews through `POST /api/v2/token/refresh`, retaining the account, viewing profile and device ID. [HIDIVE Android sign-in](AUTHENTICATION.md#hidive-android-phone-sign-in)
 
 HIDIVE `--device androidtv` requests a PIN and shows the same terminal countdown, browser launch and manual link as Crunchyroll device activation. It listens for approval on the issued Vesper PIN channel, then redeems once. Account and viewing-profile validation gate the save. Android TV uses its own app credentials and keeps its issued device ID when provided. [HIDIVE Android TV activation](AUTHENTICATION.md#hidive-android-tv-activation)
-
-CLI defaults use `global:`, `crunchyroll:`, `hidive:` and `adn:`. An explicit CLI flag wins over a provider setting, which wins over an applicable global value. The startup warning names duplicated global and provider keys. Only `global.service` selects a service. Provider groups cannot override it. Commands that load CLI defaults, including general and service help, service commands and `--update`, check both files separately and migrate valid nonempty flat files with a byte-for-byte backup. Standalone `--version`, `-v`, `--show-home` and `--open-home` prepare the data root without reading or migrating defaults. Shared legacy settings go to Crunchyroll by default. A file with a recognized group reads settings exclusively from its groups. Both standalone account diagnostics ignore saved download preferences and retain configured proxy defaults. They require the selected service and accept `--debug`, `--nosess`, `--skipUpdate`, `--home`, `--proxy` and `--proxyAll`, with `ANIDL_HOME` supported through the normal data-root selection; reject other actions and download flags. [Configuration and migration](GET-STARTED.md#set-defaults-and-output-paths)
 
 HIDIVE accepts `api`, `web`, `android` or `androidtv` for each of `--vstream` and `--astream`. Each defaults to `api`. Set both stream defaults under their provider group, or use `global:` for a value both providers accept. Flat-file migration puts unprefixed stream keys under Crunchyroll and routes the interim `hd-` and `cr-` keys to their own providers. A preview or download needs the sign-ins for the selected tracks. AniDL stops and reports the matching sign-in command for a missing or invalid session. Matching selections share one playback lookup for the selected episode. Mixed selections verify a matching account identity and use independent episode lookups and manifests. Subtitles follow the audio source in a mixed download. The episode is muxed and archived once after the selected transfers succeed.
 
@@ -157,13 +181,13 @@ The CLI `--offline-lic` or configured `offline-lic: true` under `hidive:` or `gl
 
 Each dub requires a separate acquisition. Confirm compatible video paths and segment timing before transferring a multi-dub selection. Audio-only acquisitions do not share video. Report completion and removal only for a completed acquisition, using its original session ID for completion and a fresh operation ID for removal. Leave an interrupted or track-only acquisition pending, and stop without replaying an acquisition if its outcome is uncertain.
 
-### Accept Crunchyroll cookies exports for `--token`
+<a id="accept-crunchyroll-cookies-exports-for---token"></a>
 
-The CLI opens global help with no arguments or with `--help` alone. Use `--debug` alone or with global `--help` to show the local version and platform. Keep `--update` available without a service. Run just one of `--version` (`-v`), `--show-home` or `--open-home` with at most one leading `--service <name>` and one `--debug` before or after the action. Reject other arguments, including bare `--service` and `--home`, before preparing the data folder. Reserve each of the four query flags whenever it appears as a separate argument, even after an option that expects a value or after `--`. Keep attached values such as `--fileName=--open-home` literal. Valid queries prepare the folder without loading defaults, taking a service lock or starting a provider. For service commands, a leading `--service crunchy` or `--service hidive` overrides the saved choice. With no selector or a bare leading `--service`, read one name or a one-item list from `global.service` in the active defaults file. Resolve it before locking and logging. Keep general commands independent and reject invalid, misplaced or repeated selectors. Global help lists options common to all three services. Service help adds the options available on the selected service, including options shared with one other service. Unsupported explicit options fail before dispatch. Shared configuration files and previously accepted compatibility options retain their existing handling. Crunchyroll device and cookie sign-in appear in `--service crunchy --help`. Once Crunchyroll is selected, its sign-in notices show which options to replace in the current command. Complete examples use `anidl` for source runs and from outside the executable’s folder. On HIDIVE, `--auth` still prompts for a username or email and password.
+### Accept Crunchyroll cookie exports for `--token`
+
+`--service crunchy --help` lists both device and cookie sign-in. When Crunchyroll is selected, its sign-in notices show which options to replace in the current command. Full examples use `anidl` when running from source or outside the executable’s folder.
 
 On Crunchyroll, `--auth` redirects the user to device or cookie sign-in. Bare `--device` and `--token` **(Crunchyroll only)** after the service show their own help. Keep these notices ahead of provider startup and session writes. A second service marker or an invalid token setting must fail before an archive or download action. An explicitly selected login method takes precedence over a saved token default. [User sign-in guide](AUTHENTICATION.md#crunchyroll)
-
-Crunchyroll and HIDIVE accept the diagnostic `--nosess` option on the command line only. The invocation skips saved sign-in files and account-file locks. Anonymous access and explicit temporary sign-ins keep credentials in memory and preserve the saved stores. The CLI service-instance lock still applies.
 
 `--token` **(Crunchyroll only)** accepts the Crunchyroll `etp_rt` UUID value directly or a path to a file containing that value or a Netscape cookies export. File names and extensions are unrestricted. Only the existing Crunchyroll web-token request is used; authentication reports failure unless both the profile and CMS token requests succeed. Keep the existing cookie-based authentication and refresh behavior. See the [browser cookie input formats](CRUNCHYROLL-AUTH.md#browser-cookie-inputs).
 

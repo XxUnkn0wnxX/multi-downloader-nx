@@ -73,7 +73,9 @@ The optional `--dry-run` flag shows the stream selection on Crunchyroll and HIDI
 
 ## CLI defaults
 
-CLI flags can override settings saved for a service or shared across services. AniDL backs up and migrates flat defaults files on startup. Use `--home` or `ANIDL_HOME` to select a different data root. [Configure CLI defaults](GET-STARTED.md#set-defaults-and-output-paths)
+CLI flags override shared or service-specific defaults for one command. When you run `--help` or a service command, AniDL automatically [backs up and migrates flat defaults files](GET-STARTED.md#move-existing-flat-settings). Version and home commands prepare the data folder without loading CLI defaults.
+
+Set `ANIDL_HOME` to choose a different data folder. For a single command such as `--help`, you can override it with `--home <path>`. [Configure CLI defaults](GET-STARTED.md#set-defaults-and-output-paths)
 
 ## Build from source
 
