@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { args as cliOptions } from './module.args';
 import { developerDataFolder, seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
 import { dataArchiveName } from './module.data-archive';
+import { maskLogCredentials } from './module.log-mask';
 
 export { userDataDir };
 
@@ -108,23 +109,57 @@ export function ensureDataRoot(report = global.console.info): void {
 		ready = true;
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
-		global.console.error(`Could not prepare the AniDL data folder at ${workingDir}. ${reason}`);
+		const location = configuredHome?.error ? '' : ` at ${workingDir}`;
+		global.console.error(`Could not prepare the AniDL data folder${location}. ${reason}`);
 		throw error;
 	}
 }
 
+// These commands run before service logging. Keep stdout usable for scripts and leave existing logs alone.
+export async function runHomeCommand(action: '--show-home' | '--open-home', debug: boolean): Promise<boolean> {
+	const trace = (message: string) => {
+		if (debug) global.console.error(maskLogCredentials(`[DEBUG] ${action}: ${message}`));
+	};
+	const source = explicitDataDir ? '--home' : configuredHome ? 'ANIDL_HOME' : override ? 'contentDirectory' : packaged ? 'packaged default' : 'developer default';
+	trace(`Resolving the data folder from ${source}.`);
+	if (!configuredHome?.error) trace(`Resolved data folder: ${workingDir}`);
+	try {
+		ensureDataRoot(global.console.error);
+	} catch {
+		trace(configuredHome?.error ? 'Data folder resolution failed.' : 'Data folder setup failed.');
+		return false;
+	}
+	if (action === '--show-home') {
+		global.console.log(workingDir);
+		return true;
+	}
+	try {
+		await openDataRoot(trace);
+		return true;
+	} catch (error) {
+		trace(`File manager launch failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+		global.console.error(`Could not open the AniDL data folder. Open it manually at ${workingDir}`);
+		return false;
+	}
+}
+
 /** Pass the resolved directory as a single argument, never as a shell command. */
-export async function openDataRoot(): Promise<void> {
+async function openDataRoot(trace: (message: string) => void): Promise<void> {
 	if (process.platform === 'win32') {
 		const explorer = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+		trace(`Opening the folder with ${explorer}.`);
 		const child = spawn(explorer, [workingDir], { stdio: 'ignore', detached: true });
 		// Explorer may hand off to the desktop and exit with status 1 even on success.
 		await once(child, 'spawn');
 		child.unref();
+		trace('Explorer started.');
 		return;
 	}
 	const finder = process.platform === 'darwin';
-	const child = spawn(finder ? '/usr/bin/open' : 'xdg-open', finder ? ['-a', 'Finder', workingDir] : [workingDir], { stdio: 'ignore' });
-	const [status] = await once(child, 'exit');
-	if (status !== 0) throw new Error('File manager failed to open the folder.');
+	const command = finder ? '/usr/bin/open' : 'xdg-open';
+	trace(`Opening the folder with ${command}${finder ? ' -a Finder' : ''}.`);
+	const child = spawn(command, finder ? ['-a', 'Finder', workingDir] : [workingDir], { stdio: 'ignore' });
+	const [status, signal] = await once(child, 'exit');
+	if (status !== 0) throw new Error(`${command} exited with ${signal ?? 'code ' + status}.`);
+	trace(`${command} exited with code 0.`);
 }

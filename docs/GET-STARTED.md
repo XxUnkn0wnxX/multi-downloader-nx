@@ -502,12 +502,14 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
-Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Both commands respect `--home` and `ANIDL_HOME`. Every CLI command, including `--version`, prepares the folder if needed.
+Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Both commands respect `--home` and `ANIDL_HOME`. A saved service or a shortcut that adds `--service` won’t change the folder. Every CLI command, including `--version`, prepares the folder if needed.
 
 | Platform | Show the path | Open the folder |
 | --- | --- | --- |
 | Windows (PowerShell) | `.\aniDL.exe --show-home` | `.\aniDL.exe --open-home` |
 | macOS and Linux | `./aniDL --show-home` | `./aniDL --open-home` |
+
+Add `--debug` to see how AniDL chose the folder and, with `--open-home`, which file manager it launched.
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 

@@ -4468,7 +4468,10 @@ try {
 					if (id === './modules/module.account-display') return accountDisplay;
 					if (id === './modules/module.fork-display') return forkDisplay;
 					// Keep exercising dormant ADN dispatch with a synthetic registry. The real CLI pause is covered in crunchy-status-import.
-					if (id === './modules/module.args') return { availableCliServices: ['crunchy', 'hidive', 'adn'], groupedDefaultConflicts: () => [] };
+					if (id === './modules/module.args') {
+						const cliServices = ['crunchy', 'hidive', 'adn'];
+						return { cliServices, availableCliServices: cliServices, groupedDefaultConflicts: () => [] };
+					}
 					if (id === './modules/module.app-args')
 						return {
 							appArgv: () => scenario.argv,

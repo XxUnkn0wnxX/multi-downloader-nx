@@ -151,16 +151,23 @@ if (work) {
 		assert.match(version.stderr, /Initializing the AniDL data folder/);
 		assert(fs.existsSync(path.join(versionRoot, 'config', 'cli-defaults.yml')));
 		fs.unlinkSync(path.join(versionRoot, 'config', 'gui.yml'));
-		const repair = runCli(['--show-home'], 0, versionRoot);
+		const repair = runCli(['--service', 'crunchy', '--show-home', '--debug'], 0, versionRoot);
+		assert.match(repair.stderr, /\[DEBUG\].*contentDirectory/);
 		assert.equal(repair.stdout.trimEnd(), versionRoot);
 		assert.match(repair.stderr, /Restored AniDL profile entries[\s\S]*config\/gui.yml/);
-		const selected = runCli(['--show-home', '--home=./a & b'], 0, other, '$HOME/shell profile');
+		const selected = runCli(['--service=hidive', '--debug', '--show-home', '--home=./a & b'], 0, other, '$HOME/shell profile');
+		assert.match(selected.stderr, /\[DEBUG\].*--home/);
+		assert(selected.stderr.includes(`[DEBUG] --show-home: Resolved data folder: ${selected.stdout.trimEnd()}`));
 		assert(path.isAbsolute(selected.stdout.trimEnd()));
 		assert.equal(fs.realpathSync(selected.stdout.trimEnd()), fs.realpathSync(path.join(directory, 'a & b')));
 		assert.match(selected.stderr, /Initializing the AniDL data folder/);
 		assert.equal(fs.existsSync(path.join(directory, 'a & b', 'config', 'cli-defaults.yml')), true);
 		assert.equal(runCli(['--home', 'a & b', '--show-home']).stdout, selected.stdout);
-		assert.match(run(['--show-home'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path'), /not set for ANIDL_HOME/);
+		const invalidHome = runCli(['--show-home', '--debug'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path');
+		assert.equal(invalidHome.stdout, '');
+		assert.match(invalidHome.stderr, /\[DEBUG\].*ANIDL_HOME[\s\S]*not set for ANIDL_HOME/);
+		assert(!invalidHome.stderr.includes(other), 'a bad shell override must not report an unused fallback');
+		assert(!invalidHome.stderr.includes('Resolved data folder'));
 
 		const firstRun = run(['--home', '$HOME/different profile', '--help'], 0, other, '$HOME/shell profile');
 		assert.match(firstRun, /Initializing the AniDL data folder from anidl-data.zip/);
@@ -171,7 +178,9 @@ if (work) {
 		assert.equal(fs.existsSync(profile), false);
 		assert.equal(fs.existsSync(shellProfile), false, 'the CLI option takes precedence over ANIDL_HOME');
 		assert.equal(fs.existsSync(other), false);
-		assert.equal(runCli(['--show-home'], 0, other, '%APPDATA%/shell profile').stdout.trimEnd(), shellProfile);
+		const fromShell = runCli(['--show-home', '--debug'], 0, other, '%APPDATA%/shell profile');
+		assert.equal(fromShell.stdout.trimEnd(), shellProfile);
+		assert.match(fromShell.stderr, /\[DEBUG\].*ANIDL_HOME/);
 		assert(fs.existsSync(path.join(shellProfile, 'config', 'cli-defaults.yml')));
 		assert.equal(fs.existsSync(other), false, 'ANIDL_HOME takes precedence over contentDirectory');
 		assert.equal(fs.existsSync(path.join(customConfig, 'cr_token.yml')), false, 'legacy credentials are not copied');
@@ -211,7 +220,9 @@ if (work) {
 		fs.mkdirSync(profile);
 		assert.deepEqual(fixtureEntries(profile), []);
 		run(['--service', 'hidive', '--addArchive', '-s', '8080', '--skipUpdate']);
-		assert.equal(runCli(['--show-home']).stdout.trimEnd(), profile);
+		const packagedHome = runCli(['--show-home', '--debug']);
+		assert.equal(packagedHome.stdout.trimEnd(), profile);
+		assert.match(packagedHome.stderr, /\[DEBUG\].*packaged default/);
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'config', 'cli-defaults.yml')), fs.readFileSync(path.join(defaults, 'cli-defaults.yml')));
 		assert.deepEqual(fs.readFileSync(path.join(profile, 'fonts', fontFile)), starterFiles.get(`fonts/${fontFile}`));
 		assert.deepEqual(fixtureEntries(path.join(profile, 'widevine')), []);

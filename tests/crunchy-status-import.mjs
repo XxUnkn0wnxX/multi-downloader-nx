@@ -40,6 +40,7 @@ async function run(
 		authReport = false,
 		statusReport,
 		homeOverride = false,
+		showHome = false,
 		opener,
 		openError = false,
 		instanceBusy = false,
@@ -73,6 +74,7 @@ async function run(
 		const originalOtherAccounts = preserveAccounts ? otherAccountFiles.map((file) => fs.readFileSync(path.join(directory, 'config', file), 'utf8')) : [];
 		const fakeProcess = Object.create(process);
 		const opened = [];
+		let unreferenced = false;
 		if (opener) Object.defineProperty(fakeProcess, 'platform', { value: opener.platform });
 		Object.defineProperty(fakeProcess, 'exitCode', { value: undefined, writable: true, enumerable: true, configurable: true });
 		fakeProcess.exit = (code) => {
@@ -85,13 +87,23 @@ async function run(
 		fakeProcess.argv = ['node', 'aniDL', ...args, ...(homeOverride ? ['--home', directory] : [])];
 		const cache = new Map();
 		const messages = [];
+		const errors = [];
 		const capture = (message) => messages.push(String(message));
 		process.stdout.write = (message) => (capture(message), true);
 		if (commanderError) {
 			process.exit = fakeProcess.exit;
 			process.stderr.write = (message) => (capture(message), true);
 		}
-		const logger = { ...quiet, info: capture, error: capture, log: capture, ...(manualUpdate ? { warn: capture, debug: capture } : {}) };
+		const logger = {
+			...quiet,
+			info: capture,
+			error: (message) => {
+				errors.push(String(message));
+				capture(message);
+			},
+			log: capture,
+			...(manualUpdate ? { warn: capture, debug: capture } : {})
+		};
 		process.on('unhandledRejection', exitTrap);
 		const requests = [];
 		const claimed = [];
@@ -116,7 +128,10 @@ async function run(
 						spawn(command, argv, options) {
 							opened.push({ command, argv: Array.from(argv), shell: !!options.shell, ready: fs.existsSync(path.join(directory, 'config', 'gui.yml')) });
 							const child = new EventEmitter();
-							child.unref = () => {};
+							assert.equal(!!options.detached, opener?.platform === 'win32');
+							child.unref = () => {
+								unreferenced = true;
+							};
 							Promise.resolve().then(() => {
 								if (openError) child.emit('error', new Error('missing file manager'));
 								else {
@@ -201,13 +216,37 @@ async function run(
 		assert.deepEqual(requests, manualUpdate ? ['https://api.github.com/repos/XxUnkn0wnxX/multi-downloader-nx/releases/tags/nightly-fork'] : []);
 		assert.equal(fs.existsSync(path.join(directory, 'must-not-create')), false);
 		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
+		assert.equal(unreferenced, opener?.platform === 'win32' && !openError);
 		assert.deepEqual(opened, opener ? [{ command: opener.command, argv: [...(opener.args ?? []), directory], shell: false, ready: true }] : []);
-		if (args.length === 1 && ['--version', '-v', '--show-home', '--open-home'].includes(args[0])) {
+		if (showHome || opener || (args.length === 1 && ['--version', '-v'].includes(args[0]))) {
 			assert(fs.existsSync(path.join(directory, 'config', 'gui.yml')), 'standalone commands initialize the selected home');
 			assert(!cache.has(path.join(root, 'modules/module.cfg-loader.ts')));
 			assert(!cache.has(path.join(root, 'modules/module.app-args.ts')));
-			if (args[0] === '--show-home') assert.deepEqual(messages, [directory]);
-			if (opener && exitCode) assert(messages.join(' ').includes(directory), 'a failed opener gives the folder to open manually');
+			assert.deepEqual(claimed, []);
+			assert(!cache.has(path.join(root, 'modules/module.cli-config-migration.ts')));
+			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
+			if (userDefaults !== undefined) assert.equal(fs.readFileSync(personal, 'utf8'), userDefaults);
+			const trace = messages.filter((line) => line.startsWith('[DEBUG]'));
+			if (args.includes('--debug') || args.includes('-debug')) {
+				assert.deepEqual(
+					trace,
+					errors.filter((line) => line.startsWith('[DEBUG]')),
+					'debug stays on stderr'
+				);
+				assert.equal(trace.length, opener ? 4 : 2, 'one trace per step');
+				assert(trace[0].includes(homeOverride ? '--home' : 'ANIDL_HOME'));
+				assert(trace[1].includes(directory));
+				if (opener) {
+					assert(trace[2].includes(opener.command));
+					assert.match(trace[3], exitCode ? /failed/ : /started|exited with code 0/);
+				}
+			} else assert.deepEqual(trace, []);
+			if (showHome)
+				assert.deepEqual(
+					messages.filter((line) => !line.startsWith('[DEBUG]')),
+					[directory]
+				);
+			if (opener && exitCode) assert(errors.includes(`Could not open the AniDL data folder. Open it manually at ${directory}`));
 		}
 		assert.equal(fs.existsSync(path.join(directory, 'config', 'updates.json')), false);
 		assert.equal(fs.existsSync(archivePath) ? fs.readFileSync(archivePath, 'utf8') : undefined, originalArchive, 'CLI notice leaves archive data untouched');
@@ -325,7 +364,7 @@ await run(['--update', '--auth'], { page: /Use --update on its own/ });
 await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'], { page: /Use --update on its own/ });
 
 // Standalone queries prepare the home without parsing defaults or dispatching a service.
-await run(['--show-home'], { exitCode: 0, defaults: 'global: [broken', homeOverride: true });
+await run(['--show-home'], { exitCode: 0, showHome: true, defaults: 'global: [broken', homeOverride: true });
 for (const opener of [
 	{ platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 },
 	{ platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] },
@@ -333,11 +372,36 @@ for (const opener of [
 ])
 	await run(['--open-home'], { exitCode: 0, opener, defaults: 'global: [broken', homeOverride: true });
 await run(['--open-home'], { opener: { platform: 'linux', command: 'xdg-open' }, openError: true, page: /Could not open/ });
-await run(['--open-home'], { opener: { platform: 'linux', command: 'xdg-open', status: 3 }, page: /Could not open/ });
+await run(['--open-home', '--debug'], { opener: { platform: 'linux', command: 'xdg-open', status: 3 }, page: /failed: xdg-open exited with code 3/ });
 await run(['--open-home', '--show-home'], { page: /Use --open-home on its own/ });
 await run(['--show-home', '--auth'], { page: /Use --show-home on its own/ });
-await run(['--service', 'crunchy', '--open-home'], { page: /unknown option.*--open-home/, commanderError: true });
-await run(['--service', 'hidive', '--show-home'], { page: /unknown option.*--show-home/, commanderError: true });
+// Shell shortcuts add a service prefix. The data folder is independent of the provider and its defaults.
+const finder = { platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] };
+for (const service of ['crunchy', 'hidive']) {
+	const defaults = service === 'crunchy' ? 'global: {service: hidive}\n' : savedCrunchy;
+	await run(['--service', service, '--show-home'], { exitCode: 0, showHome: true, defaults });
+	await run(['--service', service, '--open-home'], { exitCode: 0, defaults, opener: finder });
+}
+await run(['--show-home', '--debug'], { exitCode: 0, showHome: true, defaults: savedCrunchy });
+await run(['--debug', '--open-home'], { exitCode: 0, defaults: savedCrunchy, opener: finder });
+await run(['--service', '--show-home', '-debug'], { exitCode: 0, showHome: true, defaults: savedCrunchy, homeOverride: true });
+await run(['--service=hidive', '--debug', '--open-home'], {
+	exitCode: 0,
+	userDefaults: 'global: [broken',
+	opener: { platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 },
+	homeOverride: true
+});
+await run(['-service', 'crunchy', '--open-home', '--debug'], { opener: finder, openError: true, page: /Could not open/ });
+await run(['--service', 'adn', '--show-home'], { exitCode: 0, showHome: true, defaults: 'global: {service: adn}\n' });
+await run(['--service', 'adn', '--open-home', '--debug'], { exitCode: 0, opener: { platform: 'linux', command: 'xdg-open' } });
+for (const prefix of [['--service', 'typo'], ['--service=crunchy,hidive'], ['--service=']])
+	await run([...prefix, '--open-home'], { defaults: savedCrunchy, expectedService: null, page: serviceFirstHelpError });
+await run(['--service', 'crunchy', '--debug', '--open-home', '--auth'], { expectedService: null, page: /Use --open-home on its own/ });
+await run(['--service', 'hidive', '--show-home', '--open-home'], { expectedService: null, page: /Use --show-home on its own/ });
+await run(['--service', 'hidive', '--auth', '--open-home'], { page: /unknown option.*--open-home/, commanderError: true });
+await run(['--service', 'crunchy', '--service', 'hidive', '--open-home'], { page: /Choose one service/, commanderError: true });
+await run(['--service', 'crunchy', '--fileName', '--open-home', '--help'], { exitCode: 0, page: /Usage:/ });
+await run(['--service', 'crunchy', '--help', '--', '--show-home', '--open-home'], { exitCode: 0, page: /Usage:/ });
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
 	for (const service of ['crunchy', 'hidive']) {

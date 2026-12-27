@@ -1308,7 +1308,7 @@ const helpRow = (text, flag) =>
 		.find((line) => line.trimStart().startsWith(flag + ' '));
 for (const name of ['show-home', 'open-home']) {
 	assert(helpRow(generalHelp, '--' + name));
-	assert.equal(helpRow(crunchyServiceHelp, '--' + name), undefined);
+	assert(helpRow(crunchyServiceHelp, '--' + name));
 	assert.equal(legacyConfigDestination(name), undefined);
 	assert.equal(Object.hasOwn(buildDefault().global, name), false);
 	const key = name.replace('-h', 'H');
@@ -1332,6 +1332,7 @@ for (const name of ['defaultAudio', 'defaultSub']) {
 }
 assert.match(crunchyServiceHelp.replace(/\s+/g, ' '), /--device androidtv, --device android or --device web/);
 const hidiveServiceHelp = help(['--service', 'hidive', '--help']);
+for (const flag of ['--show-home', '--open-home']) assert(helpRow(hidiveServiceHelp, flag));
 assert.match(helpRow(hidiveServiceHelp, '--search-type'), /all, series, video, playlist or live_event.*\(Default: "all"\)$/);
 for (const flag of ['--vs,', '--as,']) assert.match(helpRow(hidiveServiceHelp, flag), /\(Default: "api"\)$/);
 assert.match(helpRow(crunchyServiceHelp, '--vs,'), /\(Default: "androidtv"\)$/);
@@ -1466,6 +1467,7 @@ assert.match(section('--service', null), /`aniDL --service --help`/);
 assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision/);
 for (const name of ['--show-home', '--open-home']) {
 	assert.match(section(name, null), /CLI only/);
+	assert.match(section(name, null), /`--debug`/);
 	assert.doesNotMatch(section(name, null), /global\.|crunchyroll\.|hidive\./);
 }
 assert(globalReference.includes(adnMaintenanceNotice));

@@ -34,11 +34,13 @@ Run `aniDL --version` or `aniDL -v` to print the version, release channel and fo
 
 #### `--show-home`
 
-Run `aniDL --show-home` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. No service is required.
+Run `aniDL --show-home` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. Add `--debug` to see which setting selected the folder. Diagnostics go to stderr so stdout contains only the path.
 
 #### `--open-home`
 
-Run `aniDL --open-home` to open the active data folder in your file manager. CLI only. Both home commands prepare the folder first and respect `--home` and `ANIDL_HOME`.
+Run `aniDL --open-home` to open the active data folder in your file manager. CLI only. Add `--debug` to trace folder selection and the file manager launch on stderr.
+
+Both commands respect `--home` and `ANIDL_HOME` and ignore any saved service or leading service selector. For example, `aniDL --service crunchy --show-home` prints the same path as `aniDL --show-home`.
 
 
 ### Authentication

@@ -674,10 +674,6 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	// Let the CLI validate the entire invocation before displaying a requested version.
 	if (requireSingleService) program.option('-v, --version', 'Show version');
 	else program.version(displayVersion(pj), '-v, --version', 'Show version');
-	if (!isGUI && !requireSingleService && !service) {
-		program.option('--show-home', 'Print the absolute path of the active AniDL data folder.');
-		program.option('--open-home', 'Open the active AniDL data folder in your file manager.');
-	}
 
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');
@@ -779,10 +775,16 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 	program.configureHelp({
 		visibleOptions(command) {
 			const selected = command.opts().service as string | undefined;
-			return Help.prototype.visibleOptions.call(this, command).filter((option) => {
+			const options = Help.prototype.visibleOptions.call(this, command).filter((option) => {
 				const metadata = helpMetadata.get(option);
 				return !metadata || optionAppliesToService(metadata, selected);
 			});
+			// Startup handles these actions. Show them in CLI help without accepting them alongside service actions.
+			if (!isGUI) {
+				options.push(command.createOption('--show-home', 'Print the absolute path of the active AniDL data folder.'));
+				options.push(command.createOption('--open-home', 'Open the active AniDL data folder in your file manager.'));
+			}
+			return options;
 		},
 		optionDescription(option) {
 			const selected = program.opts().service;
