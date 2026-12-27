@@ -9,6 +9,79 @@ import { Widevine, KeyContainer, LicenseType } from 'widevine';
 let req: reqModule.Req | undefined;
 const getReq = (): reqModule.Req => (req ??= new reqModule.Req());
 
+const widevinePairs = [
+	['client_id.bin', 'private_key.pem'],
+	['device_client_id_blob', 'device_private_key']
+];
+
+function loadWidevine(dir: string): Widevine | undefined {
+	// Resolve a single device by name before reading any file contents.
+	const files = fs.readdirSync(dir).flatMap((name) => {
+		const lower = name.toLowerCase();
+		if (name.startsWith('.') || (!lower.endsWith('.wvd') && !widevinePairs.some((pair) => pair.includes(lower)))) return [];
+		const file = path.join(dir, name);
+		const stats = fs.lstatSync(file);
+		return stats.isFile() ? [{ name, lower, file, size: stats.size }] : [];
+	});
+	const devices = files.filter(({ lower }) => lower.endsWith('.wvd'));
+	const pairs = widevinePairs.map(([id, key]) => ({
+		ids: files.filter(({ lower }) => lower === id),
+		keys: files.filter(({ lower }) => lower === key)
+	}));
+	const complete = pairs.filter(({ ids, keys }) => ids.length && keys.length);
+	if (devices.length + complete.length > 1 || complete.some(({ ids, keys }) => ids.length > 1 || keys.length > 1)) {
+		console.error('Multiple Widevine devices found. Keep only one matching key pair or one .wvd file in the widevine folder.');
+		return;
+	}
+
+	const limit = 8 * 1024;
+	if (devices.length) {
+		const device = devices[0];
+		const name = JSON.stringify(device.name);
+		if (device.size >= limit) {
+			console.error(`Invalid Widevine device file ${name}: exceeds the supported file size limit.`);
+			return;
+		}
+		const wvd = fs.readFileSync(device.file);
+		if (wvd.toString('utf8', 0, 3) !== 'WVD') {
+			console.error(`Invalid Widevine device file ${name}: unrecognized WVD format.`);
+			return;
+		}
+		try {
+			return Widevine.initWVD(wvd);
+		} catch {
+			console.error(`Invalid or unsupported Widevine device file ${name}: CDM initialization failed.`);
+			return;
+		}
+	}
+
+	if (!complete.length) {
+		if (files.length) console.error('Incomplete Widevine key pair. Supply the client ID and private key with matching filenames.');
+		return;
+	}
+	const id = complete[0].ids[0];
+	const key = complete[0].keys[0];
+	if (id.size >= limit || key.size >= limit) {
+		console.error('Invalid Widevine key pair. A file exceeds the supported size limit.');
+		return;
+	}
+	const blob = fs.readFileSync(id.file);
+	const privateKey = fs.readFileSync(key.file);
+	const pem = privateKey.toString('utf8');
+	const validKey = ['RSA PRIVATE KEY', 'PRIVATE KEY'].some((label) => pem.includes(`-----BEGIN ${label}-----`) && pem.includes(`-----END ${label}-----`));
+	const validBlob = blob.includes('widevine_cdm_version') && blob.includes('oem_crypto_security_patch_level') && blob.toString('utf8', 0, 3) !== 'WVD';
+	if (!validKey || !validBlob) {
+		console.error('Error loading Widevine CDM, malformed client blob or private key.');
+		return;
+	}
+	try {
+		return Widevine.init(blob, privateKey);
+	} catch {
+		console.error('Invalid or unsupported Widevine key pair. CDM initialization failed.');
+		return;
+	}
+}
+
 //read cdm files located in the same directory
 let widevine: Widevine | undefined, playready: Playready | undefined;
 export let cdm: 'widevine' | 'playready';
@@ -53,67 +126,10 @@ try {
 	const widevine_dir = path.join(workingDir, 'widevine');
 
 	if (fs.existsSync(widevine_dir)) {
-		const files_wvd = fs.readdirSync(widevine_dir);
 		try {
-			let identifierBlob: Buffer = Buffer.from([]);
-			let privateKey: Buffer = Buffer.from([]);
-			let wvd: Buffer = Buffer.from([]);
-			let wvdName = '';
-
-			// Searching files for client id blob and private key
-			files_wvd.forEach(function (file) {
-				const name = JSON.stringify(file);
-				const isWvdFile = path.extname(file).toLowerCase() === '.wvd';
-				file = path.join(workingDir, 'widevine', file);
-				const stats = fs.statSync(file);
-				if (stats.size < 1024 * 8 && stats.isFile()) {
-					const fileContents = fs.readFileSync(file, { encoding: 'utf8' });
-					// Handle client id blob
-					if (fileContents.includes('widevine_cdm_version') && fileContents.includes('oem_crypto_security_patch_level') && !fileContents.startsWith('WVD')) {
-						identifierBlob = fs.readFileSync(file);
-					}
-					// Handle private key
-					if (
-						(fileContents.includes('-----BEGIN RSA PRIVATE KEY-----') && fileContents.includes('-----END RSA PRIVATE KEY-----')) ||
-						(fileContents.includes('-----BEGIN PRIVATE KEY-----') && fileContents.includes('-----END PRIVATE KEY-----'))
-					) {
-						privateKey = fs.readFileSync(file);
-					}
-					// Handle WVD file
-					if (fileContents.startsWith('WVD')) {
-						wvd = fs.readFileSync(file);
-						wvdName = name;
-					} else if (isWvdFile) {
-						console.error(`Invalid Widevine device file ${name}: unrecognized WVD format.`);
-					}
-				} else if (isWvdFile && stats.isFile()) {
-					console.error(`Invalid Widevine device file ${name}: exceeds the supported file size limit.`);
-				}
-			});
-
-			// Error if no client blob but private key
-			if (identifierBlob.length === 0 && privateKey.length !== 0 && wvd.length === 0) {
-				console.error('Widevine initialization failed, found private key but not the client id blob!');
-			}
-
-			// Error if no private key but client blob
-			if (identifierBlob.length !== 0 && privateKey.length === 0 && wvd.length === 0) {
-				console.error('Widevine initialization failed, found client id blob but not the private key!');
-			}
-
-			// Init Widevine Client
-			if (identifierBlob.length !== 0 && privateKey.length !== 0) {
-				if (wvd.length !== 0) console.warn('Found both a Widevine key pair and a .wvd file. Remove either the key pair or the .wvd file from the widevine folder.');
-				widevine = Widevine.init(identifierBlob, privateKey);
-			} else if (wvd.length !== 0) {
-				try {
-					widevine = Widevine.initWVD(wvd);
-				} catch {
-					console.error(`Invalid or unsupported Widevine device file ${wvdName}: CDM initialization failed.`);
-				}
-			}
-		} catch (e) {
-			console.error('Error loading Widevine CDM, malformed client blob or private key.');
+			widevine = loadWidevine(widevine_dir);
+		} catch {
+			console.error('Error loading Widevine CDM. Check the device files and folder permissions.');
 		}
 	}
 

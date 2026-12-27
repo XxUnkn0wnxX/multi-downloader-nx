@@ -36,7 +36,7 @@ const deps = {
 	fs: {
 		existsSync: (name) => name.endsWith('/widevine'),
 		readdirSync: () => ['synthetic.wvd'],
-		statSync: () => ({ size: 13, isFile: () => true }),
+		lstatSync: () => ({ size: 13, isFile: () => true }),
 		readFileSync: (_name, options) => (options ? 'WVD-synthetic' : Buffer.from('WVD-synthetic'))
 	},
 	path,

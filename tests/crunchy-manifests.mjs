@@ -24,10 +24,12 @@ const log = {
 		logs.push(args);
 	}
 };
-function compile(file, deps, overrides = {}) {
-	const code = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
+function transpile(file) {
+	return ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
 		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
 	}).outputText;
+}
+function compile(file, deps, overrides = {}, code = transpile(file)) {
 	const module = { exports: {} };
 	vm.runInNewContext(
 		code,
@@ -580,7 +582,8 @@ const fixtureLicenseRequest = async (url, { method, body, headers, traceHttp }) 
 	return { ok: licenseStatus === 200, res: new globalThis.Response(responseBody, { status: licenseStatus }) };
 };
 // Exercise the production POST and response handling, with in-memory devices and transport.
-const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture' }, rejectWvd = false, errors = [], warnings = [] } = {}) =>
+const cdmCode = transpile('modules/cdm.ts');
+const loadFixtureCdm = (devices, { reads = [], widevineFiles = { 'fixture.wvd': 'WVD-fixture' }, rejectWvd = false, rejectPair = false, errors = [], warnings = [] } = {}) =>
 	compile(
 		'modules/cdm.ts',
 		{
@@ -590,8 +593,12 @@ const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture
 					return devices.includes(path.basename(dir));
 				},
 				readdirSync: (dir) => (dir.endsWith('widevine') ? Object.keys(widevineFiles) : ['fixture.prd']),
-				statSync: (file) => ({ size: Buffer.byteLength(widevineFiles[path.basename(file)] ?? 'fixture-prd'), isFile: () => true }),
+				lstatSync: (file) => {
+					const contents = widevineFiles[path.basename(file)];
+					return { size: Buffer.byteLength(contents ?? ''), isFile: () => contents !== null };
+				},
 				readFileSync: (file, encoding) => {
+					reads.push(path.basename(file));
 					const contents = widevineFiles[path.basename(file)] ?? 'fixture-prd';
 					return encoding ? contents : Buffer.from(contents);
 				}
@@ -601,7 +608,10 @@ const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture
 			widevine: {
 				LicenseType: { STREAMING: 1 },
 				Widevine: {
-					init: () => ({}),
+					init: () => {
+						if (rejectPair) throw new Error('synthetic pair initialization failure');
+						return {};
+					},
 					initWVD: () => {
 						if (rejectWvd) throw new Error('synthetic initialization failure');
 						return { createSession: () => ({ generateChallenge: () => Buffer.from('fixture-widevine-challenge'), parseLicense: parseFixtureLicense }) };
@@ -615,7 +625,8 @@ const loadFixtureCdm = (devices, { widevineFiles = { 'fixture.wvd': 'WVD-fixture
 				}
 			}
 		},
-		{ TextDecoder: globalThis.TextDecoder }
+		{ TextDecoder: globalThis.TextDecoder },
+		cdmCode
 	);
 const fixtureCdm = loadFixtureCdm(['widevine', 'playready']);
 assert.equal(fixtureCdm.cdm, 'widevine', 'prefer Widevine when both devices initialize');
@@ -630,20 +641,59 @@ assert.equal(loadFixtureCdm([]).canDecrypt, false);
 		device_private_key: '-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----'
 	};
 	const device = { 'fixture.wvd': 'WVD-fixture' };
-	for (const widevineFiles of [pair, device, { ...device, device_private_key: pair.device_private_key }]) {
-		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, errors, warnings }).cdm, 'widevine');
+	const otherPair = { 'client_id.bin': pair.device_client_id_blob, 'private_key.pem': pair.device_private_key.replaceAll('PRIVATE KEY', 'RSA PRIVATE KEY') };
+	const ignored = {
+		'README.md': 'WVD-example',
+		'GUIDE.MD': pair.device_private_key,
+		'backup.bin': pair.device_client_id_blob,
+		'key.pem': pair.device_private_key,
+		'old.wvd.bak': 'WVD-backup',
+		'._device.wvd': 'WVD-metadata',
+		'folder.wvd': null
+	};
+	for (const valid of [pair, otherPair, device, { 'device.WvD': 'WVD-fixture' }]) {
+		const reads = [];
+		const widevineFiles = { ...valid, ...ignored };
+		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, reads, errors, warnings }).cdm, 'widevine');
+		assert.deepEqual(reads.sort(), Object.keys(valid).sort(), 'only the selected device files are read, once each');
 	}
+	const reads = [];
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: ignored, reads, errors }).canDecrypt, false);
+	assert.deepEqual(reads, []);
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: { ...device, device_private_key: pair.device_private_key }, reads, errors }).cdm, 'widevine');
+	assert.deepEqual(reads, ['fixture.wvd']);
 	assert.deepEqual(warnings, []);
+	assert.deepEqual(errors, []);
 	for (const widevineFiles of [
 		{ ...pair, ...device },
-		{ ...device, ...pair }
+		{ ...device, ...pair },
+		{ ...device, 'second.WVD': 'WVD-second' },
+		{ ...pair, ...otherPair },
+		{ ...otherPair, 'PRIVATE_KEY.PEM': pair.device_private_key }
 	]) {
-		// A conflict is advisory. Keep the existing pair-first choice in either directory order.
-		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, rejectWvd: true, errors, warnings }).cdm, 'widevine');
-		assert.equal(warnings.length, 1);
-		assert.match(warnings.pop(), /both.*key pair.*\.wvd.*remove either.*key pair.*\.wvd/i);
+		const reads = [];
+		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, reads, errors, warnings }).canDecrypt, false);
+		assert.deepEqual(reads, [], 'reject ambiguous input before opening any device');
+		assert.equal(errors.length, 1);
+		assert.match(errors.pop(), /one.*key pair.*\.wvd/i);
 	}
-	assert.deepEqual(errors, []);
+	assert.deepEqual(warnings, []);
+	assert.equal(loadFixtureCdm(['widevine', 'playready'], { widevineFiles: { ...pair, ...device }, errors }).cdm, 'playready');
+	assert.equal(errors.length, 1);
+	errors.length = 0;
+	assert.equal(loadFixtureCdm(['widevine'], { widevineFiles: pair, rejectPair: true, errors }).canDecrypt, false);
+	assert.match(errors.pop(), /invalid.*key pair.*initialization failed/i);
+	for (const widevineFiles of [
+		{ device_private_key: pair.device_private_key },
+		{ ...pair, device_private_key: 'x'.repeat(8192) },
+		{ device_client_id_blob: pair.device_client_id_blob, 'private_key.pem': pair.device_private_key },
+		{ ...pair, device_private_key: 'invalid' },
+		{ ...pair, device_client_id_blob: 'invalid' }
+	]) {
+		assert.equal(loadFixtureCdm(['widevine'], { widevineFiles, errors }).canDecrypt, false);
+		assert.equal(errors.length, 1);
+		errors.length = 0;
+	}
 }
 for (const contents of ['', 'not a device file', 'x'.repeat(8192)]) {
 	const errors = [];
@@ -906,8 +956,11 @@ async function preview(q, sameToken = false, failAudio = false, count = 1, extra
 	licenseStatus = extraOptions.testLicenseStatus ?? 200;
 	distinctFixtureLicenseKeys = !!extraOptions.testDistinctRoleKeys;
 	distinctFixtureLicenseIndex = 0;
-	deps['./modules/cdm'].canDecrypt = !!extraOptions.testNormal;
-	deps['./modules/cdm'].cdm = extraOptions.testPlayReady ? 'playready' : 'widevine';
+	const device = extraOptions.testWidevineFiles
+		? loadFixtureCdm(['widevine'], { widevineFiles: extraOptions.testWidevineFiles })
+		: { canDecrypt: !!extraOptions.testNormal, cdm: extraOptions.testPlayReady ? 'playready' : 'widevine' };
+	deps['./modules/cdm'].canDecrypt = device.canDecrypt;
+	deps['./modules/cdm'].cdm = device.cdm;
 	optionalDebug = false;
 	parseError = !!extraOptions.testParseFailure;
 	const browser = extraOptions.browser ?? 'chrome';
@@ -2054,11 +2107,29 @@ for (const [testShaka, backend, executable] of [
 		testNormal: true,
 		testTransfer: true,
 		testShaka,
+		testWidevineFiles: { 'fixture.wvd': 'WVD-fixture', 'README.md': 'WVD-example' },
 		dryRun: false,
 		tsd: false
 	});
 	assertDecrypterRun(decrypted, backend, executable);
 }
+
+const ambiguousDevice = await preview(0, false, false, 1, {
+	testNormal: true,
+	testTransfer: true,
+	testShaka: true,
+	testWidevineFiles: { 'first.wvd': 'WVD-first', 'second.wvd': 'WVD-second' },
+	dryRun: false,
+	tsd: false
+});
+assert.equal(ambiguousDevice.error, undefined);
+assert.equal(ambiguousDevice.result, false);
+assert(ambiguousDevice.logs.some(([line]) => /No valid Widevine or PlayReady CDM/.test(line)));
+assert.deepEqual(ambiguousDevice.keyInputs, []);
+assert.deepEqual(ambiguousDevice.downloaderInputs, []);
+assert.deepEqual(ambiguousDevice.decrypterCalls, []);
+assert.deepEqual(ambiguousDevice.muxInputs, []);
+assert(!ambiguousDevice.effects.includes('archive'));
 
 const failedAudioTransfer = await preview(0, false, false, 1, {
 	testNormal: true,

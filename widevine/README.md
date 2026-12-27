@@ -9,6 +9,8 @@ For encrypted streams, AniDL needs device files for a content decryption module 
 | A PlayReady `.prd` file | `playready/` |
 | A PlayReady file pair | `playready/` — both `bgroupcert.dat` and `zgpriv.dat` |
 
+Keep **one** `.wvd` file or **one** matching file pair in `widevine/`. AniDL rejects multiple devices or a mix of both formats. It ignores guides, backups with other filenames, hidden files, subfolders and symbolic links.
+
 Both folders can contain device files. AniDL prefers a valid Widevine device and uses PlayReady when it is the only valid device available. Offline licensing requires Widevine. AniDL supports PlayReady security levels SL2000 and SL3000.
 
 ## 🔑 Widevine keys
