@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { Command, Help, type Option } from 'commander';
 import { args, availableCliServices, AvailableMuxer, configuredDefault, groups, normalizeLegacyStream, optionAppliesToService, resolveOptionDefault } from './module.args';
+import { arrayFlags, flagName, inspectCliOption, legacyCliFlag, optionValueMode } from './module.cli-options';
 import { isWebBrowser, leadingCliService, WEB_BROWSER_INVALID, type WebBrowser } from './module.crunchy-cli-auth';
 import { displayVersion } from './module.fork-display';
 import { LanguageItem } from './module.langsData';
@@ -171,30 +172,14 @@ const processArgv = (program: Command, requireSingleService = false, service?: s
 	let qallLanguages: string[] | undefined;
 	const push = (arg: string) => {
 		argv.push(arg);
-		if (requiredOperand) {
-			requiredOperand = false;
-			return;
-		}
-		// Match Commander's exact options first, then its grouped short-option grammar.
-		let remaining = arg;
-		while (true) {
-			const option = program.options.find((candidate) => candidate.short === remaining || candidate.long === remaining);
-			if (option) {
-				requiredOperand = option.required;
-				return;
-			}
-			if (remaining.length <= 2 || remaining[0] !== '-' || remaining[1] === '-') return;
-			const short = program.options.find((candidate) => candidate.short === remaining.slice(0, 2));
-			if (!short || short.required || short.optional) return;
-			remaining = `-${remaining.slice(2)}`;
-		}
+		requiredOperand = !requiredOperand && inspectCliOption(arg).required;
 	};
-	const arrayFlags = args.filter((a) => a.type === 'array').map((a) => `--${a.name}`);
 
 	for (let i = 2; i < process.argv.length; i++) {
 		const arg = process.argv[i];
 
-		if (arg === '--' && !requiredOperand) return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length, webProfile, qallLanguages };
+		// Commander also accepts a delimiter at the end of a short group, such as -h-.
+		if (!requiredOperand && inspectCliOption(arg).flag === '--') return { argv: argv.concat(process.argv.slice(i)), delimiterIndex: argv.length, webProfile, qallLanguages };
 		if (requireSingleService && /^--?service(?:=|$)/.test(arg)) {
 			if (sawService) program.error(singleServiceError);
 			sawService = true;
@@ -265,15 +250,13 @@ const processArgv = (program: Command, requireSingleService = false, service?: s
 			continue;
 		}
 
-		if (/^-[a-zA-Z]{2,}$/.test(arg)) {
-			const found = args.find((a) => a.name === arg.substring(1) || a.alias === arg.substring(1));
-			if (found) {
-				push(`--${found.name}`);
-				continue;
-			}
+		const legacy = legacyCliFlag(arg);
+		if (legacy) {
+			push(legacy);
+			continue;
 		}
 
-		if (arrayFlags.includes(arg)) {
+		if (arrayFlags.has(arg)) {
 			const col = [];
 			let n = i + 1;
 
@@ -381,7 +364,6 @@ const markActionSelection = (program: Command, parsed: ArgvType, isGUI: boolean,
 		});
 };
 
-const flagName = (name: string) => (name.length === 1 ? '-' : '--') + name;
 const declaredOption = (program: Command, name: string) => program.options.find((option) => (name.length === 1 ? option.short === `-${name}` : option.long === `--${name}`));
 
 const acceptsServiceOption = (item: (typeof args)[number], service: string) =>
@@ -697,14 +679,10 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 
 	const helpMetadata = new Map<Option, (typeof data)[number]>();
 	for (const item of data) {
-		const option = program.createOption(
-			(item.alias
-				? `${item.alias.length === 1 ? `-${item.alias}` : `--${item.alias}`}, ${item.name.length === 1 ? `-${item.name}` : `--${item.name}`}`
-				: item.name.length === 1
-					? `-${item.name}`
-					: `--${item.name}`) + (['CC', 'device', 'token'].includes(item.name) ? ' [value]' : item.type === 'boolean' ? '' : ` <value>`),
-			item.describe ?? ''
-		);
+		const flags = item.alias ? `${flagName(item.alias)}, ${flagName(item.name)}` : flagName(item.name);
+		const mode = optionValueMode(item);
+		const parameter = mode === 'optional' ? ' [value]' : mode === 'required' ? ' <value>' : '';
+		const option = program.createOption(flags + parameter, item.describe ?? '');
 		if (item.default !== undefined) {
 			let value = item.default;
 			try {
@@ -721,7 +699,7 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 
 		option.argParser((value) => {
 			if (item.name === 'service' && requireSingleService && program.getOptionValueSource('service') === 'cli') program.error(singleServiceError);
-			if (['CC', 'device', 'token'].includes(item.name)) return value;
+			if (mode === 'optional') return value;
 			if (item.transformer) return item.transformer(value);
 			const checkedChoice = ['cstream', 'vstream', 'astream'].includes(item.name) || (service === 'hidive' && item.name === 'search-type');
 			if (checkedChoice && item.choices && !item.choices.includes(value)) {

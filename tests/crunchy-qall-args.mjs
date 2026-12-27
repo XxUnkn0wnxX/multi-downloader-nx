@@ -215,6 +215,7 @@ const {
 	'../package.json': JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
 	'./module.fork-display': forkDisplay
 });
+const cliOptions = compile('modules/module.cli-options.ts', { './module.args': { args } });
 const qallOption = args.find((arg) => arg.name === 'qall');
 assert.equal(qallOption.default.default, false);
 assert.deepEqual(Array.from(qallOption.service), ['crunchy']);
@@ -265,6 +266,7 @@ function parse(argv, config = {}, override, directOverride = false, isGUI = fals
 		'modules/module.app-args.ts',
 		{
 			'node:fs': { existsSync: (file) => ['-cookies.txt', '--debug'].includes(file) },
+			'./module.cli-options': cliOptions,
 			'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, normalizeLegacyStream, optionAppliesToService },
 			'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 			'./log': { console: { ...output, error: (message) => errors.push(message) } },
@@ -290,6 +292,9 @@ const savedTemplate = { global: { fileName: '[${service}] ${showTitle} - S${seas
 assert.equal(parse([], savedTemplate).fileName, savedTemplate.global.fileName);
 assert.equal(parse(['--fileName', '${showTitle} - ${episode}'], savedTemplate).fileName, '${showTitle} - ${episode}');
 assert.equal(parse(['--fileName=--open-home']).fileName, '--open-home');
+assert.equal(parse(['--fileName', '-hv']).fileName, '-hv');
+assert.equal(parse(['-fileName', '--version=true']).fileName, '--version=true');
+assert.equal(parse(['-search-type']).s, 'earch-type', 'a hyphenated single-dash name is -s with an attached value');
 
 function throwsCliError(action, pattern) {
 	const originalExit = process.exit;
@@ -649,6 +654,7 @@ assert.deepEqual(Array.from(parse([], { crunchyroll: { dubLang: ['hindi'] } }, {
 const parser = compile(
 	'modules/module.app-args.ts',
 	{
+		'./module.cli-options': cliOptions,
 		'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, optionAppliesToService },
 		'./module.crunchy-cli-auth': compile('modules/module.crunchy-cli-auth.ts'),
 		'./log': { console: output },
@@ -661,6 +667,22 @@ const parser = compile(
 	{ process: { platform: 'darwin', argv: ['node', 'aniDL'] } }
 );
 assert.equal(parser.getCommander({}, false).version(), '1.0.0 (Nightly) [Rev42]');
+// Verify operand boundaries against Commander itself, without application defaults or transformers.
+{
+	const { Command } = require('commander');
+	const declared = parser.getCommander({}, false, true).options;
+	const probe = new Command();
+	for (const option of declared) probe.option(option.flags);
+	for (const { short, long } of declared) {
+		for (const flag of [short, long].filter(Boolean)) {
+			for (const token of [flag, '-h' + flag.slice(1)]) {
+				probe.setOptionValue('version', false);
+				probe.parseOptions([token, '-v']);
+				assert.equal(cliOptions.inspectCliOption(token).required, !probe.opts().version, `Commander operand after ${token}`);
+			}
+		}
+	}
+}
 {
 	const grouped = {
 		q: 1,
@@ -1244,6 +1266,7 @@ function help(argv, config = {}) {
 	const appArgs = compile(
 		'modules/module.app-args.ts',
 		{
+			'./module.cli-options': cliOptions,
 			'./module.args': { args, availableCliServices, groups, configuredDefault, resolveOptionDefault, optionAppliesToService },
 			'./module.crunchy-cli-auth': auth,
 			'./log': { console: output },

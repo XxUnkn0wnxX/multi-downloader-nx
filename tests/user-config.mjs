@@ -78,6 +78,42 @@ if (work) {
 	assert.match(parseDataDirArgs(['--dubLang', '--home', 'profile']).error, /Provide a value for --dubLang/);
 	assert.equal(parseDataDirArgs(['--dubLang', '--', '--home', 'profile']).directory, 'profile');
 	assert.equal(parseDataDirArgs(['-qv', '--help']).action, undefined, 'v is the attached quality value');
+	for (const option of ['-episode', '-server', '-search-type', '-movie-listing', '-season-raw', '-show-raw', '-discovery-timmer', '-h-fileName']) {
+		for (const home of ['--home', '-home']) {
+			const message = `Provide a value for ${option} before ${home}.`;
+			assert.equal(parseDataDirArgs([option, home, 'profile']).error, message);
+			assert.equal(parseDataDirArgs([option, home + '=profile']).error, message);
+		}
+	}
+	assert.equal(parseDataDirArgs(['--fileName', '-episode', '--home', 'profile']).directory, 'profile', 'the filename is already a value');
+	assert.equal(parseDataDirArgs(['-search-type', '--', '--home', 'profile']).delimiterIndex, 1, 'a misspelled name cannot consume the delimiter');
+	const groupedDelimiter = ['-h-', '--home', 'profile', '-hv'];
+	assert.deepEqual(parseDataDirArgs(groupedDelimiter), { args: groupedDelimiter, delimiterIndex: 0, directory: undefined });
+	// Exercise the entire registry of dashed long names, including future additions.
+	const { args: options } = require('../modules/module.args.ts');
+	const dashed = options.flatMap(({ name, alias }) => [name, alias]).filter((name) => name?.includes('-'));
+	for (const [query, action] of [
+		['-hv', '-v'],
+		['-vh', '-v'],
+		['-vv', '-v'],
+		['-vq1', '-v'],
+		['-h-version', '--version'],
+		['--version=true', '--version'],
+		['--open-home=false', '--open-home'],
+		['--show-home=path', '--show-home']
+	]) {
+		for (const prefix of [...dashed.map((name) => '-' + name), '-server', '-episode', '-qv', '-hsv', '--dubLang', '--episode', '--fileName=title']) {
+			for (const args of [
+				[prefix, query],
+				[query, prefix]
+			])
+				assert.deepEqual(parseDataDirArgs(args), { args, action }, args.join(' '));
+		}
+		for (const prefix of ['--fileName', '-fileName', '--search-type', '--season-raw', '--show-raw', '-vs', '-videoTitle', '-hq', '-h-fileName', '--']) {
+			assert.equal(parseDataDirArgs([prefix, query]).action, undefined, `${prefix} keeps ${query} literal`);
+		}
+		assert.equal(parseDataDirArgs(['--fileName', '--', query]).action, action, 'a required value can itself be --');
+	}
 	for (const action of ['--show-home', '--open-home', '--version', '-v']) {
 		for (const option of ['-e', '--episode', '-episode', '-q', '-he', '-search-type', '--fileName', '--']) {
 			for (const args of [

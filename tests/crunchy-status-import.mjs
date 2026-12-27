@@ -12,12 +12,15 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { require as requireTs } from 'tsx/cjs/api';
 import { removeFixture } from './fixture-files.mjs';
 
 const { URL, URLSearchParams, AbortController, Headers, Response, TextEncoder, TextDecoder } = globalThis;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nativeRequire = createRequire(import.meta.url);
 const { version: baseVersion, fork } = nativeRequire('../package.json');
+// Local queries work with every registered service, including disabled providers.
+const { cliServices } = requireTs('../modules/module.args.ts', import.meta.url);
 const version = `${baseVersion} (${fork.channel}) [Rev${fork.revision}]`;
 // Compile each module once, then run it with fresh globals and exports for each case.
 const scripts = new Map();
@@ -398,7 +401,7 @@ await rejectMixed(['--open-home', '--show-home'], '--open-home');
 await rejectMixed(['--show-home', '--auth'], '--show-home');
 // Shell shortcuts add a service prefix. The data folder is independent of the provider and its defaults.
 const finder = { platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] };
-for (const service of ['crunchy', 'hidive']) {
+for (const service of cliServices) {
 	const defaults = service === 'crunchy' ? 'global: {service: hidive}\n' : savedCrunchy;
 	await run(['--service', service, '--show-home'], { exitCode: 0, showHome: true, defaults });
 	await run(['--service', service, '--open-home'], { exitCode: 0, defaults, opener: finder });
@@ -486,6 +489,38 @@ for (const [service, action] of [
 	await rejectMixed([...prefix, action, '--debug', '-debug'], action);
 }
 for (const group of ['-vh', '-hv', '-vv', '-vq1', '-vq=1']) await rejectMixed([group], '-v', { userDefaults: savedCrunchy });
+// Single-dash names containing punctuation are not legacy long options. In -search-type,
+// for example, Commander has already consumed "earch-type" as the attached value of -s.
+for (const [prefix, query, action] of [
+	['-search-type', '-hv', '-v'],
+	['-show-raw', '-vh', '-v'],
+	['-season-raw', '-vv', '-v'],
+	['-movie-listing', '-vq1', '-v'],
+	['-discovery-timmer', '--version=true', '--version'],
+	['-server', '--open-home=false', '--open-home'],
+	['-search-type', '--show-home=path', '--show-home']
+]) {
+	for (const service of cliServices) {
+		await rejectMixed(['--service', service, prefix, query], action);
+		await rejectMixed(['--service=' + service, query, prefix], action, { instanceBusy: true });
+		await rejectMixed([prefix, query], action, { userDefaults: `global: {service: ${service}}\n`, instanceBusy: true });
+	}
+}
+await rejectMixed(['--service', 'hidive', '-search-type', '-hv'], '-v', { instanceBusy: true });
+await rejectMixed(['--debug', '-h-version'], '--version', { userDefaults: savedCrunchy });
+await rejectMixed(['--service=crunchy', '-hh-open-home=false'], '--open-home');
+for (const option of ['-episode', '-search-type'])
+	await run(['--service', 'crunchy', option], {
+		homeOverride: true,
+		earlyUsage: true,
+		commanderError: true,
+		exactMessage: `Provide a value for ${option} before --home.`,
+		instanceBusy: true
+	});
+await run(['--service', 'crunchy', '-h-', '--service', 'hidive', '-hv'], { exitCode: 0, expectedService: 'crunchy', page: /Usage:/ });
+await run(['--service', 'crunchy', '--fileName', '-hv', '--help'], { exitCode: 0, page: /Usage:/ });
+await run(['--service', 'hidive', '-fileName', '--version=true', '--help'], { exitCode: 0, page: /Usage:/ });
+await run(['--service', 'hidive', '--help', '--', '-vh', '--show-home=path'], { exitCode: 0, page: /Usage:/ });
 await run(['--service', 'crunchy', '-vstream', 'web', '--help'], { exitCode: 0, page: /Usage:/ });
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
@@ -493,7 +528,7 @@ for (const flag of ['--version', '-v']) {
 	await run(['--debug', flag], query);
 	await run([flag, '--debug'], query);
 	await run(['-service', 'adn', flag, '-debug'], query);
-	for (const service of ['crunchy', 'hidive']) {
+	for (const service of cliServices) {
 		await run(['--service', service, flag], { ...query, userDefaults: 'global: [broken' });
 		await run(['--service=' + service, '--debug', flag], query);
 		await run(['--service', service, flag, '--debug'], { ...query, userDefaults: savedCrunchy });

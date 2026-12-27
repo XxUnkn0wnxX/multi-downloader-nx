@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import path from 'path';
 import os from 'node:os';
 import fs from 'node:fs';
-import { args as cliOptions } from './module.args';
+import { arrayFlags, inspectCliOption, legacyCliFlag } from './module.cli-options';
 import { developerDataFolder, seedReleaseUserData, seedUserData, userDataDir } from './module.user-config';
 import { dataArchiveName } from './module.data-archive';
 import { maskLogCredentials } from './module.log-mask';
@@ -24,25 +24,16 @@ function expandHomePath(value: string, option: string): { directory?: string; er
 	return { directory: expandedPath.replace(/^~(?=$|[/\\])/, () => os.homedir()) };
 }
 
-const requiredOptions = new Set(
-	cliOptions
-		.filter(({ name, type }) => type !== 'boolean' && !['CC', 'device', 'token', 'service'].includes(name))
-		.flatMap(({ name, alias }) => [name, alias])
-		.flatMap((name) => (name ? (name.length === 1 ? [`-${name}`] : [`--${name}`, `-${name}`]) : []))
-);
+// A bare service selector can use the saved service, so it must never swallow a flag.
+function startupOption(arg: string) {
+	const option = inspectCliOption(legacyCliFlag(arg) ?? arg);
+	if (arg === '--service' || arg === '-service') option.required = false;
+	return option;
+}
 
-// Commander also accepts grouped short flags, e.g. -he for -h -e.
-const shortBooleans = new Set([
-	'v',
-	...cliOptions
-		.filter((option) => option.type === 'boolean')
-		.flatMap(({ name, alias }) => [name, alias])
-		.filter((flag) => flag?.length === 1)
-]);
-function needsOperand(flag: string): boolean {
-	if (requiredOptions.has(flag)) return true;
-	if (!/^-[a-zA-Z]{2,}$/.test(flag)) return false;
-	return [...flag.slice(1, -1)].every((letter) => shortBooleans.has(letter)) && requiredOptions.has('-' + flag.slice(-1));
+function homeFlag(arg?: string) {
+	const flag = arg?.split('=', 1)[0];
+	if (flag === '--home' || flag === '-home') return flag;
 }
 
 type StandaloneAction = '--show-home' | '--open-home' | '--version' | '-v';
@@ -51,15 +42,7 @@ function isStandaloneAction(arg: string): arg is StandaloneAction {
 }
 
 // Unlike ordinary required values, these arguments stop before another flag.
-const stopAtFlag = new Set(['-e', '--episode', '-episode', '--home', '-home', ...cliOptions.filter(({ type }) => type === 'array').map(({ name }) => `--${name}`)]);
-
-// -vq1 contains -v. An attached value (-qv) or a legacy name (-vstream) does not.
-function hasShortVersion(arg: string): boolean {
-	if (!arg.startsWith('-') || arg.startsWith('--') || !arg.includes('v')) return false;
-	const name = arg.slice(1);
-	if (cliOptions.some((option) => option.name === name || option.alias === name)) return false;
-	return [...name.slice(0, name.indexOf('v'))].every((letter) => shortBooleans.has(letter));
-}
+const stopAtFlag = new Set(['-e', '--episode', '-episode', '--home', '-home', ...arrayFlags]);
 
 function standaloneAction(args: string[]): StandaloneAction | undefined {
 	// Reserve exact query tokens even after a missing value or --. Attached values stay literal.
@@ -69,11 +52,12 @@ function standaloneAction(args: string[]): StandaloneAction | undefined {
 	// Reject malformed queries like --version=true and -hv only in option positions.
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
-		if (arg === '--') break;
-		const flag = arg.split('=', 1)[0];
-		if (isStandaloneAction(flag)) return flag;
-		if (hasShortVersion(arg)) return '-v';
-		if (!stopAtFlag.has(arg) && needsOperand(arg)) i++;
+		const { flag, groupedVersion, required } = startupOption(arg);
+		if (groupedVersion) return '-v';
+		if (flag === '--') break;
+		const name = flag.split('=', 1)[0];
+		if (isStandaloneAction(name)) return name;
+		if (required && !stopAtFlag.has(arg)) i++;
 	}
 }
 
@@ -86,14 +70,18 @@ export function parseDataDirArgs(argv: string[]): { args: string[]; action?: Sta
 	let requiredOperand: string | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
-		if (arg === '--' && !requiredOperand) {
+		const option = requiredOperand ? undefined : startupOption(arg);
+		if (option?.flag === '--') {
 			const raw = args.concat(argv.slice(i));
 			return { args: raw, delimiterIndex: args.length, directory };
 		}
-		const flag = arg.split('=', 1)[0];
-		if (flag !== '--home' && flag !== '-home') {
+		const flag = homeFlag(arg);
+		if (!flag) {
 			args.push(arg);
-			requiredOperand = !requiredOperand && needsOperand(arg) ? arg : undefined;
+			// Keep ambiguous spellings like -episode --home from selecting another profile.
+			// This guard applies only to --home. It must never hide a query or delimiter.
+			const ambiguous = /^-[^-]/.test(arg) && homeFlag(argv[i + 1]) && startupOption('-' + arg).required;
+			requiredOperand = option && (option.required || ambiguous) ? arg : undefined;
 			continue;
 		}
 		if (requiredOperand) return { args, error: `Provide a value for ${requiredOperand} before ${flag}.` };

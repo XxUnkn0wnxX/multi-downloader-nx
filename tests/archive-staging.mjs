@@ -38,6 +38,7 @@ try {
 		'module.data-archive.ts',
 		'module.crunchy-session-store.ts',
 		'module.log-mask.ts',
+		'module.cli-options.ts',
 		'module.working-dir.ts'
 	]) {
 		fs.copyFileSync(path.join(root, 'modules', module), path.join(fixture, 'modules', module));
