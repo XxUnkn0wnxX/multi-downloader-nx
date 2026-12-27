@@ -1306,9 +1306,10 @@ const helpRow = (text, flag) =>
 		.replace(/\n {4,}/g, ' ')
 		.split('\n')
 		.find((line) => line.trimStart().startsWith(flag + ' '));
+for (const text of [generalHelp, crunchyServiceHelp]) {
+	for (const action of ['-v,', '--show-home', '--open-home']) assert.match(helpRow(text, action), /--debug/);
+}
 for (const name of ['show-home', 'open-home']) {
-	assert(helpRow(generalHelp, '--' + name));
-	assert(helpRow(crunchyServiceHelp, '--' + name));
 	assert.equal(legacyConfigDestination(name), undefined);
 	assert.equal(Object.hasOwn(buildDefault().global, name), false);
 	const key = name.replace('-h', 'H');
@@ -1464,8 +1465,10 @@ assert.doesNotMatch(section('--service', null), /crunchyroll\.service|hidive\.se
 assert.match(section('--service', null), /`global\.service`/);
 assert.match(section('--service', null), /`--service <name>`/, 'keep the placeholder visible in rendered Markdown');
 assert.match(section('--service', null), /`aniDL --service --help`/);
-assert.match(globalReference, /aniDL --version.*aniDL -v.*fork revision.*on its own/);
-assert.match(section('--open-home', null), /one home command at a time.*`--service <name>`/);
+assert.match(globalReference, /Run one of `--version`.*`--show-home`.*`--open-home` at a time.*`--service <name>`.*`--debug` once/);
+assert.match(globalReference, /No other arguments.*bare `--service` and `--home`.*`ANIDL_HOME`/);
+assert.match(section('-v, --version', null), /aniDL --version.*aniDL -v.*fork revision.*`--debug`.*stderr.*stdout/);
+assert.match(section('--show-home', null), /aniDL --service crunchy --show-home/);
 for (const name of ['--show-home', '--open-home']) {
 	assert.match(section(name, null), /CLI only/);
 	assert.match(section(name, null), /`--debug`/);

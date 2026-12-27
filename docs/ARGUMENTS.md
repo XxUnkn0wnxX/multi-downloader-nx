@@ -28,19 +28,19 @@ Quality-list rates use decimal `kb/s` (1 kb/s = 1,000 bits/s). `KiB/s` measures 
 
 These options apply across services. Start the command with the service selector when required, for example `aniDL --service hidive --auth`.
 
+Run one of `--version` (`-v`), `--show-home` or `--open-home` at a time. You can start with `--service <name>` and add `--debug` once before or after the action. No other arguments are accepted, including bare `--service` and `--home`. These commands ignore saved settings. Set `ANIDL_HOME` to select a different data folder.
+
 #### `-v, --version`
 
-Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). No service is required. Run the version command on its own. Use `aniDL --debug` for Node.js and platform details.
+Run `aniDL --version` or `aniDL -v` to print the version, release channel and fork revision (`5.8.8 (Nightly) [Rev10]`). Add `--debug` to print the Node.js version, platform and architecture on stderr. Only the AniDL version line goes to stdout.
 
 #### `--show-home`
 
-Run `aniDL --show-home` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. Add `--debug` to see which setting selected the folder. Diagnostics go to stderr so stdout contains only the path.
+Run `aniDL --show-home` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. Add `--debug` to see which setting selected the folder. Diagnostics go to stderr so stdout contains only the path. For example, `aniDL --service crunchy --show-home` prints the same path as `aniDL --show-home`.
 
 #### `--open-home`
 
 Run `aniDL --open-home` to open the active data folder in your file manager. CLI only. Add `--debug` to trace folder selection and the file manager launch on stderr.
-
-Use one home command at a time, without other actions. Both respect `--home` and `ANIDL_HOME`. A saved service, a bare `--service` or one leading `--service <name>` does not change the folder. For example, `aniDL --service crunchy --show-home` prints the same path as `aniDL --show-home`.
 
 
 ### Authentication
@@ -313,7 +313,7 @@ Show local version and platform details, alone or with --help. Add --debug to a 
 | --- | --- | --- | --- | --- | --- | --- |
 | All services | `--service ${service}` | `string` | `For service commands unless saved` | `—` | [`crunchy`, `hidive`] | `global.service` |
 
-Start with `--service <name>` to override [`global.service`](GET-STARTED.md#cli-defaults) for one command. To use the saved service, omit `--service` or leave out the name. For example, `aniDL --service --help` shows the saved service’s options. General `--help`, `--debug`, `--version`, `--update`, `--show-home` and `--open-home` work without a service. ADN is disabled until maintenance can be completed.
+Start with `--service <name>` to override [`global.service`](GET-STARTED.md#cli-defaults) for one command. For service commands, omit `--service` or leave out the name to use the saved choice. For example, `aniDL --service --help` shows the saved service’s options. General `--help`, `--debug`, `--version`, `--update`, `--show-home` and `--open-home` work without a service. ADN is disabled until maintenance can be completed.
 #### `--update`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Config defaults** |
@@ -327,7 +327,7 @@ Use `--update` on its own or put `--service crunchy` or `--service hidive` first
 | --- | --- | --- | --- | --- | --- |
 | All services | `--home ${folder}` | `string` | `No` | `—` | `—` |
 
-Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The CLI option overrides the ANIDL_HOME environment variable for this command. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).
+Select the root that contains config/, widevine/, playready/, fonts/, videos/, logs/, instances/ and bin/. The CLI option overrides the ANIDL_HOME environment variable for this command. For `--version`, `-v`, `--show-home` or `--open-home`, set `ANIDL_HOME` instead. Relative paths start from the current directory. Quote paths with spaces. Environment references such as $HOME and %APPDATA% are accepted. See [the AniDL data layout](DEVELOPMENT.md#anidl-data-layout).
 #### `--skipUpdate`
 
 | **Service** | **Usage** | **Type** | **Required** | **Alias** | **Default** | **Config defaults** |

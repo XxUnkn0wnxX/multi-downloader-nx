@@ -666,14 +666,17 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 		.name(process.platform === 'win32' ? 'aniDL.exe' : 'aniDL')
 		.description(pj.description)
 		.usage(
-			service ? '--service <service> [options]' : '--service <service> [options] | --update [--debug] | --version | --help [--debug] | --debug | --show-home | --open-home'
+			service
+				? '--service <service> [options]'
+				: '--service <service> [options] | --update [--debug] | --help [--debug] | --debug | --version [--debug] | --show-home [--debug] | --open-home [--debug]'
 		)
 		.allowUnknownOption(false)
 		.allowExcessArguments(true);
 
 	// Let the CLI validate the entire invocation before displaying a requested version.
-	if (requireSingleService) program.option('-v, --version', 'Show version');
-	else program.version(displayVersion(pj), '-v, --version', 'Show version');
+	const versionHelp = isGUI ? 'Show version' : 'Show version, channel and fork revision. Add --debug for Node.js and platform details.';
+	if (requireSingleService) program.option('-v, --version', versionHelp);
+	else program.version(displayVersion(pj), '-v, --version', versionHelp);
 
 	const data = args.map((a) => {
 		const provider = a.service.find((name) => name === service && name !== 'all');
@@ -781,8 +784,8 @@ const getCommander = (cfg: Record<string, unknown>, isGUI: boolean, requireSingl
 			});
 			// Startup handles these actions. Show them in CLI help without accepting them alongside service actions.
 			if (!isGUI) {
-				options.push(command.createOption('--show-home', 'Print the absolute path of the active AniDL data folder.'));
-				options.push(command.createOption('--open-home', 'Open the active AniDL data folder in your file manager.'));
+				options.push(command.createOption('--show-home', 'Print the absolute path of the active AniDL data folder. Add --debug to trace folder selection.'));
+				options.push(command.createOption('--open-home', 'Open the active AniDL data folder in your file manager. Add --debug to trace the launch.'));
 			}
 			return options;
 		},

@@ -77,8 +77,13 @@ if (work) {
 	assert.match(parseDataDirArgs(['-he', '--home', 'profile']).error, /Provide a value for -he/);
 	assert.match(parseDataDirArgs(['--dubLang', '--home', 'profile']).error, /Provide a value for --dubLang/);
 	assert.equal(parseDataDirArgs(['--dubLang', '--', '--home', 'profile']).directory, 'profile');
-	assert.equal(parseDataDirArgs(['-qv', '--help']).versionFlag, undefined, 'v is the attached quality value');
-	assert.equal(parseDataDirArgs(['-he', '--open-home', '--help']).homeAction, undefined, 'a grouped flag can require an operand');
+	assert.equal(parseDataDirArgs(['-qv', '--help']).action, undefined, 'v is the attached quality value');
+	assert.equal(parseDataDirArgs(['-he', '--open-home', '--help']).action, undefined, 'a grouped flag can require an operand');
+	for (const action of ['--show-home', '--open-home', '--version', '-v']) {
+		for (const episode of ['-e', '--episode', '-episode']) assert.equal(parseDataDirArgs([episode, action]).action, action, 'an episode cannot consume the next flag');
+		assert.equal(parseDataDirArgs(['--fileName', action]).action, undefined, 'a required scalar can contain a literal flag');
+		assert.equal(parseDataDirArgs(['--', action]).action, undefined, 'positionals stay literal');
+	}
 	assert.deepEqual(parseDataDirArgs(['--service', '--home', 'profile', '--auth']), { args: ['--service', '--auth'], directory: 'profile' });
 	assert.deepEqual(parseDataDirArgs(['--service', 'hidive', '--', '--home']), { args: ['--service', 'hidive', '--', '--home'], delimiterIndex: 2, directory: undefined });
 
@@ -145,7 +150,11 @@ if (work) {
 		assert.match(run(['--service', 'hidive', '-e', '--home', invalid], 1), /Provide a value for -e before --home/);
 		assert.match(run(['--home=$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path', '--help'], 1), /Environment variable ANIDL_UNSET_FOR_CONFIG_FIXTURE is not set/);
 		assert.match(run(['--help'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path'), /not set for ANIDL_HOME/);
+		const invalidQuery = runCli(['--home', invalid, '--show-home'], 1, other, shellProfile);
+		assert.equal(invalidQuery.stdout, '');
+		assert.match(invalidQuery.stderr, /Use --show-home on its own/);
 		assert.equal(fs.existsSync(invalid), false);
+		assert.equal(fs.existsSync(shellProfile), false);
 		assert.equal(fs.existsSync(profile), false);
 
 		// First-run and recovery messages must stay out of single-value stdout.
@@ -159,14 +168,16 @@ if (work) {
 		assert.match(repair.stderr, /\[DEBUG\].*contentDirectory/);
 		assert.equal(repair.stdout.trimEnd(), versionRoot);
 		assert.match(repair.stderr, /Restored AniDL profile entries[\s\S]*config\/gui.yml/);
-		const selected = runCli(['--service=hidive', '--debug', '--show-home', '--home=./a & b'], 0, other, '$HOME/shell profile');
-		assert.match(selected.stderr, /\[DEBUG\].*--home/);
+		const selected = runCli(['--service=hidive', '--debug', '--show-home'], 0, other, './a & b');
+		assert.match(selected.stderr, /\[DEBUG\].*ANIDL_HOME/);
 		assert(selected.stderr.includes(`[DEBUG] --show-home: Resolved data folder: ${selected.stdout.trimEnd()}`));
 		assert(path.isAbsolute(selected.stdout.trimEnd()));
 		assert.equal(fs.realpathSync(selected.stdout.trimEnd()), fs.realpathSync(path.join(directory, 'a & b')));
 		assert.match(selected.stderr, /Initializing the AniDL data folder/);
 		assert.equal(fs.existsSync(path.join(directory, 'a & b', 'config', 'cli-defaults.yml')), true);
-		assert.equal(runCli(['--home', 'a & b', '--show-home']).stdout, selected.stdout);
+		const debugVersion = runCli(['--service', 'hidive', '-v', '--debug'], 0, other, './a & b');
+		assert.equal(debugVersion.stdout, version.stdout);
+		assert.equal(debugVersion.stderr.trimEnd(), `[DEBUG] -v: Node ${process.version} | ${process.platform} ${process.arch}`);
 		const invalidHome = runCli(['--show-home', '--debug'], 1, other, '$ANIDL_UNSET_FOR_CONFIG_FIXTURE/path');
 		assert.equal(invalidHome.stdout, '');
 		assert.match(invalidHome.stderr, /\[DEBUG\].*ANIDL_HOME[\s\S]*not set for ANIDL_HOME/);

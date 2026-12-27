@@ -45,8 +45,9 @@ function needsOperand(flag: string): boolean {
 	return [...flag.slice(1, -1)].every((letter) => shortBooleans.has(letter)) && requiredOptions.has('-' + flag.slice(-1));
 }
 
-type StandaloneFlags = { homeAction?: '--show-home' | '--open-home'; versionFlag?: '--version' | '-v' };
-const arrayFlags = new Set(cliOptions.filter(({ type }) => type === 'array').map(({ name }) => `--${name}`));
+type StandaloneAction = '--show-home' | '--open-home' | '--version' | '-v';
+// Unlike ordinary required values, these arguments stop before another flag.
+const stopAtFlag = new Set(['-e', '--episode', '-episode', '--home', '-home', ...cliOptions.filter(({ type }) => type === 'array').map(({ name }) => `--${name}`)]);
 
 // -vq1 contains -v. An attached value (-qv) or a legacy name (-vstream) does not.
 function hasShortVersion(arg: string): boolean {
@@ -56,23 +57,22 @@ function hasShortVersion(arg: string): boolean {
 	return [...name.slice(0, name.indexOf('v'))].every((letter) => shortBooleans.has(letter));
 }
 
-// Match the CLI normalizer without changing how --home handles missing values.
-function standaloneFlags(args: string[]): StandaloneFlags {
-	const actions: StandaloneFlags = {};
+// Find the first real query, preserving literal option values and positional arguments.
+function standaloneAction(args: string[]): StandaloneAction | undefined {
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 		if (arg === '--') break;
 		const flag = arg.split('=', 1)[0];
-		if (flag === '--show-home' || flag === '--open-home') actions.homeAction ??= flag;
-		if (flag === '--version') actions.versionFlag ??= flag;
-		else if (hasShortVersion(arg)) actions.versionFlag ??= '-v';
-		// Long arrays stop before the next flag. A required scalar consumes it as a value.
-		if (!arrayFlags.has(arg) && needsOperand(arg)) i++;
+		if (flag === '--show-home' || flag === '--open-home' || flag === '--version') return flag;
+		if (hasShortVersion(arg)) return '-v';
+		if (!stopAtFlag.has(arg) && needsOperand(arg)) i++;
 	}
-	return actions;
 }
 
-export function parseDataDirArgs(argv: string[]): StandaloneFlags & { args: string[]; delimiterIndex?: number; directory?: string; error?: string } {
+export function parseDataDirArgs(argv: string[]): { args: string[]; action?: StandaloneAction; delimiterIndex?: number; directory?: string; error?: string } {
+	// Validate a query against the original command before expanding or removing --home.
+	const action = standaloneAction(argv);
+	if (action) return { args: argv, action };
 	const args: string[] = [];
 	let directory: string | undefined;
 	let requiredOperand: string | undefined;
@@ -80,7 +80,7 @@ export function parseDataDirArgs(argv: string[]): StandaloneFlags & { args: stri
 		const arg = argv[i];
 		if (arg === '--' && !requiredOperand) {
 			const raw = args.concat(argv.slice(i));
-			return { ...standaloneFlags(raw), args: raw, delimiterIndex: args.length, directory };
+			return { args: raw, delimiterIndex: args.length, directory };
 		}
 		const flag = arg.split('=', 1)[0];
 		if (flag !== '--home' && flag !== '-home') {
@@ -96,7 +96,7 @@ export function parseDataDirArgs(argv: string[]): StandaloneFlags & { args: stri
 		if (expanded.error) return { args, error: expanded.error };
 		directory = expanded.directory;
 	}
-	return { ...standaloneFlags(args), args, directory };
+	return { args, directory };
 }
 
 const packaged = (process as NodeJS.Process & { pkg?: unknown }).pkg;
@@ -150,7 +150,7 @@ export async function runHomeCommand(action: '--show-home' | '--open-home', debu
 	const trace = (message: string) => {
 		if (debug) global.console.error(maskLogCredentials(`[DEBUG] ${action}: ${message}`));
 	};
-	const source = explicitDataDir ? '--home' : configuredHome ? 'ANIDL_HOME' : override ? 'contentDirectory' : packaged ? 'packaged default' : 'developer default';
+	const source = configuredHome ? 'ANIDL_HOME' : override ? 'contentDirectory' : packaged ? 'packaged default' : 'developer default';
 	trace(`Resolving the data folder from ${source}.`);
 	if (!configuredHome?.error) trace(`Resolved data folder: ${workingDir}`);
 	try {

@@ -44,7 +44,7 @@
 
 </details>
 
-Use `--help` for shared options, `--version` or `-v` for the version, release channel and fork revision, and `--debug` for Node.js and platform details. These commands, `--update` and the [home commands](#configuration-folder) work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
+Use `--help` for shared options, `--version` or `-v` for the version, release channel and fork revision, and `--debug` for Node.js and platform details. Add `--debug` to `--version` to send those details to stderr. These commands, `--update` and the [home commands](#configuration-folder) work without a service. To see the options for one service, run `--service crunchy --help` or `--service hidive --help`.
 
 Keep this terminal open for the commands below. Each data root allows one CLI command per service at a time. For example, you can use HIDIVE while a Crunchyroll download is running. If AniDL says the service is already in use, wait for its command to finish or press Ctrl-C in that terminal.
 
@@ -502,14 +502,16 @@ For Widevine or PlayReady streams, place your device files in `widevine/` or `pl
 
 ### Configuration folder
 
-Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Either command prepares the folder if needed and respects `--home` and `ANIDL_HOME`. A saved service or a shortcut that adds `--service` won’t change the folder. Run one home command at a time, without other actions.
+Use `--show-home` to print the active data folder or `--open-home` to open it in your file manager. Both prepare the folder if needed. Set `ANIDL_HOME` to choose a different folder. Your saved service won’t change the path.
 
 | Platform | Show the path | Open the folder |
 | --- | --- | --- |
 | Windows (PowerShell) | `.\aniDL.exe --show-home` | `.\aniDL.exe --open-home` |
 | macOS and Linux | `./aniDL --show-home` | `./aniDL --open-home` |
 
-Add `--debug` once before or after the home flag to see how AniDL chose the folder and, with `--open-home`, which file manager it launched.
+Run one home or version command at a time. You can put `--service <name>` first and add `--debug` once before or after the command. Other arguments, including bare `--service` and `--home`, are rejected. A shortcut that adds `--service adn` also works for these local commands. ADN service commands remain disabled.
+
+With `--debug`, AniDL reports how it chose the folder and, for `--open-home`, which file manager it launched. These details go to stderr.
 
 Packaged releases use `~/.AniDL/` on macOS and Linux or `%APPDATA%\AniDL\` on Windows. If you run from source or a compiled checkout, the default is `.AniDL/` beside that entry point. The **AniDL data root** holds settings, sign-ins and the download archive in `config/`, plus device files, fonts, logs and downloads. [Folder trees](DEVELOPMENT.md#anidl-data-layout)
 
@@ -542,7 +544,7 @@ On startup, a packaged release uses the adjacent `anidl-data.zip` to fill a new 
 
 AniDL announces first-run setup and lists the exact files and folders restored during partial recovery. A complete profile needs no repair message. If AniDL switches to the system ZIP extractor for compressed starter entries, it prints a warning.
 
-Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one CLI command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
+Set `ANIDL_HOME` for the CLI and GUI launched from your shell. Use `--home` before or after the service to override it for one service command. Both take the parent of `config/`. Relative paths start in the current directory. Quote paths with spaces.
 
 <details>
 <summary>💻 Linux and macOS — Terminal</summary>
@@ -580,7 +582,7 @@ $env:ANIDL_HOME = "$env:APPDATA\My Anime Profile"
    | FFmpeg, MKVToolNix, Shaka Packager, Bento4, and aria2c | System `PATH`, `bin/`, or the paths in `config/bin-path.yml` |
    | Downloads | `videos/` or the configured `content` path |
 
-4. Check any relative paths in `bin-path.yml` and `dir-path.yml`. They now start at the data root. Run `--service crunchy --help` or `--service hidive --help` to see your saved CLI defaults. Change shell aliases to `--home` or export `ANIDL_HOME` if you use a custom root. For later updates, replace the installation and keep the data root.
+4. Check any relative paths in `bin-path.yml` and `dir-path.yml`. They now start at the data root. Run `--service crunchy --help` or `--service hidive --help` to see your saved CLI defaults. For a custom root, set `ANIDL_HOME` so the same aliases work for service, version and home commands. For later updates, replace the installation and keep the data root.
 
 ### CLI defaults
 
@@ -632,7 +634,7 @@ Standalone `--check-auth` and `--check-status` ignore saved download preferences
 
 ### Move existing flat settings
 
-Standalone `--version`, `-v`, `--show-home` and `--open-home` prepare the data folder without reading or migrating CLI defaults. General help, service help, service commands and `--update` check both defaults files separately. AniDL migrates each valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
+Standalone `--version`, `-v`, `--show-home` and `--open-home` prepare the data folder without reading or migrating CLI defaults, even with a service prefix. General help, service help, service commands and `--update` check both defaults files separately. AniDL migrates each valid, nonempty flat file once and reports the backup name. For example, the original `cli-defaults.yml` is kept byte for byte as `cli-defaults.yml.legacy.bak` beside the file. If you later restore a flat file, AniDL uses the next available numbered backup, such as `cli-defaults.yml.legacy.1.bak`.
 
 Existing shared settings such as `q` and `dubLang` migrate to `crunchyroll:` by default. Copy them to `hidive:` or `adn:` to use the same values for those services, or move them to `global:` to share them. The migration maps interim `cr-` and `hd-` keys for `vstream`, `astream` and `search-type` to the corresponding provider without the prefix. For example, `hd-vstream: web` becomes `vstream: web` under `hidive:`.
 

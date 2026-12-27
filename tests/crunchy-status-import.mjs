@@ -19,7 +19,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nativeRequire = createRequire(import.meta.url);
 const { version: baseVersion, fork } = nativeRequire('../package.json');
 const version = `${baseVersion} (${fork.channel}) [Rev${fork.revision}]`;
-const transformed = new Map();
+// Compile each module once, then run it with fresh globals and exports for each case.
+const scripts = new Map();
 const adnNotice = 'ADN is disabled until maintenance can be completed.';
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, log() {} };
 
@@ -89,20 +90,23 @@ async function run(
 		const cache = new Map();
 		const messages = [];
 		const errors = [];
+		const stdout = [];
+		const entriesBefore = earlyUsage ? fs.readdirSync(directory, { recursive: true }).sort() : undefined;
 		const capture = (message) => messages.push(String(message));
-		process.stdout.write = (message) => (capture(message), true);
+		const captureStdout = (message) => (stdout.push(String(message)), capture(message), true);
+		process.stdout.write = captureStdout;
 		if (commanderError) {
 			process.exit = fakeProcess.exit;
 			process.stderr.write = (message) => (capture(message), true);
 		}
 		const logger = {
 			...quiet,
-			info: capture,
+			info: captureStdout,
 			error: (message) => {
 				errors.push(String(message));
 				capture(message);
 			},
-			log: capture,
+			log: captureStdout,
 			...(manualUpdate ? { warn: capture, debug: capture } : {})
 		};
 		process.on('unhandledRejection', exitTrap);
@@ -113,13 +117,12 @@ async function run(
 			if (cache.has(filename)) return cache.get(filename).exports;
 			const module = { exports: {} };
 			cache.set(filename, module);
-			if (!transformed.has(filename))
-				transformed.set(
-					filename,
-					ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-						compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, resolveJsonModule: true }
-					}).outputText
-				);
+			if (!scripts.has(filename)) {
+				const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+					compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, resolveJsonModule: true }
+				});
+				scripts.set(filename, new vm.Script(outputText, { filename }));
+			}
 			const localRequire = (id) => {
 				if (id === './log' || id === './modules/log' || id === './modules/module.service-instance') startupImports.push(id);
 				// Keep real profile initialization, but avoid copying the font bundle for every routing case.
@@ -172,34 +175,30 @@ async function run(
 				}
 				return nativeRequire(id);
 			};
-			vm.runInNewContext(
-				transformed.get(filename),
-				{
-					module,
-					exports: module.exports,
-					require: localRequire,
-					process: fakeProcess,
-					__dirname: path.dirname(filename),
-					__filename: filename,
-					console: logger,
-					Buffer,
-					Error,
-					URL,
-					URLSearchParams,
-					AbortController,
-					Headers,
-					Response,
-					setTimeout,
-					clearTimeout,
-					setInterval,
-					clearInterval,
-					performance,
-					global: { ...globalThis, console: logger },
-					TextEncoder,
-					TextDecoder
-				},
-				{ filename }
-			);
+			scripts.get(filename).runInNewContext({
+				module,
+				exports: module.exports,
+				require: localRequire,
+				process: fakeProcess,
+				__dirname: path.dirname(filename),
+				__filename: filename,
+				console: logger,
+				Buffer,
+				Error,
+				URL,
+				URLSearchParams,
+				AbortController,
+				Headers,
+				Response,
+				setTimeout,
+				clearTimeout,
+				setInterval,
+				clearInterval,
+				performance,
+				global: { ...globalThis, console: logger },
+				TextEncoder,
+				TextDecoder
+			});
 			return module.exports;
 		}
 		load(path.join(root, 'index.ts'));
@@ -221,23 +220,36 @@ async function run(
 		assert.equal(fs.existsSync(unselectedHome), false, '--home takes precedence over ANIDL_HOME');
 		assert.equal(unreferenced, opener?.platform === 'win32' && !openError);
 		assert.deepEqual(opened, opener ? [{ command: opener.command, argv: [...(opener.args ?? []), directory], shell: false, ready: true }] : []);
-		if (showHome || opener || (args.length === 1 && ['--version', '-v'].includes(args[0]))) {
-			assert(fs.existsSync(path.join(directory, 'config', 'gui.yml')), 'standalone commands initialize the selected home');
-			assert(!cache.has(path.join(root, 'modules/module.cfg-loader.ts')));
-			assert(!cache.has(path.join(root, 'modules/module.app-args.ts')));
+		const versionQuery = exactMessage === version;
+		const localQuery = showHome || opener || versionQuery;
+		if (localQuery || earlyUsage) {
 			assert.deepEqual(claimed, []);
-			assert(!cache.has(path.join(root, 'modules/module.cli-config-migration.ts')));
+			assert.deepEqual(startupImports, [], 'local queries must bypass service locking and logging');
+			for (const file of ['module.cli-config-migration.ts', 'module.cfg-loader.ts', 'module.app-args.ts'])
+				assert(!cache.has(path.join(root, 'modules', file)), 'unexpected startup import: ' + file);
 			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
-			if (userDefaults !== undefined) assert.equal(fs.readFileSync(personal, 'utf8'), userDefaults);
+			assert.equal(fs.existsSync(personal) ? fs.readFileSync(personal, 'utf8') : undefined, userDefaults);
+			assert.deepEqual(
+				fs.readdirSync(path.join(directory, 'config')).filter((name) => name.endsWith('.bak')),
+				[]
+			);
+		}
+		if (localQuery) {
+			assert(fs.existsSync(path.join(directory, 'config', 'gui.yml')), 'standalone queries initialize the selected home');
+			assert.deepEqual(stdout, versionQuery ? [version] : showHome ? [directory] : [], 'only the requested value goes to stdout');
 			const trace = messages.filter((line) => line.startsWith('[DEBUG]'));
-			if (args.includes('--debug') || args.includes('-debug')) {
+			const debug = args.includes('--debug') || args.includes('-debug');
+			if (versionQuery) {
+				const action = args.find((arg) => arg === '--version' || arg === '-v');
+				assert.deepEqual(errors, debug ? [`[DEBUG] ${action}: Node ${process.version} | ${process.platform} ${process.arch}`] : []);
+			} else if (debug) {
 				assert.deepEqual(
 					trace,
 					errors.filter((line) => line.startsWith('[DEBUG]')),
 					'debug stays on stderr'
 				);
 				assert.equal(trace.length, opener ? 4 : 2, 'one trace per step');
-				assert(trace[0].includes(homeOverride ? '--home' : 'ANIDL_HOME'));
+				assert(trace[0].includes('ANIDL_HOME'));
 				assert(trace[1].includes(directory));
 				if (opener) {
 					assert(trace[2].includes(opener.command));
@@ -262,31 +274,24 @@ async function run(
 					'CLI notice leaves all other account files untouched'
 				);
 			if (page) assert.match(messages.join('\n'), page);
-			if (exactMessage) assert.equal(messages.join('\n'), exactMessage);
+			if (exactMessage && !versionQuery) assert.equal(messages.join('\n'), exactMessage);
+		}
+		if (page || exactMessage || localQuery) {
 			for (const file of ['crunchy.ts', 'adn.ts', 'hidive.ts', 'modules/module.updater.ts', 'modules/module.downloadArchive.ts']) {
 				if (manualUpdate && file === 'modules/module.updater.ts') continue;
 				if (allowArchiveReader && file === 'modules/module.downloadArchive.ts') continue;
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import on a notice: ${file}`);
 			}
 		}
-		if (exactMessage === adnNotice || (exactMessage === version && args.length === 1)) {
+		if (exactMessage === adnNotice) {
 			for (const file of ['modules/module.cfg-loader.ts', 'modules/module.app-args.ts', 'modules/module.downloadArchive.ts'])
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before configuration: ${file}`);
 			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
 		}
 		if (earlyUsage) {
-			assert.deepEqual(claimed, []);
-			assert.deepEqual(startupImports, [], 'a usage error must precede service locking and logging');
 			assert.deepEqual(errors, [exactMessage], 'return only the usage error on stderr');
-			for (const file of ['module.cli-config-migration.ts', 'module.cfg-loader.ts', 'module.app-args.ts'])
-				assert(!cache.has(path.join(root, 'modules', file)), 'unexpected startup import: ' + file);
-			assert.equal(fs.readFileSync(path.join(directory, 'config', 'cli-defaults.yml'), 'utf8'), defaults);
-			assert.equal(fs.existsSync(personal) ? fs.readFileSync(personal, 'utf8') : undefined, userDefaults);
-			assert.deepEqual(
-				fs.readdirSync(path.join(directory, 'config')).filter((name) => name.endsWith('.bak')),
-				[]
-			);
-		} else if (instanceBusy) {
+			assert.deepEqual(fs.readdirSync(directory, { recursive: true }).sort(), entriesBefore, 'reject before creating any profile entries');
+		} else if (instanceBusy && !localQuery) {
 			assert.match(messages.join('\n'), /Another AniDL instance/);
 			for (const file of ['modules/log.ts', 'modules/module.app-args.ts', 'modules/module.cfg-loader.ts', 'crunchy.ts'])
 				assert.equal(cache.has(path.join(root, file)), false, `unexpected import before busy rejection: ${file}`);
@@ -379,17 +384,17 @@ await run(['--update', '--auth'], { page: /Use --update on its own/ });
 await run(['--service', 'crunchy', '--update', '--dry-run', '--auth', '--addArchive'], { page: /Use --update on its own/ });
 
 // Standalone queries prepare the home without parsing defaults or dispatching a service.
-await run(['--show-home'], { exitCode: 0, showHome: true, defaults: 'global: [broken', homeOverride: true });
+await run(['--show-home'], { exitCode: 0, showHome: true, defaults: 'global: [broken' });
 for (const opener of [
 	{ platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 },
 	{ platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] },
 	{ platform: 'linux', command: 'xdg-open' }
 ])
-	await run(['--open-home'], { exitCode: 0, opener, defaults: 'global: [broken', homeOverride: true });
+	await run(['--open-home'], { exitCode: 0, opener, defaults: 'global: [broken' });
 await run(['--open-home'], { opener: { platform: 'linux', command: 'xdg-open' }, openError: true, page: /Could not open/ });
 await run(['--open-home', '--debug'], { opener: { platform: 'linux', command: 'xdg-open', status: 3 }, page: /failed: xdg-open exited with code 3/ });
-await run(['--open-home', '--show-home'], { page: /Use --open-home on its own/ });
-await run(['--show-home', '--auth'], { page: /Use --show-home on its own/ });
+await rejectMixed(['--open-home', '--show-home'], '--open-home');
+await rejectMixed(['--show-home', '--auth'], '--show-home');
 // Shell shortcuts add a service prefix. The data folder is independent of the provider and its defaults.
 const finder = { platform: 'darwin', command: '/usr/bin/open', args: ['-a', 'Finder'] };
 for (const service of ['crunchy', 'hidive']) {
@@ -399,27 +404,30 @@ for (const service of ['crunchy', 'hidive']) {
 }
 await run(['--show-home', '--debug'], { exitCode: 0, showHome: true, defaults: savedCrunchy });
 await run(['--debug', '--open-home'], { exitCode: 0, defaults: savedCrunchy, opener: finder });
-await run(['--service', '--show-home', '-debug'], { exitCode: 0, showHome: true, defaults: savedCrunchy, homeOverride: true });
+await run(['--service', 'crunchy', '--show-home', '-debug'], { exitCode: 0, showHome: true, defaults: savedCrunchy, instanceBusy: true });
 await run(['--service=hidive', '--debug', '--open-home'], {
 	exitCode: 0,
 	userDefaults: 'global: [broken',
-	opener: { platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 },
-	homeOverride: true
+	instanceBusy: true,
+	opener: { platform: 'win32', command: 'C:\\Windows\\explorer.exe', status: 1 }
 });
 await run(['-service', 'crunchy', '--open-home', '--debug'], { opener: finder, openError: true, page: /Could not open/ });
 await run(['--service', 'adn', '--show-home'], { exitCode: 0, showHome: true, defaults: 'global: {service: adn}\n' });
 await run(['--service', 'adn', '--open-home', '--debug'], { exitCode: 0, opener: { platform: 'linux', command: 'xdg-open' } });
-for (const prefix of [['--service', 'typo'], ['--service=crunchy,hidive'], ['--service=']])
-	await run([...prefix, '--open-home'], { defaults: savedCrunchy, expectedService: null, page: serviceFirstHelpError });
-await run(['--service', 'crunchy', '--debug', '--open-home', '--auth'], { expectedService: null, page: /Use --open-home on its own/ });
-await run(['--service', 'hidive', '--show-home', '--open-home'], { expectedService: null, page: /Use --show-home on its own/ });
+for (const prefix of [['--service', 'typo'], ['--service=crunchy,hidive'], ['--service=']]) await rejectMixed([...prefix, '--open-home'], '--open-home');
+await rejectMixed(['--service', '--show-home'], '--show-home', { userDefaults: savedCrunchy });
+await rejectMixed(['--service', 'crunchy', '--show-home'], '--show-home', { homeOverride: true });
+await rejectMixed(['--show-home', '--home=$ANIDL_UNSET_FOR_QUERY/path'], '--show-home');
+await rejectMixed(['-home', '--open-home'], '--open-home');
+await rejectMixed(['--version', '-e'], '--version', { homeOverride: true });
+await rejectMixed(['--service', 'crunchy', '--debug', '--open-home', '--auth'], '--open-home');
+await rejectMixed(['--service', 'hidive', '--show-home', '--open-home'], '--show-home');
 // Reject mixed actions before defaults migration or a busy service can affect the result.
 function rejectMixed(args, action, options = {}) {
-	const modifiers = action.endsWith('-home') ? '--service, --home <path> or --debug' : '--service or --home <path>';
 	return run(args, {
 		earlyUsage: true,
 		commanderError: true,
-		exactMessage: `Use ${action} on its own, with optional ${modifiers}.`,
+		exactMessage: `Use ${action} on its own. You can put --service <name> first and add --debug once.`,
 		defaults: 'q: 7\n',
 		userDefaults: 'q: 8\n',
 		...options
@@ -450,21 +458,47 @@ await rejectMixed(['--service', 'crunchy', '--version=true'], '--version');
 await rejectMixed(['--open-home', '--open-home'], '--open-home');
 await rejectMixed(['--show-home', '--service', 'hidive'], '--show-home');
 await rejectMixed(['--service', 'crunchy', '--check-auth', '--open-home'], '--open-home');
-await rejectMixed(['--service', 'hidive', '--version', '--open-home'], '--open-home');
+await rejectMixed(['--service', 'hidive', '--version', '--open-home'], '--version');
+for (const [service, action] of [
+	['crunchy', '--show-home'],
+	['crunchy', '--open-home'],
+	['hidive', '--version'],
+	['hidive', '-v']
+]) {
+	const prefix = ['--service', service];
+	for (const episode of ['-e', '--episode', '-episode']) {
+		await rejectMixed([...prefix, episode, action], action, { instanceBusy: true });
+		await rejectMixed([...prefix, action, episode], action);
+	}
+	await rejectMixed([...prefix, '--episode=bad', action], action);
+	await rejectMixed([...prefix, action, '-e', '1'], action);
+	await rejectMixed([...prefix, action, 'extra'], action);
+	await rejectMixed([...prefix, action, '--debug', '-debug'], action);
+}
 for (const group of ['-vh', '-hv', '-vv', '-vq1', '-vq=1']) await rejectMixed([group], '-v', { userDefaults: savedCrunchy });
 await run(['--service', 'crunchy', '-vstream', 'web', '--help'], { exitCode: 0, page: /Usage:/ });
 for (const flag of ['--version', '-v']) {
 	await run([flag], { exitCode: 0, exactMessage: version, defaults: 'global: [broken' });
-	await run(['--service', flag], { exitCode: 0, exactMessage: version, defaults: savedCrunchy });
+	const query = { exitCode: 0, exactMessage: version, instanceBusy: true, defaults: 'q: 7\n', userDefaults: 'q: 8\n' };
+	await run(['--debug', flag], query);
+	await run([flag, '--debug'], query);
+	await run(['-service', 'adn', flag, '-debug'], query);
+	for (const service of ['crunchy', 'hidive']) {
+		await run(['--service', service, flag], { ...query, userDefaults: 'global: [broken' });
+		await run(['--service=' + service, '--debug', flag], query);
+		await run(['--service', service, flag, '--debug'], { ...query, userDefaults: savedCrunchy });
+	}
+	await rejectMixed(['--service', flag], flag, { userDefaults: savedCrunchy });
+	await rejectMixed(['--service=typo', flag], flag);
+	await rejectMixed([flag, '--'], flag, { userDefaults: savedCrunchy });
+	await rejectMixed([flag, flag], flag);
+	await rejectMixed([flag], flag, { homeOverride: true });
 	for (const prefix of [[], ['--service'], ['--service', 'hidive']]) {
 		await rejectMixed([...prefix, flag, '--auth'], flag, { userDefaults: savedCrunchy });
 		await rejectMixed([...prefix, '--dry-run', flag], flag, { userDefaults: savedCrunchy });
 	}
 	await run(['--service', 'hidive', '--fileName', flag, '--help'], { exitCode: 0, page: /Usage:/ });
 	await run(['--service', 'crunchy', '--help', '--', flag], { exitCode: 0, page: /Usage:/ });
-	for (const service of ['crunchy', 'hidive']) {
-		await run(['--service', service, flag], { exitCode: 0, exactMessage: version });
-	}
 }
 for (const service of ['crunchy', "'crunchy'", "['crunchy']", '\n    - crunchy']) {
 	await run(['--check-status'], {

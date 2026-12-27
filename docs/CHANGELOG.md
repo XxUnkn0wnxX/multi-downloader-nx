@@ -9,8 +9,8 @@ Changes specific to this fork are grouped below with their implementation commit
 These changes are available for beta testing on `develop`.
 
 - [Save a default service](GET-STARTED.md#cli-defaults) under `global:`. A leading `--service crunchy` or `--service hidive` overrides it for one command.
-- [Find the active data folder](GET-STARTED.md#configuration-folder) with `--show-home` or open it with `--open-home`. Every CLI command prepares that folder, including `--version`.
-- `--version` and `-v` now show the release channel and fork revision alongside the version, with or without a service.
+- [Find the active data folder](GET-STARTED.md#configuration-folder) with `--show-home` or open it with `--open-home`. Every valid CLI command prepares that folder, including `--version`.
+- `--version` and `-v` now show the release channel and fork revision alongside the version, with or without a service. Version and home queries now work even when the selected service is busy. Add `--debug` for diagnostics on stderr.
 - Fixed a Windows issue that could prevent the first Crunchyroll or HIDIVE sign-in window from opening when AniDL was launched from PowerShell 7.
 - ADN is disabled until maintenance can be completed.
 - Default filenames now include the episode title and a quality label such as `[WEB-DL 1080p]`. Existing `fileName` settings stay unchanged.

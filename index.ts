@@ -15,44 +15,41 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		return;
 	}
 	let raw = dirOption.args;
-	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
 	const [first] = raw;
-	const version = raw.length === 1 && (first === '--version' || first === '-v');
+	const runtime = `Node ${process.version} | ${process.platform} ${process.arch}`;
 	const helpFlags = ['--help', '-h', '-help'];
 	const debugFlags = ['--debug', '-debug'];
 	let selectedService = leadingCliService(raw);
 	const serviceFlag = first === '--service' || first === '-service';
-	const bareService = serviceFlag && (raw.length === 1 || raw[1]?.startsWith('-'));
-
-	// Validate standalone actions before saved-service lookup, locking or defaults migration.
-	let actionStart = 0;
-	if (bareService) actionStart = 1;
-	else if (selectedService && cliServices.includes(selectedService)) actionStart = serviceFlag ? 2 : 1;
-	const { homeAction, versionFlag } = dirOption;
-	if (homeAction && (selectedService === undefined || actionStart > 0)) {
-		const options = raw.slice(actionStart);
+	const { action } = dirOption;
+	// Local queries accept a named service prefix for shortcuts, but never enter service startup.
+	if (action) {
+		const namedService = selectedService && cliServices.includes(selectedService);
+		const options = namedService ? raw.slice(serviceFlag ? 2 : 1) : raw;
 		const debug = options.some((arg) => debugFlags.includes(arg));
-		if (!options.includes(homeAction) || options.length !== (debug ? 2 : 1)) {
-			global.console.error(`Use ${homeAction} on its own, with optional --service, --home <path> or --debug.`);
-			process.exitCode = 1;
-		} else if (!(await runHomeCommand(homeAction, debug))) process.exitCode = 1;
-		return;
-	}
-	if (versionFlag && (raw[actionStart] !== versionFlag || (dirOption.delimiterIndex ?? raw.length) !== actionStart + 1)) {
-		global.console.error(`Use ${versionFlag} on its own, with optional --service or --home <path>.`);
-		process.exitCode = 1;
-		return;
-	}
-	if (version || raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
-		try {
-			// Leave stdout usable for scripts even during first-run setup or repair.
-			ensureDataRoot(version ? global.console.error : global.console.info);
-		} catch {
+		if (!options.includes(action) || options.length !== (debug ? 2 : 1)) {
+			global.console.error(`Use ${action} on its own. You can put --service <name> first and add --debug once.`);
 			process.exitCode = 1;
 			return;
 		}
-		if (version) {
+		if (action === '--version' || action === '-v') {
+			if (debug) global.console.error(`[DEBUG] ${action}: ${runtime}`);
+			try {
+				ensureDataRoot(global.console.error);
+			} catch {
+				process.exitCode = 1;
+				return;
+			}
 			global.console.log(displayVersion(packageJson));
+		} else if (!(await runHomeCommand(action, debug))) process.exitCode = 1;
+		return;
+	}
+	if (dirOption.directory !== undefined) process.argv = [...process.argv.slice(0, 2), ...raw];
+	if (raw.every((arg) => helpFlags.includes(arg) || debugFlags.includes(arg))) {
+		try {
+			ensureDataRoot();
+		} catch {
+			process.exitCode = 1;
 			return;
 		}
 		const { prepareCliDefaults } = await import('./modules/module.cfg-loader');
@@ -67,10 +64,11 @@ import { cliInvocation, crunchyCliAuthDecision, leadingCliService } from './modu
 		}
 		if (raw.some((arg) => debugFlags.includes(arg)))
 			global.console.info(
-				`AniDL ${displayVersion(packageJson)}\nNode ${process.version} | ${process.platform} ${process.arch}\nTo debug a service command, put --service first and add --debug. You can omit --service if you saved a default.`
+				`AniDL ${displayVersion(packageJson)}\n${runtime}\nTo debug a service command, put --service first and add --debug. You can omit --service if you saved a default.`
 			);
 		return;
 	}
+	const bareService = serviceFlag && (raw.length === 1 || raw[1]?.startsWith('-'));
 	const globalUpdate = selectedService === undefined && (raw.includes('--update') || raw.includes('-update'));
 	const optionStart = bareService ? 1 : 0;
 	// A saved preference never repairs a misspelled name, a late selector or a repeated selector.

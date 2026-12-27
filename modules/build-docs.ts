@@ -45,19 +45,19 @@ Quality-list rates use decimal \`kb/s\` (1 kb/s = 1,000 bits/s). \`KiB/s\` measu
 
 These options apply across services. Start the command with the service selector when required, for example \`aniDL --service hidive --auth\`.
 
+Run one of \`--version\` (\`-v\`), \`--show-home\` or \`--open-home\` at a time. You can start with \`--service <name>\` and add \`--debug\` once before or after the action. No other arguments are accepted, including bare \`--service\` and \`--home\`. These commands ignore saved settings. Set \`ANIDL_HOME\` to select a different data folder.
+
 #### \`-v, --version\`
 
-Run \`aniDL --version\` or \`aniDL -v\` to print the version, release channel and fork revision (\`${displayVersion(packageJSON)}\`). No service is required. Run the version command on its own. Use \`aniDL --debug\` for Node.js and platform details.
+Run \`aniDL --version\` or \`aniDL -v\` to print the version, release channel and fork revision (\`${displayVersion(packageJSON)}\`). Add \`--debug\` to print the Node.js version, platform and architecture on stderr. Only the AniDL version line goes to stdout.
 
 #### \`--show-home\`
 
-Run \`aniDL --show-home\` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. Add \`--debug\` to see which setting selected the folder. Diagnostics go to stderr so stdout contains only the path.
+Run \`aniDL --show-home\` to print the absolute path of the active [AniDL data folder](GET-STARTED.md#configuration-folder). CLI only. Add \`--debug\` to see which setting selected the folder. Diagnostics go to stderr so stdout contains only the path. For example, \`aniDL --service crunchy --show-home\` prints the same path as \`aniDL --show-home\`.
 
 #### \`--open-home\`
 
 Run \`aniDL --open-home\` to open the active data folder in your file manager. CLI only. Add \`--debug\` to trace folder selection and the file manager launch on stderr.
-
-Use one home command at a time, without other actions. Both respect \`--home\` and \`ANIDL_HOME\`. A saved service, a bare \`--service\` or one leading \`--service <name>\` does not change the folder. For example, \`aniDL --service crunchy --show-home\` prints the same path as \`aniDL --show-home\`.
 `;
 
 const renderOptions = (options: typeof args, service?: string) => {
